@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { parse as parseYaml, stringify as yaml } from 'yaml';
+import lockfile from 'proper-lockfile';
 import { readModelConfig } from './config.ts';
 import type { Collector, NoteRecord, OrganizeReport, RecordKind, Tagger, WorkspaceSnapshot } from './shared.ts';
 
@@ -30,7 +31,7 @@ function validDate(value: string | null | undefined): string | null {
 }
 
 function stripMarker(text: string): string {
-  return text.replace(/^<!-- lazynote:[a-f0-9-]{36} -->[ \t]*\r?\n?/gm, '').replace(/[ \t]*<!-- lazynote:[a-f0-9-]{36} -->/g, '').trim();
+  return text.replace(/\n<!-- lazynote:[a-f0-9-]{36} -->(?:\r?\n)?$/, '').replace(/<!-- lazynote:[a-f0-9-]{36} -->/g, '');
 }
 
 function noteSegments(text: string): Segment[] {
@@ -44,12 +45,12 @@ function noteSegments(text: string): Segment[] {
       if (!fence) fence = { char: match[1][0], length: match[1].length };
       else if (fence.char === match[1][0] && match[1].length >= fence.length) fence = null;
     } else if (!fence && /^[ \t]*---[ \t]*\r?\n?$/.test(line)) {
-      if (stripMarker(text.slice(start, offset))) result.push({ start, end: offset, raw: text.slice(start, offset) });
+      if (stripMarker(text.slice(start, offset)).trim()) result.push({ start, end: offset, raw: text.slice(start, offset) });
       start = offset + line.length;
     }
     offset += line.length;
   }
-  if (stripMarker(text.slice(start))) result.push({ start, end: text.length, raw: text.slice(start) });
+  if (stripMarker(text.slice(start)).trim()) result.push({ start, end: text.length, raw: text.slice(start) });
   return result;
 }
 
@@ -58,13 +59,8 @@ function taskSegments(text: string): Segment[] {
   return starts.map((start, i) => ({ start, end: starts[i + 1] ?? text.length, raw: text.slice(start, starts[i + 1] ?? text.length) }));
 }
 
-function withMarker(content: string, id: string, task: boolean): string {
-  if (task) {
-    const lines = content.trim().split('\n');
-    lines[0] += ` <!-- lazynote:${id} -->`;
-    return lines.join('\n') + '\n';
-  }
-  return `${content.trim()}\n\n<!-- lazynote:${id} -->\n`;
+function withMarker(content: string, id: string): string {
+  return `${content}\n<!-- lazynote:${id} -->`;
 }
 
 function articleMetadata(content: string): Record<string, unknown> {
@@ -142,22 +138,17 @@ export class Workspace {
 
   private async lock<T>(name: string, action: () => Promise<T>): Promise<T> {
     await this.initialize();
-    const path = await this.safePath(`.lazynote/${name}.lock`);
-    try { await mkdir(path); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      let stale = false;
-      try {
-        const pid = Number(await readFile(join(path, 'pid'), 'utf8'));
-        if (!Number.isInteger(pid) || pid <= 0) throw new WorkspaceError('工作区正在写入，请稍后重试', 423);
-        try { process.kill(pid, 0); } catch (failure) { stale = (failure as NodeJS.ErrnoException).code === 'ESRCH'; }
-      } catch (failure) { if (!isMissing(failure)) throw failure; }
-      if (!stale) throw new WorkspaceError('工作区正在处理其他操作，请稍后重试', 423);
-      await rm(path, { recursive: true });
-      await mkdir(path);
+    const target = await this.safePath(`.lazynote/${name}`);
+    const lockfilePath = await this.safePath(`.lazynote/${name}.lock`);
+    let release: () => Promise<void>;
+    try {
+      release = await lockfile.lock(target, { realpath: false, lockfilePath, stale: 10_000, update: 2_000, retries: 0 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ELOCKED') throw new WorkspaceError('工作区正在处理其他操作，请稍后重试', 423);
+      throw error;
     }
-    try { await writeFile(join(path, 'pid'), String(process.pid)); return await action(); }
-    finally { await rm(path, { recursive: true, force: true }); }
+    try { return await action(); }
+    finally { await release(); }
   }
 
   private async state(): Promise<State> {
@@ -200,7 +191,7 @@ export class Workspace {
     ];
     for (const { source, kind: baseKind } of files) {
       const original = await this.read(source) || '';
-      const segments = baseKind === 'article' ? (stripMarker(original) ? [{ start: 0, end: original.length, raw: original }] : []) : baseKind === 'task' ? taskSegments(original) : noteSegments(original);
+      const segments = baseKind === 'article' ? (stripMarker(original).trim() ? [{ start: 0, end: original.length, raw: original }] : []) : baseKind === 'task' ? taskSegments(original) : noteSegments(original);
       const items = segments.map(segment => {
         const proposed = segment.raw.match(markerPattern)?.[1];
         const id = proposed && !seen.has(proposed) ? proposed : randomUUID();
@@ -209,7 +200,7 @@ export class Workspace {
       });
       let updated = original;
       for (const item of [...items].reverse()) if (item.needsMarker) {
-        updated = updated.slice(0, item.start) + withMarker(item.content, item.id, baseKind === 'task') + updated.slice(item.end);
+        updated = updated.slice(0, item.start) + withMarker(item.content, item.id) + (item.end < original.length ? '\n' : '') + updated.slice(item.end);
       }
       if (updated !== original) {
         if (await this.read(source) !== original) throw new WorkspaceError('源文件在读取期间发生变化，请重新读取', 409);
@@ -219,7 +210,7 @@ export class Workspace {
       for (const item of items) {
         const previous = state.records[item.id];
         const contentHash = hash(item.content);
-        const changed = previous?.hash !== contentHash;
+        const changed = previous?.hash !== contentHash || previous.source !== source;
         const now = this.now().toISOString();
         const createdAt = previous?.createdAt || now;
         const url = item.content.match(/https?:\/\/[^\s<>"\]\)]+/)?.[0] || null;
@@ -278,22 +269,22 @@ export class Workspace {
       const state = await this.state();
       await this.sync(state);
       const id = randomUUID();
-      let content = input.content.trim();
+      let content = input.content;
       if (input.kind === 'article') {
         let filename = input.filename?.trim();
         if (!filename || filename.startsWith('.') || /[\/\\\x00-\x1f:*?"<>|]/.test(filename) || filename.length > 180) throw new WorkspaceError('请填写合法文章文件名，不包含路径');
         if (!/\.md$/i.test(filename)) filename += '.md';
         const destination = `articles/inbox/${filename}`;
         const absolute = await this.safePath(destination);
-        try { await writeFile(absolute, withMarker(content, id, false), { flag: 'wx', mode: 0o600 }); }
+        try { await writeFile(absolute, withMarker(content, id), { flag: 'wx', mode: 0o600 }); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new WorkspaceError('同名文章已存在，请换一个文件名', 409); throw error; }
       } else {
         const source = input.kind === 'task' ? 'tasks.md' : 'inbox.md';
         if (input.kind === 'task' && !/^\s*[-*+] \[[ xX]\]\s+/.test(content)) content = `- [ ] ${content}`;
         if (input.kind === 'task' ? taskSegments(content).length !== 1 : noteSegments(content).length !== 1) throw new WorkspaceError('一次创建一条记录；多个记录请在源文件中编辑');
         const original = await this.read(source) || '';
-        const separator = original.trim() ? (input.kind === 'task' ? '\n' : '\n\n---\n\n') : '';
-        await this.atomic(source, original.trimEnd() + separator + withMarker(content, id, input.kind === 'task'));
+        const separator = original.trim() ? `${original.endsWith('\n') ? '' : '\n'}${input.kind === 'task' ? '' : '---\n'}` : '';
+        await this.atomic(source, original + separator + withMarker(content, id));
       }
       await this.sync(state);
       await this.saveState(state);
@@ -314,7 +305,7 @@ export class Workspace {
     if (record.kind === 'task' && taskSegments(content).length !== 1) throw new WorkspaceError('待办必须保留一条 Markdown 复选清单');
     if (record.kind !== 'article' && record.kind !== 'task' && noteSegments(content).length !== 1) throw new WorkspaceError('单条记录中不能包含记录分隔线');
     await this.preserve(id, record.content);
-    const next = original.slice(0, segment.start) + withMarker(content, id, record.kind === 'task') + original.slice(segment.end);
+    const next = original.slice(0, segment.start) + withMarker(content, id) + (segment.end < original.length ? '\n' : '') + original.slice(segment.end);
     await this.atomic(record.source, next);
     await this.sync(state);
     return state.records[id];
@@ -324,7 +315,7 @@ export class Workspace {
     this.validateContent(content);
     return this.lock('write', async () => {
       const state = await this.state(); await this.sync(state);
-      const record = await this.edit(state, id, content.trim(), revision);
+      const record = await this.edit(state, id, content, revision);
       await this.saveState(state); return toPublic(record);
     });
   }

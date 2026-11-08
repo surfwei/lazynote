@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, rename, utimes, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -122,4 +122,46 @@ test('不同来源的同名文章归档冲突时保留来源，不覆盖已归�
   expect(output).not.toContain(conflict.content);
   expect(await readFile(join(root, conflict.source), 'utf8')).toContain(conflict.content);
   await expect(store.create({ kind: 'article', filename: '../逃逸.md', content: '不应写出工作区' })).rejects.toMatchObject({ status: 400 });
+});
+
+test('文章改名后保留新文件名更新归档，不为未变化正文重新调用模型', async () => {
+  const { root } = await workspace();
+  let requests = 0;
+  const store = new Workspace(root, {
+    now: () => new Date('2026-11-08T08:00:00Z'),
+    tagger: async () => { requests++; return ['文章记录']; },
+  });
+  await store.create({ kind: 'article', filename: '原文件名.md', content: '正文保持不变' });
+  await store.organize();
+  await rename(join(root, 'articles/inbox/原文件名.md'), join(root, 'articles/inbox/新文件名.md'));
+  expect((await store.organize()).organized).toBe(1);
+  expect(await readFile(join(root, 'archive/articles/2026/11/新文件名.md'), 'utf8')).toContain('正文保持不变');
+  await expect(readFile(join(root, 'archive/articles/2026/11/原文件名.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(requests).toBe(1);
+});
+
+test('中断留下的过期无主锁不会永久阻塞工作区', async () => {
+  const { root, store } = await workspace();
+  const abandoned = join(root, '.lazynote/write.lock');
+  await mkdir(abandoned);
+  const past = new Date(Date.now() - 30_000);
+  await utimes(abandoned, past, past);
+  const note = await store.create({ kind: 'note', content: '恢复后能正常记录' });
+  expect((await store.snapshot()).records.find(record => record.id === note.id)?.content).toBe('恢复后能正常记录');
+});
+
+test('首次收录与网页编辑保留 Markdown 缩进、首尾空白和原文历史', async () => {
+  const { root, store } = await workspace();
+  const original = '    const x = 1;\n\n末行保留两个空格  \n\n';
+  const path = join(root, 'articles/inbox/缩进代码.md');
+  await writeFile(path, original);
+  const article = (await store.snapshot()).records.find(record => record.kind === 'article')!;
+  expect(article.content).toBe(original);
+  expect(await readFile(path, 'utf8')).toContain(original);
+  const versions = await readdir(join(root, '.lazynote/history', article.id));
+  expect(await readFile(join(root, '.lazynote/history', article.id, versions[0]), 'utf8')).toBe(original);
+  const edited = '    const x = 2;\n\n新末行也保留两个空格  \n';
+  const updated = await store.update(article.id, edited, article.revision);
+  expect(updated.content).toBe(edited);
+  expect((await store.snapshot()).records.find(record => record.id === article.id)?.content).toBe(edited);
 });
