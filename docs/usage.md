@@ -4,26 +4,67 @@
 
 ## 1. 首次安装
 
-安装 Bun 1.4.2 或更新版本（并确保 `bun` 在 PATH 中）。在下载的项目源码目录执行：
+当前是本地 Bun-link 源码安装：没有 Git remote，npm 上也尚无已发布的 `lazynote` 包，GitHub Release 未发布。下面的 npm／mise 命令是**发行完成后的安装方式**，不是目前已验证可下载的地址；不要猜测仓库所有者。
+
+### 源码安装（当前可用）
+
+安装 Bun 1.4.2+，确保 `bun` 在 PATH 中。在下载的源码目录执行：
 
 ```sh
 bun install --frozen-lockfile
+bun run build
 bun link
 ```
 
-`bun link` 在 Bun 全局可执行目录注册 `lazynote`，无需发布到 npm；项目保持私有。若提示找不到 `lazynote`，运行 `bun pm bin -g` 查看目录，确认该目录在当前 shell 的 PATH 中；可按自己的 shell 配置加入 PATH，或直接使用该目录下的 `lazynote` 绝对路径，不必自动改写 shell 配置。
-
-当前终端临时加入 PATH：
+`bun link` 在 Bun 全局可执行目录注册 `lazynote`，不需要先发布 npm 包。若找不到命令，运行 `bun pm bin -g` 查看目录，可临时执行：
 
 ```sh
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
-若希望新终端也生效，再将这行加入自己使用的 shell 配置；本项目不会自动改写配置。
+新终端的 PATH 请自行配置；程序不会改写 shell 配置。项目已包含 Vite-plus，无需另装全局 `vp`。更新源码后在原安装目录重新执行 `bun install --frozen-lockfile` 和 `bun run build`；路径未变无需重新 `bun link`，不要移动或删除链接来源。
 
-项目已经包含 Vite-plus，无需另装全局 `vp`。更新源码后在原项目目录重新执行 `bun install --frozen-lockfile`；只要仓库路径未变，无需再次 `bun link`。不要移动或删除作为安装来源的源码仓库。
+### npm 发行包（发布后）
 
-然后进入自己的内容目录（下面的路径替换为实际目录），而不是必须留在安装目录：
+先安装 Bun 1.4.2+ 供命令运行，并准备 npm。npm 只是分发渠道，不替换项目的 Bun 开发流程：
+
+```sh
+npm install --global lazynote
+lazynote -v
+```
+
+发行包自带 `dist` 前端，只需正常安装生产依赖，不需要 `devDependencies`、Vite 或本地构建。npm 本身不会提供 Bun 运行时；不要因 npm 安装成功就省略 Bun。
+
+### mise GitHub 原生发行包（发布后）
+
+发布者须先把真实仓库的 release workflow 配置完成并上传原生发行包。将下列 `OWNER` 替换为该真实仓库所有者；它是参数说明，不是已存在的账号或可直接使用的地址：
+
+```sh
+mise use --global github:OWNER/lazynote@latest
+lazynote -v
+```
+
+初始 CI 发行目标是 macOS arm64 与 Linux x64（glibc）；下载归档只含独立可执行文件，已嵌入 Bun 运行时、只读前端与正文提取所需资源，不依赖外部 Bun、npm、源码仓库或开发工具。发行资产附有 `SHA256SUMS`。mise 按当前安装元数据中的完整 GitHub backend 确认来源；程序不内置或猜测 OWNER。
+
+### 查看版本与只更新 LazyNote
+
+```sh
+lazynote -v
+lazynote --version
+lazynote update
+```
+
+版本命令只打印 LazyNote 自身版本，不创建内容目录。`update` 只接受无额外参数的调用：
+
+- mise：先根据正在运行的真实可执行文件与 `mise ls --installed --json` 的规范化安装路径匹配，使用该记录中的完整 `github:OWNER/lazynote` backend。随后执行显式目标的 `mise upgrade --bump <该 backend>`，**升级到最新版本并更新该工具所属配置中的固定版本／范围**；有配置来源时在该配置目录执行，不改其他工具。普通 `mise upgrade <backend>` 会保留原有范围，和此处有意使用的 `--bump` 不同。需要保留 pin 时不要运行 `lazynote update`，请自行使用 mise 的范围保持命令。
+- npm：确认当前命令确实属于 npm 的全局安装、全局 root 与 prefix 一致且不是源码链接，再在该已确认的 prefix 中只安装 `lazynote@latest`。不会改当前笔记目录的包配置。
+- 当前 Bun-link 源码安装、无法匹配来源或不支持的安装方式：明确失败并给出手动更新／重新安装指引，不冒充成功，不自动拉取未知仓库、不猜测包名、不转而更新其他工具。
+
+该命令不会升级 Bun、mise、npm 或其他包，也不会改 `.env`、原文、标签或归档。mise 配置缺少来源信息时只对已匹配的同一 backend 使用 `--inactive`，不执行无目标的批量升级；来源不明确或存在歧义时拒绝猜测。
+
+### 在内容目录使用
+
+安装完成后进入自己的内容目录，而不是必须留在安装目录：
 
 ```sh
 mkdir -p ~/Documents/my-notes
@@ -31,11 +72,11 @@ cd ~/Documents/my-notes
 lazynote web
 ```
 
-保持网页终端运行；另开终端进入同一内容目录，按需运行 `lazynote tag` 和 `lazynote archive`。默认原文、归档、索引与 `.env` 均以调用命令时的当前目录为根，不以安装目录为根；网页前端仍从安装来源的源码仓库加载。使用命令绝对路径也遵循同一规则。
+保持网页终端运行；另开终端进入同一内容目录，按需运行 `lazynote tag` 和 `lazynote archive`。原文、归档、索引与 `.env` 默认以调用命令时的当前目录为根。网页仅服务安装包自身的构建产物，不把内容目录或源码目录当静态文件目录；使用命令绝对路径也遵循同一规则。
 
 ## 2. 配置自动标签
 
-仅在需要自动标签时，参考安装源码目录中的 `.env.example`，在调用命令的内容目录创建 `.env`，用文件编辑器填写。已有 `.env` 时直接编辑，不覆盖原来的密钥。
+仅在需要自动标签时，参考发行包或源码目录中的 `.env.example`，在调用命令的内容目录创建 `.env`，用文件编辑器填写。原生单文件安装可直接使用下面的配置示例。已有 `.env` 时直接编辑，不覆盖原来的密钥。
 
 ```dotenv
 OPENAI_BASE_URL=https://api.openai.com/v1
@@ -198,6 +239,8 @@ archive/
 | 收藏正文获取失败 | 链接、备注和上次成功数据仍保留；下次 `lazynote tag` 可重试。已有标签或归档不代表正文获取成功。 |
 | 提示工作区正忙 | 等待当前命令结束；异常退出留下的锁约 10 秒后可恢复，不手工删除锁目录。 |
 | 删除源文件后仍看见文章 | 已归档记录可能保留收录副本，阅读层会提示源文件不可用；删除源文件不等于清理归档与历史。 |
+| 提示缺少网页构建产物 | 源码安装请回安装目录执行 `bun run build`；npm／原生安装请重新安装完整发行包，不从内容目录启动 Vite 兜底。 |
+| `lazynote update` 拒绝当前安装 | 当前 Bun-link 源码安装需手动更新源码、安装依赖并构建；发行安装请核对 npm 全局安装或 mise 的真实安装元数据，不更新 Bun 或其他工具替代。 |
 
 没有强制重打标签或网页手工改标签的命令，也没有合并处理命令或旧命令别名。AI 只生成标签，不生成摘要、不改原文，也不决定日期或文件路径。
 

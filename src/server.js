@@ -1,15 +1,17 @@
 import { once } from 'node:events'
+import { access, readFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
+import { extname, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import express from 'express'
 import { createApplication } from './api.js'
 import { workspaceRoot } from './config.js'
 import { Workspace } from './workspace.js'
 
-/** Serve the readonly loopback application with the development frontend.
+/** Serve the installed production frontend and readonly API on loopback.
  * @returns {Promise<void>} Resolves after the loopback server is listening and shutdown handlers are installed.
- * @throws {Error} Rejects invalid port configuration or workspace and development-server startup failures.
+ * @throws {Error} Rejects invalid ports, missing built assets, workspace failures, or listener startup failures.
  */
 export async function start() {
   /** Configured listener-port text before validating the allowed TCP port range.
@@ -20,6 +22,18 @@ export async function start() {
   const port = Number(rawPort)
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('LAZYNOTE_PORT 必须是 1–65535 的端口号')
+  /** Bun flattens the compiled entry into its virtual root; npm retains the src directory.
+   * @type {boolean} */
+  const compiled = import.meta.url.startsWith('file:///$bunfs/')
+  /** Installation-owned frontend, never the caller's content directory or original build machine.
+   * @type {string} */
+  const frontendRoot = fileURLToPath(new URL(compiled ? './dist/' : '../dist/', import.meta.url))
+  try {
+    await access(join(frontendRoot, 'index.html'))
+  }
+  catch {
+    throw new Error('缺少网页构建产物：源码安装请在安装目录执行 bun run build；npm 或原生安装请重新安装完整的 LazyNote 发行包')
+  }
   /** Content workspace exposed only through readonly browser routes.
  * @type {import('./workspace.js').Workspace} */
   const workspace = new Workspace(workspaceRoot())
@@ -27,41 +41,81 @@ export async function start() {
   /** Same-origin readonly API application receiving frontend middleware after its protected routes.
  * @type {import('express').Express} */
   const app = createApplication(workspace)
-  /** Loopback HTTP listener shared with the frontend websocket transport.
- * @type {import('node:http').Server} */
+  if (compiled) {
+    app.use(/** Bun embedded assets support readFile but not Express/send's file-descriptor streams.
+     * @param {import('express').Request} request Readonly asset request after protected API routes.
+     * @param {import('express').Response} response Native executable's HTTP response.
+     * @param {import('express').NextFunction} next Continue for absent assets or propagate genuine read failures.
+     * @returns {Promise<void>} Sends only installation-owned embedded frontend bytes.
+     */
+      async (request, response, next) => {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          next()
+          return
+        }
+        /** Decode before resolving so encoded traversal cannot leave the embedded frontend.
+         * @type {string} */
+        let pathname
+        try {
+          pathname = decodeURIComponent(request.path)
+        }
+        catch {
+          response.sendStatus(400)
+          return
+        }
+        /** Match normal static index behavior without exposing any other virtual filesystem location.
+         * @type {string} */
+        const target = resolve(frontendRoot, `.${pathname === '/'
+          ? '/index.html'
+          : pathname}`)
+        /** Component-wise containment also rejects hidden installation files.
+         * @type {string} */
+        const child = relative(frontendRoot, target)
+        if (!child || child === '..' || child.startsWith(`..${sep}`) || child.split(sep).some(/** Keep hidden paths inaccessible like the npm static server.
+         * @param {string} segment Relative asset path component.
+         * @returns {boolean} Whether this component denotes a hidden path.
+         */ segment => segment.startsWith('.'),
+        )) {
+          next()
+          return
+        }
+        try {
+          /** Direct embedded reads avoid unsupported fs.open/createReadStream handles.
+           * @type {Buffer} */
+          const content = await readFile(target)
+          response.type(extname(target)).send(content)
+        }
+        catch (error) {
+          if ((/** @type {NodeJS.ErrnoException} */ (error)).code === 'ENOENT' || (/** @type {NodeJS.ErrnoException} */ (error)).code === 'EISDIR')
+            next()
+          else
+            next(error)
+        }
+      },
+    )
+  }
+  else {
+    app.use(express.static(frontendRoot, {
+      dotfiles: 'deny',
+      index: 'index.html',
+      redirect: false,
+    }))
+  }
+  /** HTTP listener owns no development watchers or runtime build services.
+   * @type {import('node:http').Server} */
   const server = createHttpServer(app)
-  /** Frontend development server mounted in middleware mode on the protected local application.
- * @type {import('vite').ViteDevServer} */
-  const vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)),
-    server: {
-      middlewareMode: true,
-      ws: { server },
-    },
-    appType: 'spa',
-  })
-  app.use(vite.middlewares)
-  try {
-    server.listen(port, '127.0.0.1')
-    await once(server, 'listening')
-  }
-  catch (/** Failed listener startup must not leave frontend watchers keeping the CLI alive.
-   * @type {unknown} */
-    error) {
-    await vite.close()
-    throw error
-  }
+  server.listen(port, '127.0.0.1')
+  await once(server, 'listening')
   console.log(`懒记已启动：http://127.0.0.1:${port}`)
   console.log(`内容目录：${workspace.root}`)
   console.log('按需另开终端执行：lazynote tag（打标签）或 lazynote archive（归档）')
-  /** Close frontend services, the listener, and active loopback connections during shutdown.
-   * @type {() => Promise<void>}
+  /** Close the listener and active loopback connections without leaving background resources.
+   * @type {() => void}
    */
-  const stop /** Stop frontend services and close the loopback listener and active HTTP connections.
- * @returns {Promise<void>} Resolves once Vite has closed and HTTP shutdown has been initiated.
- */
-    = async () => {
-      await vite.close()
+  const stop /** Release the loopback port and terminate active HTTP connections.
+   * @returns {void} Initiates graceful listener shutdown.
+   */
+    = () => {
       server.close()
       server.closeAllConnections()
     }

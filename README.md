@@ -6,11 +6,15 @@
 
 完整步骤见 **[使用指南](docs/usage.md)**：首次安装、模型配置、记录格式、自动标签、归档位置、网页操作与故障处理。
 
-需要 Bun 1.4.2+。在源码目录执行 `bun install --frozen-lockfile`、`bun link` 注册命令；确保 `bun pm bin -g` 输出的目录在 PATH 中。随后进入自己的内容目录运行以下命令，内容和 `.env` 默认属于调用时的当前目录，而非安装目录；前端仍来自安装源码仓库。更新同一路径的源码并重新安装依赖后无需重新注册。
+三种安装渠道：源码使用 Bun 1.4.2+，执行 `bun install --frozen-lockfile`、`bun run build`、`bun link`；npm 发行包同样需要 Bun 1.4.2+，但不需要开发依赖；mise 的 GitHub 发行包是包含运行时与前端的原生可执行文件，不需要另装 Bun。内容和 `.env` 默认属于调用时的当前目录；网页只服务安装包自己的构建产物，不暴露源码或内容目录。
+
+当前仅有本地 Bun-link 源码安装，没有 Git remote、已发布的 npm 包或 GitHub Release；不能直接假定 `npm install -g lazynote` 或 mise 安装已可用。发布与安装的真实前置条件、`github:OWNER/lazynote` 中的 owner 以及配置版本固定规则见[使用指南](docs/usage.md#1-首次安装)。
 
 - `lazynote tag`：获取所需收藏公开正文并生成中文主题标签，只更新索引，不写归档；需要模型配置。
 - `lazynote archive`：只使用本地已有内容与标签按日期归档，不调用模型、不获取网页；无需模型配置，配置错误也不阻塞归档。
 - `lazynote web`：启动只读网页，默认 http://127.0.0.1:5173 。
+- `lazynote -v` / `lazynote --version`：显示 LazyNote 自身版本，不初始化内容目录。
+- `lazynote update`：仅更新当前安装渠道中的 LazyNote 自身，不更新 Bun、mise、npm 或其他工具；源码链接安装需自行更新源码并重新构建。
 
 内容与待办状态都在源文件中维护。两条命令各自增量执行，失败时重试对应阶段；网页保持只读。
 
@@ -20,9 +24,17 @@
 bun run check
 ```
 
-该命令依次执行 ESLint、Vite-plus 测试与生产构建。CI 使用相同命令，不能跳过 JSDoc 校验。项目源码、组件和测试均为 JavaScript；没有 TypeScript 编译步骤。
+该命令依次执行 ESLint、生产前端构建与 Vite-plus 测试。网页集成测试使用真实构建产物；单独运行测试前先执行 `bun run build`。CI 使用相同命令，不能跳过 JSDoc 校验。项目源码、组件和测试均为 JavaScript；没有 TypeScript 编译步骤。
 
 可分别运行 `bun run test` 与 `bun run build`。测试由 Vite-plus 执行；不要使用 `bun test`，它会启动 Bun 内置测试运行器而不是项目的测试脚本。
+
+## 发行
+
+`bun run release:binary` 先构建前端，再使用 [Bun 独立可执行文件编译器](https://bun.sh/docs/compiler/executables#embed-directories)（`compile.assets` 等价于 `--asset dist`）嵌入只读前端与 jsdom 运行时资源。原生执行文件、按主机系统与架构命名的 `.tar.gz` 和对应 `.sha256` 输出到 `release/`。该目录不是内容目录，也不会进入 npm 包。
+
+`.github/workflows/release.yml` 接受版本标签或手工指定已有标签，要求标签严格等于 `v` 加 `package.json` 版本；分别在 macOS arm64、Linux x64 原生 runner 检查和编译，再向当前 workflow 所属仓库上传归档及 `SHA256SUMS`，最后用 npm OIDC 发布。仓库所有者从 workflow 的真实仓库上下文获得，不写死 GitHub 地址。npm 发布前 `prepack` 构建前端；消费者安装仅需生产依赖与 Bun，无运行时 Vite。
+
+运行 workflow 前必须先建立真实远程仓库与版本标签、允许 GitHub Release 写入，并在 npm 为 `lazynote` 配置当前仓库、`release.yml` 和 `npm` environment 对应的 trusted publisher。首次创建包可能需要包所有者先完成 npm 的人工初始化；本项目不会注册账号、上传代码或替你配置发布权限。当前没有实际执行发布，不将 workflow 文件视作发布成功证据。
 
 ## 技术约束
 

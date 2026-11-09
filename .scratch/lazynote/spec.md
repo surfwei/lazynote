@@ -68,8 +68,10 @@
 ### 命令与网页
 
 - `lazynote web` 启动一个绑定回环地址的本机只读浏览界面；`lazynote tag` 与 `lazynote archive` 按各自源状态执行，不缓存有副作用的任务，不保留合并命令或别名。
-- 安装与运行使用 Bun 1.4.2+：源码目录执行 `bun install --frozen-lockfile`、`bun link`，将 `bun pm bin -g` 返回目录纳入 PATH 后，在内容目录运行三个命令。默认内容根与 `.env` 根为调用者当前目录，前端根为安装源码目录；`LAZYNOTE_ROOT` 仍只覆盖内容根，相对路径按当前目录解析。同一路径更新源码与依赖无需重新注册；包保持私有，不要求发布。
-- 开发检查使用 `bun run check`，分项为 `bun run test`、`bun run build`；保留 Vite-plus 测试，不用会遮蔽项目脚本的 Bun 内置 `bun test`。CI 固定 Bun 1.4.2，冻结安装后执行同一检查链；帮助及无效参数不得初始化工作区。
+- 提供源码、npm 与 mise GitHub 三种安装渠道。源码在 Bun 1.4.2+ 中执行 `bun install --frozen-lockfile`、`bun run build`、`bun link`；npm 包自带生产前端，只需生产依赖与 Bun 1.4.2+；GitHub 原生可执行文件嵌入运行时、前端与 jsdom 资源，不依赖外部 Bun 或源码。网页静态根只取安装包自有 `dist`，绝不暴露源码或调用者目录；缺失构建明确失败。默认内容根与 `.env` 根为调用者当前目录，`LAZYNOTE_ROOT` 仍只覆盖内容根。
+- `lazynote -v`／`--version` 显示包版本；`lazynote update` 仅更新 LazyNote，不升级 Bun、mise、npm 或无关工具。mise 来源必须从真实可执行文件所属安装路径与已安装元数据推导完整 `github:OWNER/lazynote`，显式 `upgrade --bump` 只更新该 backend 到最新并调整其配置 pin；npm 只更新已确认的全局 prefix 中的 `lazynote@latest`。源码链接及不明确来源拒绝猜测，给出手动更新指引。
+- 原生发行脚本产生主机系统／架构命名的可执行归档与 SHA256；workflow 在 macOS arm64、Linux x64 原生 runner 检查、编译并向当前仓库发布，再使用 npm OIDC。标签必须等于 `v` 加 manifest 版本；仓库、npm 包所有权与 trusted publisher 配置由发布者外部建立。当前无 Git remote 或已发布包，不把发布配置当作实际上传证据。
+- 开发检查使用 `bun run check`，顺序为 lint → build → tests；网页测试只请求真实生产前端与其 JS/CSS，不依赖 UI 标题或源码接口。保留 Vite-plus 测试，不用 Bun 内置 `bun test`。CI 固定 Bun 1.4.2，冻结安装后执行相同检查链；帮助、版本及无效参数不得初始化工作区。
 - 页面只保留精简顶部栏、内容类型标签、搜索／来源／主题筛选与卡片网格，不使用侧边栏或常驻说明。宽屏多列、平板两列、窄屏单列；不使用固定列表／详情分栏。
 - 点击卡片打开独立阅读层，包含原文、日期、标签、独立的标签／归档状态、来源与上次归档位置。待办以静态图标或文字展示完成状态与明确截止日期，不提供勾选控件。
 - 网页没有新增、编辑、删除、修改标签或更新待办状态的能力；HTTP 接口只允许 GET/HEAD，其余方法返回 405，而不是只隐藏按钮。
@@ -105,7 +107,7 @@
 
 ## 技术约束
 
-- 全项目 JavaScript 与 JSDoc，不保留 TypeScript 源码、React 入口或旧 npm 锁文件；Bun 1.4.2+ 负责安装与命令运行，Vite-plus 保留用于构建与测试。
+- 全项目 JavaScript 与 JSDoc，不保留 TypeScript 源码、React 入口或旧 npm 锁文件；Bun 1.4.2+ 负责开发与 npm 包运行，原生 GitHub 发行物包含运行时。Vite-plus 仅保留用于构建与测试，不进入网页运行时。
 - Vue 3、Pinia、Vue Router、Tailwind CSS、UnoCSS Carbon 图标、xe-utils、dayjs、vue-hooks-plus；基础、布局与业务职责分开。
 - Axios 模块统一消费 `{ code, data, message }`，支持同请求去重、取消、统一错误通知；不添加账号系统。
 - 固定视口、唯一布局主滚动区、路由内存滚动恢复、阅读层滚动隔离；超过 200 条匹配记录按响应式卡片行虚拟化。

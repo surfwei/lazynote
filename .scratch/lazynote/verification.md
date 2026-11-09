@@ -1,6 +1,19 @@
 # LazyNote 验证记录
 
-## 当前：Bun 与 lazynote 命令
+## 当前：版本、自身升级与发行包
+
+- `lazynote -v` 与 `--version` 实跑均输出 `1.0.0`。版本来自安装包元数据，原生编译时嵌入；帮助与版本不初始化内容目录或读取模型配置。
+- `update` 以真实命令路径确认安装来源：mise 仅匹配已激活的 GitHub `lazynote` 安装；npm 仅匹配无符号链接、root/prefix 一致的全局安装。来源歧义、失活版本、源码链接及管理器失败均拒绝或报错，不回退到别的渠道，不更新 Bun、mise、npm 或其他工具。
+- 使用真实 npm、隔离本地 registry 和临时全局 prefix 安装实际 CLI／updater，执行 `lazynote update` 后版本从夹具 `1.0.0` 变为 `2.0.0`；原笔记逐字保留，未创建索引。当前真实 Bun-link 安装也已实跑，明确拒绝自动覆盖源码。
+- `bun run check` 通过：ESLint 零警告、前端构建、8 个文件共 48 项测试。新增 mise/npm 子进程边界回归覆盖实际安装归属、Bun 解释器误判防护、相邻路径、链接、范围不一致及失败不回退。尚未对已发布 GitHub 版本执行真实 mise 网络升级。
+- `bun run release:binary` 生成 macOS arm64 原生归档及 SHA256，校验通过。将归档解压到源码之外，PATH 仅含系统目录：版本、3 条本地归档、模型夹具标签均成功；标签不改变旧归档，随后归档写入标签，原文保留。原生正文采集实际保存 `https://viteplus.dev/guide/run` 的 10,190 字符，证明 jsdom 资源随程序可用。
+- 实际 npm tarball 仅含后端、已构建前端、文档与许可，无原文、密钥或前端开发源码；真实全局安装 `--omit=dev` 后启动生产网页，不依赖运行时 Vite。
+- 原生网页最初复现为 `/` 返回 404：Bun 嵌入文件可直接读取，但 Express/send 的文件描述符流无法打开。改为受目录边界及隐藏路径保护的直接嵌入资源读取；同一真实网页回归通过 `LAZYNOTE_TEST_BINARY` 指向解包程序，先失败后两项通过。发布 workflow 也运行这组原生网页回归，不只检查版本号。
+- BrowserOS neo 实测原生与 npm 生产网页均显示 3 张隔离卡片、Carbon 图标正常、编辑框为 0、保持只读；两处与实际用户网页控制台均无错误或警告。实际用户工作区仍为 0 条，生产服务为 http://127.0.0.1:5173 。
+- 发布 workflow 使用真实仓库上下文生成 npm repository 元数据与 OIDC 发布，原生目标为 macOS arm64／Linux x64；macOS 使用 [GitHub 官方当前文档](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 列出的 `macos-15` arm64 标签，工作流 YAML 已解析验证，未在远程执行。
+- 核对时无 Git remote、`gh` 不可用、npm 查询 `lazynote` 返回 404；未注册账号、创建仓库或执行远程发布。真实首次发布仍需仓库、包权限及 npm trusted publisher 配置，README 与使用指南明确说明。模型仍仅用协议夹具，不代表真实模型鉴权或质量验收。
+
+## 历史：Bun 与 lazynote 命令
 
 - `bun link` 已注册可执行入口，真实调用 `lazynote web`、`lazynote tag`、`lazynote archive`；入口使用 Bun shebang。无参数与帮助不初始化工作区，未知命令或多余参数失败且不写文件。
 - 已迁移为 `bun.lock`，删除 pnpm 锁与工作区配置。原目录及仅复制源码、配置、清单的全新目录均通过 Bun 冻结安装与 `bun run check`：ESLint 零警告、7 个测试文件共 34 项测试、Vite-plus 构建。检查时 PATH 只含 Bun 与系统目录，没有 Node。

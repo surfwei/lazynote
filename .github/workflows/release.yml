@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag matching package.json (for example v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin-arm64
+          - runner: ubuntu-24.04
+            platform: linux-x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Validate tag against package manifest
+        run: bun -e 'import { version } from "./package.json"; if (process.env.RELEASE_TAG !== `v${version}`) throw new Error("Release tag must match package.json version")'
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run release:binary
+      - name: Run the archived native executable outside the repository
+        shell: bash
+        run: |
+          staging="$(mktemp -d)"
+          tar -xzf release/lazynote-*-${{ matrix.platform }}.tar.gz -C "$staging"
+          cd "$staging"
+          actual="$(./lazynote -v)"
+          test "v$actual" = "$RELEASE_TAG"
+          cd "$GITHUB_WORKSPACE"
+          LAZYNOTE_TEST_BINARY="$staging/lazynote" bun run test tests/web-command.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lazynote-${{ matrix.platform }}
+          path: |
+            release/*.tar.gz
+            release/*.sha256
+          if-no-files-found: error
+
+  github-release:
+    needs: native
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lazynote-*
+          merge-multiple: true
+          path: release
+      - name: Assemble and validate the SHA256 manifest
+        working-directory: release
+        run: |
+          cat ./*.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish versioned native release assets
+        run: gh release create "$RELEASE_TAG" release/*.tar.gz release/SHA256SUMS --repo "$GH_REPO" --verify-tag --generate-notes --title "$RELEASE_TAG"
+
+  npm:
+    needs: github-release
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: Validate tag against package manifest
+        run: bun -e 'import { version } from "./package.json"; if (process.env.RELEASE_TAG !== `v${version}`) throw new Error("Release tag must match package.json version")'
+      - run: bun install --frozen-lockfile
+      - name: Record the real repository for npm provenance
+        run: npm pkg set repository.type=git "repository.url=git+https://github.com/${GITHUB_REPOSITORY}.git"
+      - name: Publish the package with npm trusted publishing
+        run: npm publish --provenance --access public

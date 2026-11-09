@@ -12,7 +12,9 @@
 - 保留可查备忘与待办；用户明确取消定期复习，不实现复习队列或记忆调度。
 - AI 通过模型 API 接入，不使用 Codex、Claude CLI 或本地模型作为默认方案。
 - 使用 `lazynote web` 启动本机网页及其运行期间所需的服务；构建与测试使用项目内 Vite-plus，不依赖全局安装。
-- 命令以私有源码仓库通过 Bun 1.4.2+ 安装和 `bun link` 注册，用户从内容目录调用 `lazynote web/tag/archive`。内容与 `.env` 默认随调用者当前目录，前端仍随安装源码仓库；`LAZYNOTE_ROOT` 规则不变。开发和 CI 保留 Vite-plus，通过 `bun run check` 检查，不用 Bun 内置测试替代。
+- 开发和源码安装保留 Bun 1.4.2+：冻结安装依赖、`bun run build` 后 `bun link`，内容与 `.env` 默认随调用者当前目录；`LAZYNOTE_ROOT` 不变。网页只服务安装包自己的构建前端，不运行 Vite 或暴露源码／内容目录。`bun run check` 按 lint → build → tests 执行。
+- 用户进一步明确需要 npm 或 mise `github:OWNER/lazynote` 分发、`lazynote -v` 与只升级 LazyNote 自身的 `lazynote update`。npm 保留 Bun 运行时依赖；原生 GitHub 发行包嵌入 Bun、前端和所需资源。mise 必须从真实安装元数据推导 backend，不编造 owner；只对该目标执行 `upgrade --bump`，明确会更新该工具配置 pin。源码链接无法自更新时如实给出手动更新步骤，不升级 Bun／mise／npm 代替。
+- 当前没有 Git remote、已发布 npm 包或 GitHub Release，不能执行真实在线安装／更新验收。workflow 的仓库上下文提供实际 owner；发布者须外部配置远程仓库、版本标签、npm 包权限和 OIDC trusted publisher，交付发行代码不等于已经发布。
 - 用户明确要求标签与归档拆成两条独立命令：`lazynote tag` 获取所需公开正文并生成标签，不写归档；`lazynote archive` 仅本地确定性归档，不联网、不依赖模型配置。取代早期合并入口，不保留旧命令或别名，不使用每日定时任务或任务结果缓存。
 - AI 自动摘要尚未获确认，不将其列为必需功能。
 - 使用时间目录与主题标签：随手记按天归档，文章按年/月归档并保留用户文件名；网页支持按主题标签筛选。

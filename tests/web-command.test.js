@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from 'vite-plus/test'
 
-/** Absolute executable path deliberately invoked outside the repository.
+/** Exercise the same public lifecycle for source commands and actual release executables.
  * @type {string}
  */
-const commandPath = fileURLToPath(new URL('../src/cli.js', import.meta.url))
+const commandPath = process.env.LAZYNOTE_TEST_BINARY || fileURLToPath(new URL('../src/cli.js', import.meta.url))
 
 /** Bind and release a loopback port, selecting a free one or proving a previous listener is gone.
  * @param {number} [port] Requested port, or zero to select an unused ephemeral port.
@@ -205,7 +205,7 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
         expect(mutation.headers.get('allow')).toBe('GET, HEAD')
         expect(await mutation.json()).toEqual({ code: 405, data: null, message: '网页仅支持只读访问' })
         expect(await readFile(join(root, 'inbox.md'), 'utf8')).toBe(original)
-        /** HTML must come from the installed repository frontend, not the decoy in the content directory.
+        /** HTML must come from the installed build, not the decoy in the content directory.
        * @type {Response}
        */
         const frontend = await fetch(address, {
@@ -213,20 +213,67 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
         })
         expect(frontend.status).toBe(200)
         expect(frontend.headers.get('content-type')).toContain('text/html')
-        /** Served document must expose the real application shell rather than cwd content.
+        /** Build-generated asset URLs select real browser resources without coupling to UI markup.
        * @type {string}
        */
         const html = await frontend.text()
         expect(html).not.toContain('内容目录不是前端根目录')
-        /** Transforming the real Vue entry component also proves module-relative Vite plugins were loaded.
-       * @type {Response}
-       */
-        const component = await fetch(`${address}/src/client/App.vue`, {
+        /** Bundled JavaScript entries referenced by the served production document.
+         * @type {string[]} */
+        const scripts = Array.from(html.matchAll(/<script\b[^>]+\bsrc=["']([^"']+\.js(?:\?[^"']*)?)["']/g), /** Keep the actual built script URL.
+         * @param {RegExpExecArray} match Script element and its source URL.
+         * @returns {string} Script URL from the build output.
+         */ match => match[1])
+        /** Bundled stylesheet URLs referenced by the same document.
+         * @type {string[]} */
+        const styles = Array.from(html.matchAll(/<link\b[^>]+\bhref=["']([^"']+\.css(?:\?[^"']*)?)["']/g), /** Keep the actual built stylesheet URL.
+         * @param {RegExpExecArray} match Link element and its stylesheet URL.
+         * @returns {string} Stylesheet URL from the build output.
+         */ match => match[1])
+        expect(scripts.length).toBeGreaterThan(0)
+        expect(styles.length).toBeGreaterThan(0)
+        for (/** Production assets requested exactly as the browser discovers them.
+          * @type {string} */
+          const url of [
+            ...scripts,
+            ...styles,
+          ]) {
+          /** Real bundled resource response must not fall back to an HTML shell.
+           * @type {Response} */
+          const asset = await fetch(new URL(url, address), {
+            signal: AbortSignal.timeout(5000),
+          })
+          expect(asset.status).toBe(200)
+          expect(asset.headers.get('content-type')).toContain(url.includes('.css')
+            ? 'text/css'
+            : 'javascript')
+          expect((await asset.text()).length).toBeGreaterThan(0)
+        }
+        for (/** Neither installation source nor content-directory files are static assets.
+          * @type {string} */
+          const path of [
+            '/src/client/App.vue',
+            '/src/server.js',
+            '/package.json',
+            '/.env',
+            '/inbox.md',
+            '/.lazynote/state.json',
+            '/node_modules/jsdom/package.json',
+          ]) {
+          /** Private or source URL must remain absent rather than receiving SPA fallback content.
+           * @type {Response} */
+          const privateFile = await fetch(`${address}${path}`, {
+            signal: AbortSignal.timeout(5000),
+          })
+          expect(privateFile.status).toBe(404)
+        }
+        /** API not-found handling must precede the frontend static middleware.
+         * @type {Response} */
+        const missingApi = await fetch(`${address}/api/missing`, {
           signal: AbortSignal.timeout(5000),
         })
-        expect(component.status).toBe(200)
-        expect(component.headers.get('content-type')).toContain('javascript')
-        await component.text()
+        expect(missingApi.status).toBe(404)
+        expect(await missingApi.json()).toEqual({ code: 404, data: null, message: '接口不存在' })
         expect(child.kill('SIGTERM')).toBe(true)
         expect(await within(closed.promise, 5000, 'web 未在 SIGTERM 后退出')).toEqual({ code: 0, signal: null })
         expect(await availablePort(port)).toBe(port)

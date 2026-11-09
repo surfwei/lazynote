@@ -1,10 +1,7 @@
 #!/usr/bin/env bun
 
 import process from 'node:process'
-import { createTagger } from './ai.js'
-import { collectPublicArticle } from './collector.js'
-import { readModelConfig, workspaceRoot } from './config.js'
-import { Workspace } from './workspace.js'
+import { version } from './version.js'
 
 /** Discoverable commands never run a stage implicitly or combine side effects.
  * @type {string}
@@ -14,19 +11,29 @@ const usage = `用法：lazynote <命令>
   web      启动本机只读网页
   tag      获取所需公开正文并生成主题标签
   archive  仅使用本地内容按日期归档
+  update   按安装来源升级 LazyNote 自身
+  -v       显示当前版本（也支持 --version）
 
 在内容目录中执行；可使用 LAZYNOTE_ROOT 指定内容目录。
 使用 lazynote --help 查看帮助。`
 
 /** Load network integrations only when the user explicitly requests tagging.
- * @returns {import('./shared.js').Services} Optional classifier and guarded public-article collector.
+ * @returns {Promise<import('./shared.js').Services>} Optional classifier and guarded public-article collector.
  * @throws {Error} Rejects invalid model settings for tagging, never for archival.
  */
-function tagServices() {
+async function tagServices() {
+  /** Model settings are loaded only by the explicit tag command.
+   * @type {typeof import('./config.js')}
+   */
+  const { readModelConfig } = await import('./config.js')
   /** Complete model settings are deliberately never read by the archive command.
    * @type {import('./shared.js').ModelConfig|null}
    */
   const model = readModelConfig()
+  /** Network adapters are not imported by informational or self-update commands.
+   * @type {[typeof import('./ai.js'), typeof import('./collector.js')]}
+   */
+  const [{ createTagger }, { collectPublicArticle }] = await Promise.all([import('./ai.js'), import('./collector.js')])
   return {
     tagger: model
       ? createTagger(model)
@@ -48,6 +55,18 @@ async function main() {
     console.log(usage)
     return
   }
+  if (process.argv.length === 3 && (command === '-v' || command === '--version')) {
+    console.log(version)
+    return
+  }
+  if (process.argv.length === 3 && command === 'update') {
+    /** Keep installation updates isolated from content and model integrations.
+     * @type {typeof import('./updater.js')}
+     */
+    const { update } = await import('./updater.js')
+    await update()
+    return
+  }
   if (process.argv.length !== 3 || (command !== 'web' && command !== 'tag' && command !== 'archive'))
     throw new Error(usage)
   if (command === 'web') {
@@ -58,11 +77,15 @@ async function main() {
     await start()
     return
   }
+  /** File operations initialize only after an explicit content operation was selected.
+   * @type {[typeof import('./config.js'), typeof import('./workspace.js')]}
+   */
+  const [{ workspaceRoot }, { Workspace }] = await Promise.all([import('./config.js'), import('./workspace.js')])
   /** Archival receives no network services and does not require valid model configuration.
    * @type {Workspace}
    */
   const workspace = new Workspace(workspaceRoot(), command === 'tag'
-    ? tagServices()
+    ? await tagServices()
     : {})
   /** Human-readable operation name without implying completion of the other stage.
    * @type {string}
