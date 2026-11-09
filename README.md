@@ -6,6 +6,8 @@
 
 完整步骤见 **[使用指南](docs/usage.md)**：首次安装、模型配置、记录格式、自动标签、归档位置、网页操作与故障处理。
 
+后续 todo／inbox／blog 工作流的已确认规则与待讨论项见 **[工作流讨论记录](docs/workflow-discussion.md)**；讨论尚未完成，该文档不代表功能已经实现。
+
 三种安装渠道：源码使用 Bun 1.4.2+，执行 `bun install --frozen-lockfile`、`bun run build`、`bun link`；npm 发行包同样需要 Bun 1.4.2+，但不需要开发依赖；mise 的 GitHub 发行包是包含运行时与前端的原生可执行文件，不需要另装 Bun。内容和 `.env` 默认属于调用时的当前目录；网页只服务安装包自己的构建产物，不暴露源码或内容目录。
 
 当前仅有本地 Bun-link 源码安装，没有 Git remote、已发布的 npm 包或 GitHub Release；不能直接假定 `npm install -g lazynote` 或 mise 安装已可用。发布与安装的真实前置条件、`github:OWNER/lazynote` 中的 owner 以及配置版本固定规则见[使用指南](docs/usage.md#1-首次安装)。
