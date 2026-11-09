@@ -67,6 +67,7 @@
 
 ### 命令与网页
 
+- `lazynote init` 显式初始化内容根（默认当前目录，尊重 `LAZYNOTE_ROOT`），仅补齐空白固定入口、文章目录与内部历史目录；不覆盖已有原文、配置或历史，不添加演示内容、不读取模型配置、不触发标签或归档。
 - `lazynote web` 启动一个绑定回环地址的本机只读浏览界面；`lazynote tag` 与 `lazynote archive` 按各自源状态执行，不缓存有副作用的任务，不保留合并命令或别名。
 - 提供源码、npm 与 mise GitHub 三种安装渠道。源码在 Bun 1.4.2+ 中执行 `bun install --frozen-lockfile`、`bun run build`、`bun link`；npm 包自带生产前端，只需生产依赖与 Bun 1.4.2+；GitHub 原生可执行文件嵌入运行时、前端与 jsdom 资源，不依赖外部 Bun 或源码。网页静态根只取安装包自有 `dist`，绝不暴露源码或调用者目录；缺失构建明确失败。默认内容根与 `.env` 根为调用者当前目录，`LAZYNOTE_ROOT` 仍只覆盖内容根。
 - `lazynote -v`／`--version` 显示包版本；`lazynote update` 仅更新 LazyNote，不升级 Bun、mise、npm 或无关工具。mise 来源必须从真实可执行文件所属安装路径与已安装元数据推导完整 `github:OWNER/lazynote`，显式 `upgrade --bump` 只更新该 backend 到最新并调整其配置 pin；npm 只更新已确认的全局 prefix 中的 `lazynote@latest`。源码链接及不明确来源拒绝猜测，给出手动更新指引。

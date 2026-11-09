@@ -104,3 +104,52 @@ test('帮助与无效参数不初始化内容目录，也不执行归档', /** K
       await rm(root, { recursive: true, force: true })
     }
   }, 20_000)
+
+test('init 在空目录创建入口，重复执行不覆盖原文、配置或历史', /** Verify explicit initialization is model-independent and never destroys existing workspace material.
+ * @returns {Promise<void>} Completes real CLI initialization and source-preservation assertions.
+ */
+  async () => {
+    /** Isolated current directory never shares the user's actual notes.
+     * @type {string} */
+    const root = await mkdtemp(join(tmpdir(), 'lazynote-init-'))
+    /** Invalid model settings expose any accidental tagging or configuration validation.
+     * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
+    const options = {
+      cwd: root,
+      env: {
+        ...process.env,
+        LAZYNOTE_ROOT: '',
+        OPENAI_API_KEY: 'fixture',
+        OPENAI_MODEL: 'fixture',
+        OPENAI_BASE_URL: 'not-a-url',
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+    }
+    try {
+      await execute(commandPath, ['init'], options)
+      expect(await readFile(join(root, 'inbox.md'), 'utf8')).toBe('')
+      expect(await readFile(join(root, 'tasks.md'), 'utf8')).toBe('')
+      /** Existing user-owned bytes must survive every later initialization.
+       * @type {{path:string;content:string}[]} */
+      const originals = [
+        { path: 'inbox.md', content: '我的笔记，包含未修改的空白。  \n' },
+        { path: 'tasks.md', content: '- [x] 已完成的事项\n' },
+        { path: 'articles/inbox/我的文章.md', content: '# 自己命名的文章\n\n原文。\n' },
+        { path: '.env', content: 'MY_SETTING=keep\n' },
+        { path: '.lazynote/history/keep.md', content: '不可变历史副本\n' },
+      ]
+      for (/** Seed existing files at all user-owned initialization boundaries.
+       * @type {{path:string;content:string}} */
+        const original of originals)
+        await writeFile(join(root, original.path), original.content)
+      await execute(commandPath, ['init'], options)
+      for (/** Verify idempotence preserves actual file bytes, not just record counts.
+       * @type {{path:string;content:string}} */
+        const original of originals)
+        expect(await readFile(join(root, original.path), 'utf8')).toBe(original.content)
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })

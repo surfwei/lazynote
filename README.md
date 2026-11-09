@@ -10,6 +10,7 @@
 
 当前仅有本地 Bun-link 源码安装，没有 Git remote、已发布的 npm 包或 GitHub Release；不能直接假定 `npm install -g lazynote` 或 mise 安装已可用。发布与安装的真实前置条件、`github:OWNER/lazynote` 中的 owner 以及配置版本固定规则见[使用指南](docs/usage.md#1-首次安装)。
 
+- `lazynote init`：初始化当前内容目录；仅创建缺失的入口与内部目录，不覆盖已有内容、不调用模型。
 - `lazynote tag`：获取所需收藏公开正文并生成中文主题标签，只更新索引，不写归档；需要模型配置。
 - `lazynote archive`：只使用本地已有内容与标签按日期归档，不调用模型、不获取网页；无需模型配置，配置错误也不阻塞归档。
 - `lazynote web`：启动只读网页，默认 http://127.0.0.1:5173 。

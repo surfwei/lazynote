@@ -69,10 +69,13 @@ lazynote update
 ```sh
 mkdir -p ~/Documents/my-notes
 cd ~/Documents/my-notes
+lazynote init
 lazynote web
 ```
 
 保持网页终端运行；另开终端进入同一内容目录，按需运行 `lazynote tag` 和 `lazynote archive`。原文、归档、索引与 `.env` 默认以调用命令时的当前目录为根。网页仅服务安装包自身的构建产物，不把内容目录或源码目录当静态文件目录；使用命令绝对路径也遵循同一规则。
+
+`lazynote init` 创建空白 `inbox.md`、`tasks.md`、`articles/inbox/` 和 `.lazynote/history/`，不添加演示记录、不调用 AI、不归档。重复执行只补齐缺失项，保留已有原文、配置和历史。默认初始化当前目录；设置 `LAZYNOTE_ROOT` 时初始化该指定目录。模型配置按下一节手动填写，初始化不会创建或覆盖 `.env`。
 
 ## 2. 配置自动标签
 

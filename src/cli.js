@@ -8,6 +8,7 @@ import { version } from './version.js'
  */
 const usage = `用法：lazynote <命令>
 
+  init     初始化内容目录，不覆盖已有文件
   web      启动本机只读网页
   tag      获取所需公开正文并生成主题标签
   archive  仅使用本地内容按日期归档
@@ -67,7 +68,7 @@ async function main() {
     await update()
     return
   }
-  if (process.argv.length !== 3 || (command !== 'web' && command !== 'tag' && command !== 'archive'))
+  if (process.argv.length !== 3 || (command !== 'init' && command !== 'web' && command !== 'tag' && command !== 'archive'))
     throw new Error(usage)
   if (command === 'web') {
     /** Load frontend tooling only for web, leaving tag and archive independent from the web server.
@@ -87,6 +88,12 @@ async function main() {
   const workspace = new Workspace(workspaceRoot(), command === 'tag'
     ? await tagServices()
     : {})
+  if (command === 'init') {
+    await workspace.initialize()
+    console.log(`初始化完成：${workspace.root}`)
+    console.log('入口：inbox.md、tasks.md、articles/inbox/')
+    return
+  }
   /** Human-readable operation name without implying completion of the other stage.
    * @type {string}
    */
