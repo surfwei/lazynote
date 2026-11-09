@@ -923,3 +923,53 @@ test('旧版共享归档迁移恢复每条记录自己的标签，刷新一条�
     expect(refreshed).toContain('甲新正文')
     expect(refreshed).toContain('乙旧正文')
   })
+
+test.each(['后条旧正文', '前条旧正文'])('归档写入之间修改%s时逐条检查修订并保留更新', /** Distinguish a stale target from an unrelated edit in the same source file during real archive writes.
+ * @param {string} changedBody Source record edited immediately after the first generated archive is written.
+ * @returns {Promise<void>} Resolves after verifying conflicts, frozen sibling content, and unchanged current source text.
+ */
+  async (changedBody) => {
+    /** Isolated source and real workspace used for deterministic filesystem interleaving.
+     * @type {{ root: string; store: import('../src/workspace.js').Workspace; }} */
+    const { root, store } = await workspace()
+    await writeFile(join(root, 'inbox.md'), '## 2026-11-08 前条\n\n前条旧正文\n\n---\n\n## 2026-11-08 后条\n\n后条旧正文')
+    await store.snapshot()
+    /** Actual disk writer retained so the interleaving does not replace archival behavior.
+     * @type {import('../src/workspace.js').Workspace['atomic']} */
+    const atomic = store.atomic.bind(store)
+    /** One edit is scheduled after the first generated file exists, before the next record is processed.
+     * @type {boolean} */
+    let edited = false
+    vi.spyOn(store, 'atomic').mockImplementation(/** Write normally, then simulate a user saving one source record between archive operations.
+     * @param {string} path Workspace-relative destination of the actual atomic write.
+     * @param {string} text Unmodified bytes supplied by the workspace writer.
+     * @returns {Promise<void>} Resolves after the real write and the single deterministic source edit.
+     */
+      async (path, text) => {
+        await atomic(path, text)
+        if (path === 'archive/notes/2026/11/08.md' && !edited) {
+          edited = true
+          await writeFile(join(root, 'inbox.md'), (await readFile(join(root, 'inbox.md'), 'utf8')).replace(changedBody, changedBody.replace('旧', '新')))
+        }
+      },
+    )
+    /** Editing the next target must conflict; editing an already archived sibling must not block an unchanged target.
+     * @type {boolean} */
+    const conflicts = changedBody === '后条旧正文'
+    expect(await store.archive()).toMatchObject({
+      processed: conflicts ? 1 : 2,
+      failed: conflicts ? 1 : 0,
+      skipped: 0,
+    })
+    /** Only explicitly committed record projections may appear in the shared generated file.
+     * @type {string} */
+    const archived = await readFile(join(root, 'archive/notes/2026/11/08.md'), 'utf8')
+    expect(archived).toContain('前条旧正文')
+    expect(archived).not.toContain('前条新正文')
+    expect(archived).not.toContain('后条新正文')
+    if (conflicts)
+      expect(archived).not.toContain('后条旧正文')
+    else
+      expect(archived).toContain('后条旧正文')
+    expect(await readFile(join(root, 'inbox.md'), 'utf8')).toContain(changedBody.replace('旧', '新'))
+  })

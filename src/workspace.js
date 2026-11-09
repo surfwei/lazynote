@@ -1216,6 +1216,27 @@ export class Workspace {
            * @type {import('./shared.js').ArchivedProjection | null} */
           const oldArchived = record.archived
           try {
+            /** Current source bytes are re-read for every record, including edits made between archive writes.
+             * @type {string | null} */
+            const source = await this.read(record.source)
+            if (source === null || (record.kind === 'article' && source.match(markerPattern)?.[1] !== record.id))
+              throw new WorkspaceError('归档期间源记录发生变化，本次未写入旧内容，请重新运行 pnpm archive', 409)
+            if (hash(source) !== record.revision) {
+              /** Only this identity's body matters when another record in the same source file changed.
+               * @type {string | undefined} */
+              const body = record.kind === 'article'
+                ? source
+                : (record.kind === 'task'
+                    ? taskSegments(source)
+                    : noteSegments(source)).find(/** Locate the same stable identity without modifying newly saved source bytes.
+                 * @param {import('./shared.js').Segment} segment Current source span with an optional identity marker.
+                 * @returns {boolean} Whether this span belongs to the record being archived.
+                 */
+                    segment => segment.raw.match(markerPattern)?.[1] === record.id,
+                  )?.raw
+              if (body === undefined || hash(stripMarker(body)) !== record.hash)
+                throw new WorkspaceError('归档期间源记录发生变化，本次未写入旧内容，请重新运行 pnpm archive', 409)
+            }
             /** Proposed destination derives solely from source kind, filename, and calendar date.
              * @type {string} */
             const destination = this.archivePath(record)
