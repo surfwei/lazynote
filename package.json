@@ -3,18 +3,22 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.5.1",
+  "bin": {
+    "lazynote": "./src/cli.js"
+  },
+  "packageManager": "bun@1.4.2",
   "engines": {
-    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+    "bun": ">=1.4.2"
+  },
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
+    "vitest": "5.1.0"
   },
   "scripts": {
-    "dev": "node src/server.js",
-    "tag": "node src/cli.js tag",
-    "archive": "node src/cli.js archive",
-    "test": "vp test run",
-    "lint": "eslint . --max-warnings 0",
-    "check": "pnpm lint && pnpm test && pnpm build",
-    "build": "vp build"
+    "test": "bun run --bun vp test run",
+    "lint": "bun run --bun eslint . --max-warnings 0",
+    "check": "bun run lint && bun run test && bun run build",
+    "build": "bun run --bun vp build"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

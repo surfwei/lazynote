@@ -6,24 +6,29 @@
 
 完整步骤见 **[使用指南](docs/usage.md)**：首次安装、模型配置、记录格式、自动标签、归档位置、网页操作与故障处理。
 
-- `pnpm tag`：获取所需收藏公开正文并生成中文主题标签，只更新索引，不写归档；需要模型配置。
-- `pnpm archive`：只使用本地已有内容与标签按日期归档，不调用模型、不获取网页；无需模型配置，配置错误也不阻塞归档。
-- `pnpm dev`：启动只读网页，默认 http://127.0.0.1:5173 。
+需要 Bun 1.4.2+。在源码目录执行 `bun install --frozen-lockfile`、`bun link` 注册命令；确保 `bun pm bin -g` 输出的目录在 PATH 中。随后进入自己的内容目录运行以下命令，内容和 `.env` 默认属于调用时的当前目录，而非安装目录；前端仍来自安装源码仓库。更新同一路径的源码并重新安装依赖后无需重新注册。
+
+- `lazynote tag`：获取所需收藏公开正文并生成中文主题标签，只更新索引，不写归档；需要模型配置。
+- `lazynote archive`：只使用本地已有内容与标签按日期归档，不调用模型、不获取网页；无需模型配置，配置错误也不阻塞归档。
+- `lazynote web`：启动只读网页，默认 http://127.0.0.1:5173 。
 
 内容与待办状态都在源文件中维护。两条命令各自增量执行，失败时重试对应阶段；网页保持只读。
 
 ## 开发检查
 
 ```sh
-pnpm check
+bun run check
 ```
 
 该命令依次执行 ESLint、Vite-plus 测试与生产构建。CI 使用相同命令，不能跳过 JSDoc 校验。项目源码、组件和测试均为 JavaScript；没有 TypeScript 编译步骤。
 
+可分别运行 `bun run test` 与 `bun run build`。测试由 Vite-plus 执行；不要使用 `bun test`，它会启动 Bun 内置测试运行器而不是项目的测试脚本。
+
 ## 技术约束
 
 - Vue 3 + Pinia + Vue Router；`App.vue` 定义布局与唯一主滚动区，`components/base/` 放基础组件，`features/workspace/` 放卡片与阅读业务，不跨业务功能引用。
-- Vite-plus + pnpm；Tailwind CSS 负责原子样式，UnoCSS 仅生成 Carbon 图标。图标统一使用静态 `i-carbon-*` 类名，不引入图标组件库。
+- Vite-plus + Bun；Tailwind CSS 负责原子样式，UnoCSS 仅生成 Carbon 图标。图标统一使用静态 `i-carbon-*` 类名，不引入图标组件库。
+- Carbon 语义映射集中在 `src/client/icons.js`，UnoCSS 复用该映射生成 safelist，并从安装依赖显式加载 Carbon 数据；不依赖内容目录中的图标包，也不额外启动文件扫描监听，确保 Bun 网页命令可正常关闭。
 - 通用数据处理使用 xe-utils，日期使用 dayjs，交互和虚拟列表使用 vue-hooks-plus。
 - Axios 请求集中在 `api/modules/*.api.js`，统一响应为 `{ code, data, message }`：成功 `code: 0`，失败使用 HTTP 状态码。浏览器只能读取工作区。
 - 固定视口应用壳，由布局层定义唯一主滚动区；路由统一管理内存中的滚动恢复。阅读层独立滚动并锁定背景，不将滚动位置存入 localStorage。

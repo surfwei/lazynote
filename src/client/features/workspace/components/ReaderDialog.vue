@@ -114,18 +114,18 @@ onBeforeUnmount(unlock)
         源文件不可用，显示保留的原文。
       </p>
       <p v-if="store.selected.tagStatus === 'pending'" class="reader-hint">
-        待打标签 · <code>pnpm tag</code>
+        待打标签 · <code>lazynote tag</code>
       </p>
       <div v-if="store.selected.tagStatus === 'error'" class="notice notice-error">
         <span>打标签未完成：{{ store.selected.tagError || "请检查模型配置或正文获取情况" }} ·
-          <code>pnpm tag</code> 重试</span>
+          <code>lazynote tag</code> 重试</span>
       </div>
       <p v-if="store.selected.archiveStatus === 'pending'" class="reader-hint">
-        待归档 · <code>pnpm archive</code>
+        待归档 · <code>lazynote archive</code>
       </p>
       <div v-if="store.selected.archiveStatus === 'error'" class="notice notice-error">
         <span>归档失败：{{ store.selected.archiveError || "请检查归档路径" }} ·
-          <code>pnpm archive</code> 重试</span>
+          <code>lazynote archive</code> 重试</span>
       </div>
       <div
         v-if="store.selected.content.trim()"
@@ -143,13 +143,13 @@ onBeforeUnmount(unlock)
           rel="noopener noreferrer"
         >{{ store.selected.url }}<BaseIcon name="arrow" /></a>
         <p v-if="store.selected.collectionStatus === 'error'" class="notice notice-error">
-          正文获取失败：{{ store.selected.collectionError || "请稍后重试" }} · <code>pnpm tag</code> 重试。链接和备注已保留。
+          正文获取失败：{{ store.selected.collectionError || "请稍后重试" }} · <code>lazynote tag</code> 重试。链接和备注已保留。
         </p>
         <p v-else-if="!store.selected.collectedContent" class="reader-hint">
           {{
             store.selected.collectionStatus === "saved"
               ? "没有可显示的留存正文。"
-              : "正文尚未获取 · pnpm tag"
+              : "正文尚未获取 · lazynote tag"
           }}
         </p>
         <template v-if="store.selected.collectedContent">

@@ -1,8 +1,18 @@
+import { icons as carbon } from '@iconify-json/carbon'
 import tailwindcss from '@tailwindcss/vite'
 import presetIcons from '@unocss/preset-icons'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
 import { defineConfig } from 'vite-plus'
+import XEUtils from 'xe-utils'
+import { icons } from './src/client/icons.js'
+
+/** Supply installed Carbon JSON through the loader interface, independent of the caller's content directory.
+ * @returns {typeof carbon} Complete local Carbon collection consumed by UnoCSS.
+ */
+function carbonCollection() {
+  return carbon
+}
 
 export default defineConfig({
   plugins: [
@@ -10,10 +20,12 @@ export default defineConfig({
     tailwindcss(),
     UnoCSS({
       presets: [
-        presetIcons(),
+        presetIcons({
+          collections: { carbon: carbonCollection },
+        }),
       ],
+      safelist: XEUtils.values(icons),
       content: {
-        filesystem: ['src/client/**/*.{js,vue}'],
         pipeline: {
           include: [/\.(?:js|vue)(?:$|\?)/],
         },

@@ -1220,7 +1220,7 @@ export class Workspace {
              * @type {string | null} */
             const source = await this.read(record.source)
             if (source === null || (record.kind === 'article' && source.match(markerPattern)?.[1] !== record.id))
-              throw new WorkspaceError('归档期间源记录发生变化，本次未写入旧内容，请重新运行 pnpm archive', 409)
+              throw new WorkspaceError('归档期间源记录发生变化，本次未写入旧内容，请重新运行 lazynote archive', 409)
             if (hash(source) !== record.revision) {
               /** Only this identity's body matters when another record in the same source file changed.
                * @type {string | undefined} */
@@ -1235,7 +1235,7 @@ export class Workspace {
                     segment => segment.raw.match(markerPattern)?.[1] === record.id,
                   )?.raw
               if (body === undefined || hash(stripMarker(body)) !== record.hash)
-                throw new WorkspaceError('归档期间源记录发生变化，本次未写入旧内容，请重新运行 pnpm archive', 409)
+                throw new WorkspaceError('归档期间源记录发生变化，本次未写入旧内容，请重新运行 lazynote archive', 409)
             }
             /** Proposed destination derives solely from source kind, filename, and calendar date.
              * @type {string} */

@@ -10,9 +10,13 @@ import dayjs from 'dayjs'
 import { expect, test } from 'vite-plus/test'
 import { Workspace } from '../src/workspace.js'
 
-/** Promise-based child-process launcher for the actual JavaScript stage commands.
+/** Promise-based child-process launcher for the executable Bun stage commands.
  * @type {(file: string, args: string[], options: import('node:child_process').ExecFileOptions) => Promise<{stdout: string | Buffer; stderr: string | Buffer}>} */
 const execute = promisify(execFile)
+
+/** Absolute executable path remains valid when a command starts inside its content workspace.
+ * @type {string} */
+const commandPath = fileURLToPath(new URL('../src/cli.js', import.meta.url))
 
 test('真实标签和归档命令相互独立，重复标签不增加模型费用，模型失败后仍可本地归档', /** Verify real CLI stage isolation, dated paths, classification idempotence, and archival after a model outage.
  * @returns {Promise<void>} Resolves after subprocess assertions and complete fixture cleanup.
@@ -68,8 +72,8 @@ test('真实标签和归档命令相互独立，重复标签不增加模型费�
      * @returns {Promise<{stdout: string | Buffer; stderr: string | Buffer}>} Subprocess completion and captured terminal output.
      */
     function run(command, environment = env) {
-      return execute(process.execPath, ['src/cli.js', command], {
-        cwd: fileURLToPath(new URL('..', import.meta.url)),
+      return execute(commandPath, [command], {
+        cwd: root,
         env: environment,
       })
     }

@@ -1,22 +1,7 @@
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
-/** Static Carbon mappings are scanned by UnoCSS; icon names are never concatenated at runtime.
- * @type {Record<import('./types.js').IconName,string>}
- */
-const icons = {
-  note: 'i-carbon-document',
-  article: 'i-carbon-book',
-  link: 'i-carbon-link',
-  task: 'i-carbon-task',
-  refresh: 'i-carbon-renew',
-  close: 'i-carbon-close',
-  search: 'i-carbon-search',
-  folder: 'i-carbon-folder',
-  arrow: 'i-carbon-arrow-up-right',
-  check: 'i-carbon-checkmark-outline',
-  circle: 'i-carbon-circle-outline',
-  top: 'i-carbon-arrow-up',
-}
+import { icons } from './icons.js'
+
 /** Record labels and icons contain no layout instructions or promotional descriptions.
  * @type {Record<import('../shared.js').RecordKind,import('./types.js').KindInfo>}
  */
@@ -167,4 +152,4 @@ export function excerpt(record) {
     body.slice(0, 180) || plainText(record.collectedContent || '').slice(0, 180) || record.url || ''
   )
 }
-export { icons, kinds }
+export { kinds }

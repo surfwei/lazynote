@@ -1,5 +1,5 @@
 <script setup>
-import { icons } from '../../presentation.js'
+import { icons } from '../../icons.js'
 /**
  * Choose one statically discoverable Carbon icon without exposing decorative text.
  * @type {{name:import('../../types.js').IconName}}

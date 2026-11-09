@@ -57,7 +57,7 @@ function rejectResponse(failure) {
     ? failure.response?.data?.message || failure.message
     : failure instanceof Error
       ? failure.message
-      : '无法连接本地服务，请运行 pnpm dev 后重试。'
+      : '无法连接本地服务，请运行 lazynote web 后重试。'
   /**
    * Expose the same human-readable failure to notifications and request consumers.
    * @type {Error}

@@ -11,7 +11,7 @@ import { Workspace } from './workspace.js'
  * @returns {Promise<void>} Resolves after the loopback server is listening and shutdown handlers are installed.
  * @throws {Error} Rejects invalid port configuration or workspace and development-server startup failures.
  */
-async function start() {
+export async function start() {
   /** Configured listener-port text before validating the allowed TCP port range.
  * @type {string} */
   const rawPort = process.env.LAZYNOTE_PORT || '5173'
@@ -41,11 +41,19 @@ async function start() {
     appType: 'spa',
   })
   app.use(vite.middlewares)
-  server.listen(port, '127.0.0.1')
-  await once(server, 'listening')
+  try {
+    server.listen(port, '127.0.0.1')
+    await once(server, 'listening')
+  }
+  catch (/** Failed listener startup must not leave frontend watchers keeping the CLI alive.
+   * @type {unknown} */
+    error) {
+    await vite.close()
+    throw error
+  }
   console.log(`懒记已启动：http://127.0.0.1:${port}`)
   console.log(`内容目录：${workspace.root}`)
-  console.log('按需另开终端执行：pnpm tag（打标签）或 pnpm archive（归档）')
+  console.log('按需另开终端执行：lazynote tag（打标签）或 lazynote archive（归档）')
   /** Close frontend services, the listener, and active loopback connections during shutdown.
    * @type {() => Promise<void>}
    */
@@ -60,14 +68,3 @@ async function start() {
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
 }
-start().catch(/** Report a startup failure and mark the process unsuccessful.
- * @param {unknown} error Uncaught workspace, port, or development-server startup failure.
- * @returns {void} Writes the startup error and sets exitCode to one.
- */
-  (error) => {
-    console.error(error instanceof Error
-      ? error.message
-      : '启动失败')
-    process.exitCode = 1
-  },
-)

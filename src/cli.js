@@ -1,8 +1,22 @@
+#!/usr/bin/env bun
+
 import process from 'node:process'
 import { createTagger } from './ai.js'
 import { collectPublicArticle } from './collector.js'
 import { readModelConfig, workspaceRoot } from './config.js'
 import { Workspace } from './workspace.js'
+
+/** Discoverable commands never run a stage implicitly or combine side effects.
+ * @type {string}
+ */
+const usage = `用法：lazynote <命令>
+
+  web      启动本机只读网页
+  tag      获取所需公开正文并生成主题标签
+  archive  仅使用本地内容按日期归档
+
+在内容目录中执行；可使用 LAZYNOTE_ROOT 指定内容目录。
+使用 lazynote --help 查看帮助。`
 
 /** Load network integrations only when the user explicitly requests tagging.
  * @returns {import('./shared.js').Services} Optional classifier and guarded public-article collector.
@@ -26,12 +40,24 @@ function tagServices() {
  * @throws {Error} Rejects unsupported commands or operation startup failures.
  */
 async function main() {
-  /** Explicit operation from the package script, with no combined default command.
+  /** Explicit user-selected command; an empty invocation shows help without initializing files.
    * @type {string|undefined}
    */
   const command = process.argv[2]
-  if (command !== 'tag' && command !== 'archive')
-    throw new Error('用法：pnpm tag 或 pnpm archive')
+  if (process.argv.length === 2 || (process.argv.length === 3 && (command === '--help' || command === '-h'))) {
+    console.log(usage)
+    return
+  }
+  if (process.argv.length !== 3 || (command !== 'web' && command !== 'tag' && command !== 'archive'))
+    throw new Error(usage)
+  if (command === 'web') {
+    /** Load frontend tooling only for web, leaving tag and archive independent from the web server.
+     * @type {typeof import('./server.js')}
+     */
+    const { start } = await import('./server.js')
+    await start()
+    return
+  }
   /** Archival receives no network services and does not require valid model configuration.
    * @type {Workspace}
    */
