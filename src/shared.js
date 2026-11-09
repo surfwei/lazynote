@@ -1,15 +1,41 @@
 /**
- * Internal index record retaining the source digest, last successfully classified
- * digest, and exact source Markdown last committed to an archive.
- * @typedef {NoteRecord & {hash: string; organizedHash: string | null; archivedContent: string | null}} StoredRecord
+ * Frozen material last explicitly written to an archive, independent of live source and tag results.
+ * @typedef {object} ArchivedProjection
+ * @property {RecordKind} kind Archived category determining standalone versus shared rendering.
+ * @property {string} source Source path recorded at the last archive.
+ * @property {string} title Display title recorded at the last archive.
+ * @property {string} date Calendar date recorded in archive metadata.
+ * @property {string} body Exact marker-free source body retained by the last archive.
+ * @property {string[]} tags Topic tags written by the last archive.
+ * @property {string | null} url Public URL written by the last archive.
+ * @property {string | null} collectedContent Public body written by the last archive.
+ * @property {string | null} collectionError Public-body failure written by the last archive.
  */
 
 /**
- * Persisted version-one workspace index stored in .lazynote/state.json.
+ * Internal index record with independent classification freshness and a frozen archive projection.
+ * @typedef {NoteRecord & {hash: string; taggedHash: string | null; archived: ArchivedProjection | null}} StoredRecord
+ */
+
+/**
+ * Persisted version-two workspace index stored in .lazynote/state.json.
  * @typedef {object} State
- * @property {1} version Supported on-disk index version.
+ * @property {2} version Supported on-disk index version.
  * @property {string} timeZone IANA time zone captured when the workspace index is first created.
  * @property {Record<string, StoredRecord>} records Records keyed by their stable marker UUIDs.
+ */
+
+/**
+ * Version-one record accepted only by the one-way index migration.
+ * @typedef {Omit<NoteRecord, 'tagStatus' | 'tagError' | 'archiveStatus' | 'archiveError'> & {hash: string; organizedHash: string | null; archivedContent: string | null; status: 'pending' | 'organized' | 'error'; error: string | null}} LegacyRecord
+ */
+
+/**
+ * Version-one index accepted only by the one-way index migration.
+ * @typedef {object} LegacyState
+ * @property {1} version Previous on-disk index version.
+ * @property {string} timeZone Original workspace time zone.
+ * @property {Record<string, LegacyRecord>} records Legacy records retaining their original identities.
  */
 
 /**
@@ -21,10 +47,10 @@
  */
 
 /**
- * Optional integrations injected into workspace organization and timestamp creation.
+ * Optional integrations injected into explicit tagging and timestamp creation.
  * @typedef {object} Services
- * @property {Tagger} [tagger] Chinese topic classifier used only by the explicit organize command.
- * @property {Collector} [collector] Public-article collector used for link records.
+ * @property {Tagger} [tagger] Chinese topic classifier used only by the explicit tag command.
+ * @property {Collector} [collector] Public-article collector used only by tagging link records.
  * @property {() => Date} [now] Injectable absolute clock; defaults to the current system instant.
  */
 
@@ -48,8 +74,12 @@
  * @typedef {'note' | 'task' | 'article' | 'link'} RecordKind
  */
 
-/** Organization lifecycle for the current source revision.
- * @typedef {'pending' | 'organized' | 'error'} RecordStatus
+/** Classification lifecycle for the current source and collected-body revision.
+ * @typedef {'pending' | 'tagged' | 'error'} TagStatus
+ */
+
+/** Local archival lifecycle, independent of classification success.
+ * @typedef {'pending' | 'archived' | 'error'} ArchiveStatus
  */
 
 /** Public-body collection lifecycle; none means the record has no article URL.
@@ -57,7 +87,7 @@
  */
 
 /**
- * Public readonly record combining current source content with retained organization results.
+ * Public readonly record combining current source content with independent stage results.
  * @typedef {object} NoteRecord
  * @property {string} id Stable UUID persisted in a LazyNote source marker.
  * @property {RecordKind} kind Source-derived record category controlling display and archive placement.
@@ -70,8 +100,10 @@
  * @property {string} updatedAt ISO timestamp of the latest content or source-path change.
  * @property {string} date Valid explicit YYYY-MM-DD date or the first-seen date in the workspace time zone.
  * @property {string[]} tags Last successfully assigned Chinese topic tags; source edits do not erase prior tags.
- * @property {RecordStatus} status Organization outcome for the current source revision.
- * @property {string | null} error Latest classification, collection, or archive failure shown to the user.
+ * @property {TagStatus} tagStatus Classification and needed collection outcome for the current text.
+ * @property {string | null} tagError Latest classification or public-body collection failure.
+ * @property {ArchiveStatus} archiveStatus Whether the frozen archive matches current locally available material.
+ * @property {string | null} archiveError Latest local archive failure, independent of tagging.
  * @property {string | null} archivePath Workspace-relative generated archive destination, retained after source removal.
  * @property {string | null} url First HTTP(S) URL discovered in the marker-free source, or null.
  * @property {string | null} collectedTitle Last successfully collected article title for the current URL.
@@ -102,11 +134,11 @@
  */
 
 /**
- * Outcome of one explicit organize pass over its initial workspace snapshot.
- * @typedef {object} OrganizeReport
- * @property {number} organized Number of available changed records fully organized without reported errors.
- * @property {number} skipped Number of records already organized or no longer available in sources.
- * @property {number} failed Number of records with collection, classification, concurrent-edit, or persistence failures.
+ * Outcome of one explicit tag or archive pass over available workspace records.
+ * @typedef {object} OperationReport
+ * @property {number} processed Number of records successfully handled by the requested stage.
+ * @property {number} skipped Number of records already fresh for that stage or unavailable in sources.
+ * @property {number} failed Number of records whose requested stage failed.
  * @property {{id: string; title: string; message: string}[]} errors Stable record identities, display titles, and safe failure messages.
  */
 

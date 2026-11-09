@@ -45,7 +45,7 @@ async function start() {
   await once(server, 'listening')
   console.log(`懒记已启动：http://127.0.0.1:${port}`)
   console.log(`内容目录：${workspace.root}`)
-  console.log('需要整理时另开终端执行：pnpm organize')
+  console.log('按需另开终端执行：pnpm tag（打标签）或 pnpm archive（归档）')
   /** Close frontend services, the listener, and active loopback connections during shutdown.
    * @type {() => Promise<void>}
    */

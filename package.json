@@ -9,7 +9,8 @@
   },
   "scripts": {
     "dev": "node src/server.js",
-    "organize": "node src/cli.js organize",
+    "tag": "node src/cli.js tag",
+    "archive": "node src/cli.js archive",
     "test": "vp test run",
     "lint": "eslint . --max-warnings 0",
     "check": "pnpm lint && pnpm test && pnpm build",

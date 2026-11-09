@@ -56,13 +56,11 @@ function open() {
     <footer class="record-bottom">
       <span class="record-source" :title="record.source">{{
         record.sourceAvailable ? record.source : "源文件不可用"
-      }}</span><span
-        v-if="record.status !== 'organized'"
-        :class="{ 'error-text': record.status === 'error' }"
-      >{{ record.status === "error" ? "整理失败" : "待整理" }}</span><BaseIcon v-else name="arrow" />
+      }}</span><span :class="{ 'error-text': record.tagStatus === 'error' }">{{
+        record.tagStatus === "tagged" ? "已打标签" : record.tagStatus === "error" ? "打标签失败" : "待打标签"
+      }}</span><span :class="{ 'error-text': record.archiveStatus === 'error' }">{{
+        record.archiveStatus === "archived" ? "已归档" : record.archiveStatus === "error" ? "归档失败" : "待归档"
+      }}</span>
     </footer>
-    <p v-if="record.collectionStatus === 'error'" class="collection-card-message error-text">
-      正文获取失败
-    </p>
   </article>
 </template>
