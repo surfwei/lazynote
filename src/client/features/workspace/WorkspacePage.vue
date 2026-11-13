@@ -1,28 +1,31 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useEventListener, useInterval, useVirtualList } from 'vue-hooks-plus'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import XEUtils from 'xe-utils'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useEventListener, useInterval } from 'vue-hooks-plus'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
-import { kinds } from '../../presentation.js'
+import DateRangePicker from '../../components/base/DateRangePicker.vue'
+import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
 import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
-import ReaderDialog from './components/ReaderDialog.vue'
 import RecordCard from './components/RecordCard.vue'
+import WorkspacePagination from './components/WorkspacePagination.vue'
 
 /** All user filters and request state live in the shared store.
  * @type {ReturnType<typeof useWorkspace>}
  */
 const store = useWorkspace()
+/** Route metadata owns category selection, including direct entry with fresh state.
+ * @type {ReturnType<typeof useRoute>}
+ */
+const route = useRoute()
+watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
 /** Compact categories replace the former sidebar.
  * @type {import('../../types.js').Navigation[]}
  */
 const navigation = [
-  'all',
-  'note',
-  'article',
-  'link',
   'task',
+  'link',
+  'article',
 ]
 /** Attach to the layout-owned scroll element; this page creates no second scroll container.
  * @type {import('vue').Ref<HTMLElement|null>}
@@ -32,22 +35,14 @@ const root = ref(null)
  * @type {import('vue').Ref<HTMLElement|null>}
  */
 const content = ref(null)
-/** Include the real filter height in virtual row offsets.
+/** Restore keyboard context to the result count after explicit pagination.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
 const heading = ref(null)
-/** Virtual-list spacer owned by the shared hook.
- * @type {import('vue').Ref<HTMLElement|null>}
- */
-const wrapper = ref(null)
-/** Responsive row width is shared by normal and virtual grids.
+/** Responsive grid column count follows the measured available width.
  * @type {import('vue').Ref<number>}
  */
 const columns = ref(3)
-/** Controls are represented by a single virtual spacer row.
- * @type {import('vue').Ref<number>}
- */
-const headerHeight = ref(160)
 /** Show the floating return control only after meaningful scrolling.
  * @type {import('vue').Ref<boolean>}
  */
@@ -60,66 +55,32 @@ let observer = null
  * @type {number}
  */
 let frame = 0
-/** Small collections use ordinary semantic card grids.
- * @type {import('vue').ComputedRef<boolean>}
- */
-const virtual = computed(isVirtual)
-/** Shared task-aware rows avoid a separate large-list implementation per category.
- * @type {import('vue').ComputedRef<import('../../types.js').CardRow[]>}
- */
-const rows = computed(makeRows)
-/** Delegate range calculations and spacer updates to vue-hooks-plus.
- * @type {ReturnType<typeof useVirtualList<import('../../types.js').CardRow>>}
- */
-const [visible, container] = useVirtualList(rows, {
-  wrapperTarget: wrapper,
-  itemHeight: rowHeight,
-  overscan: 4,
-})
 
-/** Switch large matching collections to bounded DOM rendering.
- * @returns {boolean} Whether more than 200 results match.
+/** Read only route metadata so retained filters never decide the active page.
+ * @returns {unknown} Declared category of the current list route.
  */
-function isVirtual() {
-  return store.filtered.length > 200
+function routeCategory() {
+  return route.meta.category
 }
-/** Assemble section headings and responsive rows in their existing display order.
- * @returns {import('../../types.js').CardRow[]} Header spacer followed by grouped card rows.
+/** Select the routed category before rendering and leave reader titles to its own page.
+ * @param {unknown} category Category declared by a canonical list route.
+ * @returns {void}
  */
-function makeRows() {
-  /** The leading spacer aligns range calculations with controls above the cards.
-   * @type {import('../../types.js').CardRow[]}
-   */
-  const result = [
-    { name: '', records: [], heading: false },
-  ]
-  for (/** Current task section or the unnamed all-content section.
-   * @type {import('../../types.js').RecordGroup}
-   */ const group of store.groups) {
-    if (group.name)
-      result.push({ name: group.name, records: [], heading: true })
-    for (/** One complete responsive card row.
-     * @type {import('../../../shared.js').NoteRecord[]}
-     */ const records of XEUtils.chunk(group.records, columns.value))
-      result.push({ name: '', records, heading: false })
+function selectCategory(category) {
+  if (category === 'task' || category === 'link' || category === 'article') {
+    store.nav = category
+    document.title = `${kinds[category].label} · 懒记`
   }
-  return result
 }
-/** Index-based heights avoid the hook's reused-data argument during offset summing.
- * @param {number} index Row position including the controls spacer.
- * @returns {number} Stable pixel height with reserved card gaps.
+/** Change pages through the shared scroll root and restore keyboard context.
+ * @param {number} page Requested one-based page number.
+ * @returns {Promise<void>} Completion after the new cards render.
  */
-function rowHeight(index) {
-  return index === 0
-    ? headerHeight.value
-    : rows.value[index]?.heading ? 44 : 300
-}
-/** Recalculate only after Vue has attached conditional spacer nodes.
- * @returns {Promise<void>} Completion after the DOM update.
- */
-async function recalculate() {
+async function changePage(page) {
+  store.page = page
   await nextTick()
-  scheduleScroll()
+  root.value?.scrollTo({ top: 0 })
+  heading.value?.focus({ preventScroll: true })
 }
 /** Throttle all scroll calculations to one animation frame.
  * @returns {void}
@@ -128,40 +89,51 @@ function scheduleScroll() {
   if (!frame)
     frame = requestAnimationFrame(updateRange)
 }
-/** Pass a synthetic event because the list hook calls preventDefault internally.
+/** Update the floating return control after scrolling.
  * @returns {void}
  */
 function updateRange() {
   frame = 0
-  if (virtual.value)
-    container.onScroll(new Event('scroll'))
   showTop.value = (root.value?.scrollTop || 0) > 600
 }
-/** Measure actual content width and filter height for both layout modes.
+/** Measure actual content width for the bounded card grid.
  * @returns {void}
  */
 function measure() {
   columns.value = Math.max(
     1,
-    Math.min(4, Math.floor(((content.value?.clientWidth || 1000) + 20) / 300)),
+    Math.min(4, Math.floor(((content.value?.clientWidth || 1000) + 20) / 340)),
   )
-  headerHeight.value = heading.value?.offsetHeight || 160
   scheduleScroll()
 }
 /** Attach layout resources, then read files without modifying the current scroll position.
  * @returns {Promise<void>} Completion of layout attachment.
  */
 async function mount() {
+  store.selectedId = ''
   await nextTick()
   root.value = document.querySelector('[data-scroll-root]')
-  container.ref(root.value)
   observer = new ResizeObserver(measure)
   if (content.value)
     observer.observe(content.value)
-  if (heading.value)
-    observer.observe(heading.value)
   measure()
   void store.refresh()
+}
+/** Commit both inclusive endpoints from one completed calendar selection.
+ * @param {{start:string,end:string}} range Completed or explicitly cleared range.
+ * @returns {void} Updates category-local filters in the same Vue render batch.
+ */
+function setDateRange(range) {
+  store.dateStart = range.start
+  store.dateEnd = range.end
+}
+/** Keep a shared list read alive between category pages, matching former tab switches.
+ * @param {import('vue-router').RouteLocationNormalized} to Destination route.
+ * @returns {void} Cancel only when leaving the list for an independent page.
+ */
+function leaveWorkspace(to) {
+  if (!to.meta.category)
+    store.cancel()
 }
 /** Release DOM measurements, pending frames and requests on page removal.
  * @returns {void}
@@ -173,48 +145,54 @@ function dispose() {
 }
 useEventListener('scroll', scheduleScroll, { target: root, passive: true })
 useInterval(store.updateClock, 60000)
-watch([virtual, rows, headerHeight], recalculate, { flush: 'post' })
 onMounted(mount)
 onBeforeUnmount(dispose)
-onBeforeRouteLeave(store.cancel)
+onBeforeRouteLeave(leaveWorkspace)
 onBeforeRouteUpdate(store.cancel)
 </script>
 
 <template>
   <div ref="content" class="workspace-content" :style="{ '--columns': columns }">
-    <div ref="heading" class="workspace-controls z-100">
+    <div class="workspace-controls z-100">
       <nav class="content-tabs" aria-label="内容类型">
-        <button
+        <RouterLink
           v-for="key in navigation"
           :key="key"
-          :class="{ active: store.nav === key }"
+          :to="{ name: categoryRoutes[key] }"
+          active-class="active"
           :aria-current="store.nav === key ? 'page' : undefined"
-          @click="store.nav = key"
         >
-          {{ key === "all" ? "全部" : kinds[key].label }}
-        </button>
+          {{ kinds[key].label }}
+        </RouterLink>
       </nav>
       <div class="search-toolbar">
-        <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、收藏正文或标签</span><input v-model="store.query" type="search" placeholder="搜索…"></label>
-        <label class="source-filter"><span class="sr-only">来源</span><select v-model="store.source">
-          <option value="">全部来源</option>
-          <option
-            v-if="store.source && !store.sources.includes(store.source)"
-            :value="store.source"
-          >
-            {{ store.source }}（已移除）
-          </option>
-          <option v-for="source in store.sources" :key="source" :value="source">
-            {{ source }}
-          </option>
-        </select></label>
-        <label class="source-filter"><span class="sr-only">标签</span><select v-model="store.tag">
+        <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索…"></label>
+        <label class="source-filter"><span class="sr-only">主题</span><select v-model="store.tag">
           <option value="">全部标签</option>
-          <option v-for="tag in store.snapshot?.tags || []" :key="tag" :value="tag">
+          <option v-for="tag in store.tags" :key="tag" :value="tag">
             #{{ tag }}
           </option>
         </select></label>
+        <label v-if="store.nav === 'link'" class="source-filter"><span class="sr-only">收藏资源类型</span><select v-model="store.resourceFilter">
+          <option value="">全部资源类型</option>
+          <option v-for="(label, type) in resourceTypes" :key="type" :value="type">
+            {{ label }}
+          </option>
+        </select></label>
       </div>
+      <div class="date-filters">
+        <span>{{ store.nav === 'task' ? (store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期') : '归档日期' }}</span>
+        <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
+        <span v-if="store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
+      </div>
+      <fieldset v-if="store.nav === 'article'" class="task-filters">
+        <legend class="sr-only">
+          博客归档状态
+        </legend>
+        <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
+        <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
+        <label :class="{ active: store.blogFilter === 'archived' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="archived">已归档</label>
+      </fieldset>
       <fieldset v-if="store.nav === 'task'" class="task-filters">
         <legend class="sr-only">
           待办完成状态筛选
@@ -238,9 +216,9 @@ onBeforeRouteUpdate(store.cancel)
           value="all"
         >全部</label>
       </fieldset>
-      <div class="collection-heading">
-        <span role="status">{{ store.snapshot ? `${store.filtered.length} 条` : "" }}</span><button
-          v-if="store.query || store.tag || store.source"
+      <div ref="heading" class="collection-heading" tabindex="-1">
+        <span role="status">{{ store.snapshot ? `${store.filtered.length} 条 · 每页 24 条` : "" }}</span><button
+          v-if="store.query || store.tag || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
           class="text-button"
           @click="store.clearFilters"
         >
@@ -267,6 +245,12 @@ onBeforeRouteUpdate(store.cancel)
         </template>
       </div>
     </div>
+    <WorkspacePagination
+      v-if="store.snapshot && store.pageCount > 1"
+      :page="store.page"
+      :page-count="store.pageCount"
+      @change="changePage"
+    />
     <section
       v-if="!store.snapshot && store.loading"
       class="skeleton-grid"
@@ -289,7 +273,7 @@ onBeforeRouteUpdate(store.cancel)
     </section>
     <section v-else-if="!store.records.length" class="results-empty">
       <h1>还没有记录</h1>
-      <p>写入 inbox.md、tasks.md 或 articles/inbox 后刷新。</p>
+      <p>在 todos.md 记录待办后运行 lazynote todo；在 links.md 写入网址后运行 lazynote link。博客使用 lazynote tag 文件.md 生成标签并显示草稿，使用 lazynote blog 文件.md 归档。</p>
     </section>
     <section v-else-if="!store.filtered.length" class="results-empty">
       <h1>没有匹配内容</h1>
@@ -298,34 +282,21 @@ onBeforeRouteUpdate(store.cancel)
       </button><button v-if="store.nav === 'task'" class="text-button" @click="store.taskFilter = 'all'">
         查看全部状态
       </button>
-    </section>
-    <section
-      v-else-if="virtual"
-      class="virtual-browser"
-      :style="{ '--header-height': `${headerHeight}px` }"
-      aria-label="内容卡片"
-      :aria-busy="store.loading"
-    >
-      <div ref="wrapper">
-        <div
-          v-for="item in visible"
-          :key="item.index"
-          class="virtual-row"
-          :style="{ height: `${rowHeight(item.index)}px` }"
-        >
-          <template v-if="item.index > 0">
-            <h2 v-if="item.data.heading" class="group-heading">
-              {{ item.data.name }}
-            </h2>
-            <div v-else class="card-grid">
-              <RecordCard v-for="record in item.data.records" :key="record.id" :record="record" />
-            </div>
-          </template>
-        </div>
-      </div>
+      <p v-if="store.nav === 'task'">
+        在 <code>todos.md</code> 的日期或“待安排”标题下记录任务，运行 <code>lazynote todo</code> 同步；完成任务会归档到 dones。
+      </p>
+      <p v-if="store.nav === 'link'">
+        在 <code>links.md</code> 每行写一个 HTTP(S) 网址，然后运行 <code>lazynote link</code> 收藏。
+      </p>
+      <p v-if="store.nav === 'article'">
+        根目录博客须先执行 <code>lazynote tag 文件.md</code> 才会显示草稿；归档使用 <code>lazynote blog 文件.md</code>。
+      </p>
+      <button v-if="store.nav === 'article'" class="text-button" @click="store.blogFilter = 'all'">
+        查看全部归档状态
+      </button>
     </section>
     <section v-else class="card-browser" aria-label="内容卡片" :aria-busy="store.loading">
-      <section v-for="group in store.groups" :key="group.name" class="record-group">
+      <section v-for="group in store.pagedGroups" :key="group.name" class="record-group">
         <h2 v-if="group.name" class="group-heading">
           {{ group.name }}
         </h2>
@@ -334,6 +305,12 @@ onBeforeRouteUpdate(store.cancel)
         </div>
       </section>
     </section>
+    <WorkspacePagination
+      v-if="store.snapshot && store.pageCount > 1"
+      :page="store.page"
+      :page-count="store.pageCount"
+      @change="changePage"
+    />
     <div v-if="store.loading && store.snapshot" class="local-loading z-800" role="status">
       <BaseIcon name="refresh" class="spinning" />刷新中
     </div>
@@ -346,5 +323,4 @@ onBeforeRouteUpdate(store.cancel)
   >
     <BaseIcon name="top" />
   </button>
-  <ReaderDialog v-if="store.selected" :key="store.selected.id" />
 </template>

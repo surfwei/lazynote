@@ -1,7 +1,7 @@
 <script setup>
-import BaseIcon from '../../../components/base/BaseIcon.vue'
-import { excerpt, kinds, titleOf } from '../../../presentation.js'
-import { displayDate, useWorkspace } from '../../../stores/workspace.js'
+import { kinds, recordMetadata, resourceTypes, titleOf } from '../../../presentation.js'
+import { useWorkspace } from '../../../stores/workspace.js'
+import RecordTags from './RecordTags.vue'
 /** Immutable source record; object props are fully described by the shared contract.
  * @type {{record:import('../../../../shared.js').NoteRecord}}
  */
@@ -12,12 +12,6 @@ const props = defineProps({
  * @type {ReturnType<typeof useWorkspace>}
  */
 const store = useWorkspace()
-/** Open the independent reader at this stable record identity.
- * @returns {void}
- */
-function open() {
-  store.selectedId = props.record.id
-}
 </script>
 
 <template>
@@ -27,40 +21,26 @@ function open() {
         class="inline-block shrink-0 text-sm"
         :class="kinds[record.kind].icon"
         aria-hidden="true"
-      />{{ kinds[record.kind].label }}</span><time :datetime="record.date">{{ displayDate(record.date, store.zone) }}</time>
+      />{{ kinds[record.kind].label }}</span><span v-if="record.kind === 'link'" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
     </div>
     <h2>
-      <button class="record-open" type="button" aria-haspopup="dialog" @click="open">
-        <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">，打开全文阅读</span>
-      </button>
+      <RouterLink :id="`record-${props.record.id}`" class="record-open" :to="{ name: 'record', params: { id: props.record.id } }">
+        <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">{{ record.kind === 'link' ? '，查看收藏详情' : '，打开全文阅读' }}</span>
+      </RouterLink>
     </h2>
-    <p class="record-excerpt">
-      {{ excerpt(record) }}
-    </p>
-    <div v-if="record.kind === 'task'" class="record-task-meta">
-      <span><BaseIcon :name="record.done ? 'check' : 'circle'" />{{
-        record.done ? "已完成" : "未完成"
-      }}</span><span v-if="record.due">截止 {{ displayDate(record.due, store.zone) }}</span>
+    <div class="record-task-meta">
+      <span v-for="label in recordMetadata(record, store.zone, store.today)" :key="label" :title="label">{{ label }}</span>
     </div>
-    <div class="record-tags">
-      <button
-        v-for="value in record.tags.slice(0, 3)"
-        :key="value"
-        class="tag z-10"
-        :aria-label="`筛选标签：${value}`"
-        @click="store.applyTag(value)"
-      >
-        #{{ value }}
-      </button><span v-if="record.tags.length > 3">+{{ record.tags.length - 3 }}</span>
-    </div>
+    <RecordTags
+      class="record-tags"
+      :tags="record.tags"
+      :active-tag="store.tag"
+      @select="store.applyTag"
+    />
     <footer class="record-bottom">
       <span class="record-source" :title="record.source">{{
-        record.sourceAvailable ? record.source : "源文件不可用"
-      }}</span><span :class="{ 'error-text': record.tagStatus === 'error' }">{{
-        record.tagStatus === "tagged" ? "已打标签" : record.tagStatus === "error" ? "打标签失败" : "待打标签"
-      }}</span><span :class="{ 'error-text': record.archiveStatus === 'error' }">{{
-        record.archiveStatus === "archived" ? "已归档" : record.archiveStatus === "error" ? "归档失败" : "待归档"
-      }}</span>
+        record.sourceAvailable ? record.source : record.archivePath ? "已归档" : "源文件不可用"
+      }}</span><span v-if="record.kind !== 'task' && record.tagStatus === 'error'" class="error-text">标签未生成</span><span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>
     </footer>
   </article>
 </template>

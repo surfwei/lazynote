@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import ReaderPage from '../features/workspace/ReaderPage.vue'
 import WorkspacePage from '../features/workspace/WorkspacePage.vue'
 /** Keep at most twenty route positions in memory; never persist private navigation state.
  * @type {Map<string,number>}
@@ -10,7 +11,26 @@ const positions = new Map()
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', component: WorkspacePage },
+    { path: '/', redirect: '/todos' },
+    {
+      path: '/todos',
+      name: 'todos',
+      component: WorkspacePage,
+      meta: { category: 'task' },
+    },
+    {
+      path: '/links',
+      name: 'links',
+      component: WorkspacePage,
+      meta: { category: 'link' },
+    },
+    {
+      path: '/blogs',
+      name: 'blogs',
+      component: WorkspacePage,
+      meta: { category: 'article' },
+    },
+    { path: '/record/:id', name: 'record', component: ReaderPage },
   ],
   scrollBehavior: restoreScroll,
 })
@@ -32,6 +52,15 @@ function restoreScroll(to, from, saved) {
    */
   function restore() {
     document.querySelector('[data-scroll-root]')?.scrollTo({ top })
+    if (saved && to.meta.category && typeof from.params.id === 'string') {
+      /** Wait one additional frame for the restored list layout.
+       * @returns {void} Restores keyboard context when the original card is still present.
+       */
+      function focusCard() {
+        document.getElementById(`record-${from.params.id}`)?.focus({ preventScroll: true })
+      }
+      requestAnimationFrame(focusCard)
+    }
   }
   requestAnimationFrame(restore)
   return false

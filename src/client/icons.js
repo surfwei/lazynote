@@ -2,7 +2,6 @@
  * @type {Record<import('./types.js').IconName,string>}
  */
 const icons = {
-  note: 'i-carbon-document',
   article: 'i-carbon-book',
   link: 'i-carbon-link',
   task: 'i-carbon-task',
@@ -14,6 +13,9 @@ const icons = {
   check: 'i-carbon-checkmark-outline',
   circle: 'i-carbon-circle-outline',
   top: 'i-carbon-arrow-up',
+  calendar: 'i-carbon-calendar',
+  previous: 'i-carbon-chevron-left',
+  next: 'i-carbon-chevron-right',
 }
 
 export { icons }

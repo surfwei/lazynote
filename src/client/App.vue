@@ -10,7 +10,7 @@ const store = useWorkspace()
 <template>
   <div class="app-shell">
     <header class="app-header">
-      <a class="brand" href="#/" aria-label="懒记首页">懒记<span>.</span></a>
+      <RouterLink class="brand" :to="{ name: 'todos' }" aria-label="懒记首页">懒记<span>.</span></RouterLink>
       <div class="header-actions">
         <span class="readonly-label">只读</span>
         <button
@@ -27,7 +27,7 @@ const store = useWorkspace()
       <RouterView />
     </main>
     <div
-      v-if="store.toast && !store.selected"
+      v-if="store.toast"
       class="toast z-[1400]"
       role="alert"
       aria-live="assertive"
