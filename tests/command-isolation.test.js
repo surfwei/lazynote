@@ -18,47 +18,56 @@ const execute = promisify(execFile)
  */
 const commandPath = fileURLToPath(new URL('../src/cli.js', import.meta.url))
 
-test('归档不依赖模型配置，也不需要先生成标签或抓取收藏正文', /** Exercise local archival with deliberately invalid model settings.
- * @returns {Promise<void>} Completes independent archive and source-preservation checks.
+test('待办与博客归档不读取模型配置，archive 不收录新草稿', /** Exercise local commands with invalid model settings and untouched pending inputs.
+ * @returns {Promise<void>} Completes isolated filesystem and subprocess checks.
  */ async () => {
-  /** Private content root never shared with the user's real notes.
-   * @type {string}
-   */
-    const root = await mkdtemp(join(tmpdir(), 'lazynote-archive-only-'))
+    /** Private workspace containing no user notes.
+     * @type {string} */
+    const root = await mkdtemp(join(tmpdir(), 'lazynote-local-only-'))
+    /** Invalid model config must not affect any local operation.
+     * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
+    const options = {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        LAZYNOTE_ROOT: root,
+        OPENAI_API_KEY: 'fixture',
+        OPENAI_MODEL: 'fixture',
+        OPENAI_BASE_URL: 'invalid',
+      },
+    }
     try {
-    /** Initialize source directories without providing a classifier or collector.
-     * @type {Workspace}
-     */
-      const workspace = new Workspace(root)
-      await workspace.initialize()
-      await writeFile(join(root, 'inbox.md'), '## 2026-11-08 本地记录\n\n没有模型也要归档。\n\n---\n\n收藏：https://example.org/article\n\n仅保留链接与备注。')
-      await execute(commandPath, ['archive'], {
-        cwd: root,
-        env: {
-          ...process.env,
-          LAZYNOTE_ROOT: root,
-          OPENAI_API_KEY: 'fixture-not-a-secret',
-          OPENAI_MODEL: 'fixture',
-          OPENAI_BASE_URL: 'not-a-url',
-        },
-      })
-      expect(await readFile(join(root, 'archive/notes/2026/11/08.md'), 'utf8')).toContain('没有模型也要归档。')
-      /** Inspect actual persisted user-facing outcomes, not internal dispatch details.
-     * @type {import('../src/shared.js').WorkspaceSnapshot}
-     */
-      const snapshot = await workspace.snapshot()
-      expect(snapshot.records).toEqual(expect.arrayContaining([
-        expect.objectContaining({ kind: 'link', url: 'https://example.org/article', collectionStatus: 'pending' }),
-      ]))
-      for (/** Every source must be archived while tagging remains independent and pending.
-     * @type {import('../src/shared.js').NoteRecord}
-     */ const record of snapshot.records) {
-        expect(record.archiveStatus).toBe('archived')
-        expect(record.tagStatus).toBe('pending')
-        expect(record.tags).toEqual([])
-        expect(await readFile(join(root, record.archivePath), 'utf8')).toContain(record.content)
-      }
-      expect(await readFile(join(root, 'inbox.md'), 'utf8')).toContain('仅保留链接与备注。')
+      await execute(commandPath, ['init'], options)
+      await writeFile(join(root, 'todos.md'), '## 待安排\n\n- [x] 已完成的行动\n  补充说明也须归档。\n- [ ] 还没完成\n')
+      await writeFile(join(root, '我的文章.md'), '# 无需模型的文章\n\n正文。\n')
+      await execute(commandPath, ['todo'], options)
+      await execute(commandPath, ['blog', '我的文章.md'], options)
+      await writeFile(join(root, '尚未完成.md'), '# 新草稿\n\n不能被 archive 移走。')
+      await writeFile(join(root, 'links.md'), 'https://example.org/pending\n')
+      await execute(commandPath, ['archive'], options)
+      /** Public results include only explicitly processed records.
+       * @type {import('../src/shared.js').WorkspaceSnapshot} */
+      const snapshot = await new Workspace(root).snapshot()
+      expect(snapshot.records.map(/** Expose visible categories.
+       * @param {import('../src/shared.js').NoteRecord} record Indexed result.
+       * @returns {string} Category.
+       */ record => record.kind,
+      ).sort()).toEqual(['article', 'task', 'task'])
+      expect(await readFile(join(root, 'todos.md'), 'utf8')).not.toContain('补充说明也须归档')
+      expect(await readFile(join(root, 'todos.md'), 'utf8')).toContain('还没完成')
+      expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('https://example.org/pending\n')
+      expect(await readFile(join(root, '尚未完成.md'), 'utf8')).toContain('不能被 archive 移走')
+      /** Completed record remains readable after source removal.
+       * @type {import('../src/shared.js').NoteRecord} */
+      const done = snapshot.records.find(/** Find completed history.
+       * @param {import('../src/shared.js').NoteRecord} record Candidate.
+       * @returns {boolean} Whether it is completed.
+       */ record => record.kind === 'task' && record.done,
+      )
+      expect(done.archivePath).toMatch(/^dones\/\d{4}\/\d{2}\/\d{2}\.md$/)
+      expect(done.completionKnown).toBe(false)
+      expect(await readFile(join(root, done.archivePath), 'utf8')).toContain('补充说明也须归档')
     }
     finally {
       await rm(root, { recursive: true, force: true })
@@ -87,17 +96,27 @@ test('帮助与无效参数不初始化内容目录，也不执行归档', /** K
       killSignal: 'SIGKILL',
     }
     try {
-    /** Public help output must advertise all three commands without creating a workspace.
-     * @type {{ stdout: string; stderr: string }}
-     */
-      const help = await execute(commandPath, [], options)
-      expect(help.stdout).toMatch(/\bweb\b/)
-      expect(help.stdout).toMatch(/\btag\b/)
-      expect(help.stdout).toMatch(/\barchive\b/)
+      await execute(commandPath, [], options)
       expect(await readdir(root)).toEqual([])
       await expect(execute(commandPath, ['unknown'], options)).rejects.toMatchObject({ code: 1 })
       expect(await readdir(root)).toEqual([])
       await expect(execute(commandPath, ['archive', 'unexpected'], options)).rejects.toMatchObject({ code: 1 })
+      expect(await readdir(root)).toEqual([])
+      await expect(execute(commandPath, ['tag'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['blog'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['link', '--unknown'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['link', '--retry', 'unexpected'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['link', '--refresh'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['link', '--refresh', 'article.txt'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['link', '--refresh', '--retry'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, [
+        'link',
+        '--refresh',
+        'article.md',
+        'extra.md',
+      ], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['link', 'article.md'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['todo', '--retry'], options)).rejects.toMatchObject({ code: 1 })
       expect(await readdir(root)).toEqual([])
     }
     finally {
@@ -128,14 +147,14 @@ test('init 在空目录创建入口，重复执行不覆盖原文、配置或历
     }
     try {
       await execute(commandPath, ['init'], options)
-      expect(await readFile(join(root, 'inbox.md'), 'utf8')).toBe('')
-      expect(await readFile(join(root, 'tasks.md'), 'utf8')).toBe('')
+      expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe('## 待安排\n')
+      expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('')
       /** Existing user-owned bytes must survive every later initialization.
        * @type {{path:string;content:string}[]} */
       const originals = [
-        { path: 'inbox.md', content: '我的笔记，包含未修改的空白。  \n' },
-        { path: 'tasks.md', content: '- [x] 已完成的事项\n' },
-        { path: 'articles/inbox/我的文章.md', content: '# 自己命名的文章\n\n原文。\n' },
+        { path: 'todos.md', content: '## 待安排\n\n- [x] 已完成的事项\n' },
+        { path: 'links.md', content: 'https://example.org/original\n' },
+        { path: '我的文章.md', content: '# 自己命名的文章\n\n原文。\n' },
         { path: '.env', content: 'MY_SETTING=keep\n' },
         { path: '.lazynote/history/keep.md', content: '不可变历史副本\n' },
       ]

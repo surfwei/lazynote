@@ -2,6 +2,13 @@ import { resolve } from 'node:path'
 import process from 'node:process'
 import 'dotenv/config'
 
+/** Locate dotenv's selected file relative to the CLI invocation project.
+ * @returns {string} Absolute user-project configuration path, never the installation directory.
+ */
+export function modelConfigPath() {
+  return resolve(process.env.DOTENV_CONFIG_PATH || '.env')
+}
+
 /** Read complete model credentials and validate the configured endpoint.
  * @param {NodeJS.ProcessEnv} [environment] Environment containing optional OpenAI-compatible model settings.
  * @returns {import('./shared.js').ModelConfig | null} Complete model configuration, or null when a key or model name is absent.
