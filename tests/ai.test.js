@@ -49,34 +49,41 @@ async function withModelResponse(content, action) {
   }
 }
 
-test('模型返回中文标签时去重，不使用模型指定的路径或改写内容', /** Verify valid Chinese tags are deduplicated without model-driven source or path changes.
+test('中文主题与标准技术名均可写入标签，并消除重复项', /** Accept portable technical names without duplicate topic filters.
  * @returns {Promise<void>} Resolves after checking the classifier returns the unique expected topics.
  */
   async () => {
-    await withModelResponse('{"tags":["阅读","个人成长","阅读"]}', /** Classify a fixture note using a model response containing duplicate Chinese tags.
+    await withModelResponse('{"tags":["前端开发","uni-app","TypeScript","uni-app"]}', /** Serve mixed-language topic tags with a duplicate technical name.
  * @param {string} baseURL OpenAI-compatible base URL of the temporary fixture server.
  * @returns {Promise<void>} Resolves after asserting the deduplicated tag list.
  */
       async (baseURL) => {
-        /** Classifier configured against the local duplicate-Chinese-tag response fixture.
+        /** Classifier configured against the local topic response fixture.
  * @type {import('../src/shared.js').Tagger} */
         const tagger = createTagger({ baseURL, apiKey: 'fixture-key', model: 'fixture-model' })
-        expect(await tagger({ title: '读书笔记', content: '阅读给我新的视角。' })).toEqual(['阅读', '个人成长'])
+        expect(await tagger({ title: '跨端开发规范', content: '使用 uni-app 和 TypeScript 开发多端应用。' })).toEqual(['前端开发', 'uni-app', 'TypeScript'])
       })
   })
 
-test('不把英语标签或无效响应当作整理成功', /** Verify English-only tags are not accepted as a successful organize classification.
- * @returns {Promise<void>} Resolves after checking the invalid model response is rejected.
- */
-  async () => {
-    await withModelResponse('{"tags":["reading"]}', /** Classify a fixture note using an invalid English-only tag response.
- * @param {string} baseURL OpenAI-compatible base URL of the temporary fixture server.
- * @returns {Promise<void>} Resolves after asserting the classifier rejects the response.
- */
-      async (baseURL) => {
-        /** Classifier configured against the local invalid English-only-tag response fixture.
- * @type {import('../src/shared.js').Tagger} */
+test.each([
+  '{"tags":[]}',
+  '{"tags":["../secret"]}',
+  '{"tags":["Vue\\u0000"]}',
+  '{"tags":["✨"]}',
+  '{"tags":[null]}',
+  '{"tags":["abcdefghijklmnopqrstuvwxyz"]}',
+  'not json',
+])('无效或不安全的模型标签不得写入：%s', /** Reject unsafe model output independently of tag language.
+ * @param {string} response Untrusted model message.
+ * @returns {Promise<void>} Completes the adapter rejection assertion.
+ */ async (response) => {
+    await withModelResponse(response, /** Exercise the real HTTP parser rather than a mocked classifier.
+     * @param {string} baseURL Fixture model endpoint.
+     * @returns {Promise<void>} Completes classification.
+     */ async (baseURL) => {
+        /** Classifier under test.
+         * @type {import('../src/shared.js').Tagger} */
         const tagger = createTagger({ baseURL, apiKey: 'fixture-key', model: 'fixture-model' })
-        await expect(tagger({ title: '读书笔记', content: '阅读' })).rejects.toThrow()
+        await expect(tagger({ title: 'Vue', content: '组件开发。' })).rejects.toThrow()
       })
   })
