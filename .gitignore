@@ -9,5 +9,11 @@ inbox.md
 tasks.md
 articles/
 archive/
+todos.md
+todo.md
+links.md
+dones/
+blogs/
+links/
 *.log
 .DS_Store
