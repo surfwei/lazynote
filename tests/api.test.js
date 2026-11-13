@@ -19,8 +19,10 @@ async function withApplication(action) {
  * @type {import('../src/workspace.js').Workspace} */
   const store = new Workspace(root)
   await store.initialize()
-  await writeFile(join(root, 'inbox.md'), '保留在源文件中的记录')
-  await writeFile(join(root, 'tasks.md'), '- [ ] 只在文件中完成的事项')
+  await writeFile(join(root, '只读文章.md'), '保留在归档中的记录')
+  await writeFile(join(root, 'todos.md'), '## 待安排\n\n- [ ] 只在文件中完成的事项')
+  await store.blog('只读文章.md')
+  await store.todo()
   /** Ephemeral loopback listener serving the protected readonly API during one test action.
  * @type {import('node:http').Server} */
   const server = createApplication(store).listen(0, '127.0.0.1')
@@ -58,12 +60,9 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
  * @returns {Promise<void>} Resolves after checking mutation rejection and the successful snapshot envelope.
  */
       async (address, root) => {
-        /** Exact inbox Markdown before forbidden browser mutations, used to detect accidental writes.
- * @type {string} */
-        const originalNote = await readFile(join(root, 'inbox.md'), 'utf8')
-        /** Exact task Markdown before forbidden browser mutations, including its unchecked checkbox.
- * @type {string} */
-        const originalTasks = await readFile(join(root, 'tasks.md'), 'utf8')
+        /** Complete todo source bytes must not change on mutation or GET.
+         * @type {string} */
+        const originalTasks = await readFile(join(root, 'todos.md'), 'utf8')
         for (/** Forbidden browser method, mutation route, and request body exercised by the readonly policy test.
  * @type {["POST", "/api/records", { kind: "note"; content: "不得写入"; }] | ["PUT", "/api/records/record-id", { content: "不得修改"; revision: "old"; }] | ["PATCH", "/api/records/record-id", { done: true; revision: "old"; }] | ["DELETE", "/api/records/record-id", {}]} */
           const [method, path, body] of [
@@ -95,8 +94,7 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
           expect(response.headers.get('allow')).toBe('GET, HEAD')
           expect(await response.json()).toEqual({ code: 405, data: null, message: '网页仅支持只读访问' })
         }
-        expect(await readFile(join(root, 'inbox.md'), 'utf8')).toBe(originalNote)
-        expect(await readFile(join(root, 'tasks.md'), 'utf8')).toBe(originalTasks)
+        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(originalTasks)
         /** Successful readonly snapshot response fetched after all mutation attempts have been rejected.
  * @type {Response} */
         const response = await fetch(`${address}/api/workspace`)
@@ -110,14 +108,15 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
  * @param {{ kind: string; }} record Public record from the response envelope.
  * @returns {boolean} Whether this is the source note.
  */
-          record => record.kind === 'note',
-        ).content).toBe(originalNote)
+          record => record.kind === 'article',
+        ).content).toContain('保留在归档中的记录')
         expect(snapshot.data.records.find(/** Locate the task returned by the readonly workspace endpoint.
  * @param {{ kind: string; }} record Public record from the response envelope.
  * @returns {boolean} Whether this is the source task.
  */
           record => record.kind === 'task',
         ).done).toBe(false)
+        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(originalTasks)
       },
     )
   })
@@ -168,6 +167,116 @@ test('未知接口和索引读取失败均返回标准错误响应，HEAD 不返
         const failure = await fetch(`${address}/api/workspace`)
         expect(failure.status).toBe(500)
         expect(await failure.json()).toEqual({ code: 500, data: null, message: '本地索引损坏；请保留 .lazynote 并检查备份' })
+      },
+    )
+  })
+
+test('读取只刷新已收录记录，不处理新草稿或勾选完成的归档副作用', /** Check that GET never performs explicit command work or changes persisted source/index bytes.
+ * @returns {Promise<void>} Completes readonly source revision and no-intake assertions.
+ */ async () => {
+    await withApplication(/** Edit tracked sources, then inspect the HTTP read without running a command.
+   * @param {string} address Fixture origin.
+   * @param {string} root Fixture root.
+   * @returns {Promise<void>} Completes readonly invariants.
+   */ async (address, root) => {
+        /** Exact source revision after the user manually checks the task.
+     * @type {string} */
+        const checked = (await readFile(join(root, 'todos.md'), 'utf8')).replace('- [ ]', '- [x]')
+        await writeFile(join(root, 'todos.md'), checked)
+        await writeFile(join(root, '未打标签的草稿.md'), '不应通过 GET 收录。')
+        /** Persisted index must not be changed by reading newly checked state.
+     * @type {string} */
+        const index = await readFile(join(root, '.lazynote/state.json'), 'utf8')
+        /** Response sees current source content, not a stale record object.
+     * @type {import('../src/shared.js').ApiResponse<import('../src/shared.js').WorkspaceSnapshot>} */
+        const response = await (await fetch(`${address}/api/workspace`)).json()
+        expect(response.data.records.find(/** Identify the tracked task.
+     * @param {import('../src/shared.js').NoteRecord} record Candidate.
+     * @returns {boolean} Whether task.
+     */ record => record.kind === 'task',
+        ).done).toBe(true)
+        expect(response.data.records.some(/** Reject implicit draft ingestion.
+     * @param {import('../src/shared.js').NoteRecord} record Candidate.
+     * @returns {boolean} Whether the new draft leaked.
+     */ record => record.source === '未打标签的草稿.md',
+        )).toBe(false)
+        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(checked)
+        expect(await readFile(join(root, '.lazynote/state.json'), 'utf8')).toBe(index)
+      },
+    )
+  })
+
+test('GET exposes resource metadata and manual type overrides without fetching or rewriting bookmarks', /** Completed bookmarks remain readonly HTTP data after manual metadata edits.
+ * @returns {Promise<void>} Checks public stage fields, metadata-only body semantics, and byte-identical persisted files.
+ */ async () => {
+    await withApplication(/** Create one resource through the explicit command seam, then read only through HTTP.
+   * @param {string} address Fixture loopback origin.
+   * @param {string} root Isolated project root.
+   * @returns {Promise<void>} Completes readonly bookmark assertions.
+   */ async (address, root) => {
+        /** Counter proves HTTP GET never invokes public collection.
+     * @type {number} */
+        let requests = 0
+        /** The explicit link operation uses a complete metadata-only collector fixture.
+     * @type {Workspace} */
+        const store = new Workspace(root, {
+          collector: /** Supply a checked course landing page, never crawl its children.
+       * @param {string} url Checked public resource URL.
+       * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete resource metadata.
+       */ async (url) => {
+            requests++
+            return {
+              url,
+              resourceType: 'course',
+              title: '公开课程',
+              description: '关于图形学的公开课程目录。',
+              siteName: '学习站点',
+              author: null,
+              content: null,
+              metadataError: null,
+              collectionError: null,
+            }
+          },
+          tagger: /** Complete intake classification before exercising readonly HTTP metadata.
+           * @returns {Promise<string[]>} Deterministic topic tags.
+           */ async () => ['图形学'],
+        })
+        await writeFile(join(root, 'links.md'), 'https://example.org/course\n')
+        await store.link()
+        /** Identify the safely persisted bookmark alongside existing article and task fixtures.
+     * @type {import('../src/shared.js').NoteRecord} */
+        const record = (await store.snapshot()).records.find(/** Select only the bookmark created by this test.
+     * @param {import('../src/shared.js').NoteRecord} item Current record.
+     * @returns {boolean} Whether this is the bookmark.
+     */ item => item.kind === 'link',
+        )
+        /** Direct user edit is authoritative but must not be persisted by GET.
+     * @type {string} */
+        const raw = (await readFile(join(root, record.archivePath), 'utf8')).replace('resource_type: course', 'resource_type: video').replace('title: 公开课程', 'title: 我的公开视频')
+        await writeFile(join(root, record.archivePath), raw)
+        /** Index bytes before the readonly HTTP request.
+     * @type {string} */
+        const index = await readFile(join(root, '.lazynote/state.json'), 'utf8')
+        /** HTTP consumer receives split resource and enrichment fields.
+     * @type {import('../src/shared.js').ApiResponse<import('../src/shared.js').WorkspaceSnapshot>} */
+        const response = await (await fetch(`${address}/api/workspace`)).json()
+        expect(response.data.records.find(/** Select the bookmark by stable identity.
+     * @param {import('../src/shared.js').NoteRecord} item Response record.
+     * @returns {boolean} Whether this is the bookmark.
+     */ item => item.id === record.id,
+        )).toMatchObject({
+          resourceType: 'video',
+          collectedTitle: '我的公开视频',
+          description: '关于图形学的公开课程目录。',
+          siteName: '学习站点',
+          metadataStatus: 'saved',
+          collectionStatus: 'none',
+          collectedContent: null,
+          tagStatus: 'pending',
+        })
+        expect(requests).toBe(1)
+        expect(await readFile(join(root, record.archivePath), 'utf8')).toBe(raw)
+        expect(await readFile(join(root, '.lazynote/state.json'), 'utf8')).toBe(index)
       },
     )
   })

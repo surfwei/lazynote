@@ -11,17 +11,9 @@ import { Workspace } from './workspace.js'
 
 /** Serve the installed production frontend and readonly API on loopback.
  * @returns {Promise<void>} Resolves after the loopback server is listening and shutdown handlers are installed.
- * @throws {Error} Rejects invalid ports, missing built assets, workspace failures, or listener startup failures.
+ * @throws {Error} Rejects missing built assets, workspace failures, or listener startup failures.
  */
 export async function start() {
-  /** Configured listener-port text before validating the allowed TCP port range.
- * @type {string} */
-  const rawPort = process.env.LAZYNOTE_PORT || '5173'
-  /** Numeric loopback listener port checked before opening the application server.
- * @type {number} */
-  const port = Number(rawPort)
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new Error('LAZYNOTE_PORT 必须是 1–65535 的端口号')
   /** Bun flattens the compiled entry into its virtual root; npm retains the src directory.
    * @type {boolean} */
   const compiled = import.meta.url.startsWith('file:///$bunfs/')
@@ -37,10 +29,21 @@ export async function start() {
   /** Content workspace exposed only through readonly browser routes.
  * @type {import('./workspace.js').Workspace} */
   const workspace = new Workspace(workspaceRoot())
-  await workspace.initialize()
   /** Same-origin readonly API application receiving frontend middleware after its protected routes.
  * @type {import('express').Express} */
   const app = createApplication(workspace)
+  app.use(/** Keep diagrams and code local even while a renderer creates temporary DOM.
+   * @param {import('express').Request} _request Static frontend request.
+   * @param {import('express').Response} response Frontend response carrying the browser policy.
+   * @param {import('express').NextFunction} next Continue to installation-owned static assets.
+   * @returns {void} Applies the same policy to source and native installations.
+   */
+    (_request, response, next) => {
+      // Carbon icons use local data-URI masks; network images remain prohibited.
+      response.setHeader('Content-Security-Policy', 'default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src data:; font-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-src \'none\'; base-uri \'none\'')
+      next()
+    },
+  )
   if (compiled) {
     app.use(/** Bun embedded assets support readFile but not Express/send's file-descriptor streams.
      * @param {import('express').Request} request Readonly asset request after protected API routes.
@@ -104,11 +107,14 @@ export async function start() {
   /** HTTP listener owns no development watchers or runtime build services.
    * @type {import('node:http').Server} */
   const server = createHttpServer(app)
-  server.listen(port, '127.0.0.1')
+  server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  console.log(`懒记已启动：http://127.0.0.1:${port}`)
+  /** Actual loopback address allocated atomically by the operating system.
+   * @type {import('node:net').AddressInfo} */
+  const address = /** @type {import('node:net').AddressInfo} */ (server.address())
+  console.log(`懒记已启动：http://127.0.0.1:${address.port}`)
   console.log(`内容目录：${workspace.root}`)
-  console.log('按需另开终端执行：lazynote tag（打标签）或 lazynote archive（归档）')
+  console.log('按需另开终端执行：lazynote todo、lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
   /** Close the listener and active loopback connections without leaving background resources.
    * @type {() => void}
    */
