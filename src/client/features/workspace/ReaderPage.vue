@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl, titleOf } from '../../presentation.js'
@@ -35,6 +35,18 @@ const originalTitle = document.title
  * @type {string}
  */
 let pageTitle = originalTitle
+
+/** Show supplementary task notes without repeating the task heading or its checkbox.
+ * @type {import('vue').ComputedRef<string>}
+ */
+const taskNotes = computed(/** Remove the authored task line and one level of note indentation.
+ * @returns {string} Supplementary Markdown, retaining nested lists and code indentation.
+ */ () => {
+  if (store.selected?.kind !== 'task')
+    return ''
+  return store.selected.content.replace(/^- \[[ x]\][^\r\n]*(?:\r?\n|$)/i, '')
+    .replace(/^(?: {2}|\t)/gm, '').replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd()
+})
 
 /** Observe only record identity, never unrelated route state.
  * @returns {string|string[]} Current route identifier.
@@ -164,7 +176,14 @@ onBeforeUnmount(dispose)
           {{ titleOf(store.selected) }}
         </h1>
         <div class="reader-meta">
-          <span v-for="label in recordMetadata(store.selected, store.zone, store.today)" :key="label">{{ label }}</span>
+          <template v-if="store.selected.kind === 'task'">
+            <span>{{ store.selected.done ? '已完成' : '未完成' }}</span>
+            <span v-if="store.selected.due">截止 {{ displayDate(store.selected.due, store.zone) }}</span>
+            <span v-if="store.selected.done">{{ store.selected.completedAt ? `完成 ${displayDate(store.selected.completedAt, store.zone)}` : '完成时间未记录' }}</span>
+          </template>
+          <template v-else>
+            <span v-for="label in recordMetadata(store.selected, store.zone, store.today)" :key="label">{{ label }}</span>
+          </template>
           <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
           <span v-if="store.selected.kind !== 'task' && store.selected.tagStatus === 'tagged'">已打标签</span>
           <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
@@ -183,7 +202,7 @@ onBeforeUnmount(dispose)
             阅读原文<BaseIcon name="arrow" />
           </a>
         </p>
-        <p v-if="!store.selected.sourceAvailable && store.selected.kind !== 'link'" class="notice">
+        <p v-if="!store.selected.sourceAvailable && store.selected.kind !== 'link' && (store.selected.kind !== 'task' || !store.selected.archivePath)" class="notice">
           {{ store.selected.archivePath ? "入口内容已归档，显示保留的原文。" : "源文件不可用，显示保留的原文。" }}
         </p>
         <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint">
@@ -203,7 +222,11 @@ onBeforeUnmount(dispose)
         <p v-else-if="store.selected.archivePath && store.selected.kind === 'article'" class="reader-hint">
           编辑本地归档后运行 <code>lazynote archive</code> 刷新；网页只读，不会自动归档。
         </p>
-        <template v-if="store.selected.kind !== 'link'">
+        <section v-if="store.selected.kind === 'task' && taskNotes.trim()" class="task-notes" aria-label="补充说明">
+          <h2>补充说明</h2>
+          <MarkdownContent :content="taskNotes" />
+        </section>
+        <template v-else-if="store.selected.kind === 'article'">
           <MarkdownContent
             v-if="store.selected.content.trim()"
             :content="store.selected.content"
@@ -225,7 +248,7 @@ onBeforeUnmount(dispose)
           资源类型待识别，已保留原链接及可用元信息。
         </p>
         <footer class="source-footer">
-          <details :key="store.selected.id" class="reader-details" :open="store.selected.kind !== 'link'">
+          <details :key="store.selected.id" class="reader-details" :open="store.selected.kind === 'article'">
             <summary>{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</summary>
             <dl>
               <div v-if="store.selected.kind === 'link' && store.selected.url">
@@ -253,6 +276,7 @@ onBeforeUnmount(dispose)
                 <dd>{{ displayDate(store.selected.updatedAt, store.zone) }}</dd>
               </div>
             </dl>
+            <p v-if="store.selected.kind === 'task'" class="reader-hint">{{ recordMetadata(store.selected, store.zone, store.today).join(' · ') }}</p>
             <template v-if="store.selected.kind === 'link'">
               <p v-if="store.selected.metadataStatus !== 'saved'" class="reader-hint">
                 元信息未获取：{{ store.selected.metadataError || "网页未提供可用元信息" }}。运行 <code>lazynote link --retry</code> 重试。
