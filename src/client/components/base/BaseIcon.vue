@@ -10,5 +10,5 @@ const props = defineProps({
 </script>
 
 <template>
-  <i class="inline-block shrink-0 text-base" :class="icons[props.name]" aria-hidden="true" />
+  <i class="base-icon" :class="icons[props.name]" aria-hidden="true" />
 </template>

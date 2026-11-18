@@ -1,4 +1,4 @@
-/** One static Carbon registry supplies both runtime semantics and UnoCSS's build-time safelist.
+/** Local Carbon SVG masks in styles.css provide these decorative icons without an icon build plugin.
  * @type {Record<import('./types.js').IconName,string>}
  */
 const icons = {
