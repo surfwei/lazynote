@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 import { Workspace } from '../src/workspace.js'
 
 /** Run the real command in an isolated process rather than mocking CLI routing.
@@ -73,6 +73,78 @@ test('待办与博客归档不读取模型配置，archive 不收录新草稿', 
       await rm(root, { recursive: true, force: true })
     }
   })
+
+test.each(['\n', '\r\n'])('todo 统一标识前后空行，保留任务身份与说明，重复执行不变（%j）', /** Exercise the executable and user-visible Markdown rather than private formatting helpers.
+ * @param {string} newline Authored file line ending.
+ * @returns {Promise<void>} Verifies existing, new, and legacy identities through the real CLI.
+ */ async (newline) => {
+  /** Private content directory, never a user's workspace.
+   * @type {string} */
+  const root = await mkdtemp(join(tmpdir(), 'lazynote-todo-spacing-'))
+  /** Execute exactly the todo command with bounded runtime and no inherited content root.
+   * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
+  const options = {
+    cwd: root,
+    env: { ...process.env, LAZYNOTE_ROOT: '' },
+    encoding: 'utf8',
+    timeout: 5000,
+  }
+  try {
+    await writeFile(join(root, 'todos.md'), [
+      '## 待安排',
+      '',
+      '- [ ] 已有任务 #个人',
+      '  第一段说明。',
+      '',
+      '  第二段说明。',
+      '',
+      '',
+      '[ln:11111111-1111-4111-8111-111111111111]: #',
+      '- [ ] 新增任务 #工作',
+      '',
+      '',
+      '- [ ] 旧标识任务',
+      '<!-- lazynote:22222222-2222-4222-8222-222222222222 -->',
+      '',
+      '## 2026-12-01',
+      '',
+    ].join(newline))
+    await execute(commandPath, ['todo'], options)
+    /** Saved Markdown is the public artifact the user edits and previews.
+     * @type {string} */
+    const output = await readFile(join(root, 'todos.md'), 'utf8')
+    /** New task receives a stable UUID without assigning the preceding task's identity.
+     * @type {RegExpMatchArray|null} */
+    const generated = output.match(/- \[ \] 新增任务 #工作\r?\n\r?\n\[ln:([a-f0-9-]{36})\]: #/)
+    expect(generated).not.toBeNull()
+    expect(output).toBe([
+      '## 待安排',
+      '',
+      '- [ ] 已有任务 #个人',
+      '  第一段说明。',
+      '',
+      '  第二段说明。',
+      '',
+      '[ln:11111111-1111-4111-8111-111111111111]: #',
+      '',
+      '- [ ] 新增任务 #工作',
+      '',
+      `[ln:${generated[1]}]: #`,
+      '',
+      '- [ ] 旧标识任务',
+      '',
+      '[ln:22222222-2222-4222-8222-222222222222]: #',
+      '',
+      '## 2026-12-01',
+      '',
+    ].join(newline))
+    await execute(commandPath, ['todo'], options)
+    expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(output)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('帮助与无效参数不初始化内容目录，也不执行归档', /** Keep informational and rejected command invocations free of workspace side effects.
  * @returns {Promise<void>} Completes executable help, rejection, and untouched-directory assertions.

@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 import { createTagger } from '../src/ai.js'
 
 /** Serve one model response fixture and close it after the action.

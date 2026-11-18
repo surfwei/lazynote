@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, test, vi } from 'vite-plus/test'
+import { afterEach, expect, test, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { parseTodos } from '../src/workflow.js'
 import { localDate, Workspace } from '../src/workspace.js'
@@ -132,10 +132,9 @@ test('snapshot reads fixed inputs but never indexes, inserts markers or calls se
  * @type {{ root: string; store: Workspace; }}
  */
     const { root, store } = await workspace({ tagger, collector })
-    /** Current todos value.
- * @type {'# 待办\n\n## 待安排\n- [x] 尚未处理\n'}
- */
-    const todos = '# 待办\n\n## 待安排\n- [x] 尚未处理\n'
+    /** New tasks, including duplicate prose and a checked task not yet archived.
+     * @type {string} */
+    const todos = '# 待办\n\n## 待安排\n- [ ] 同名任务 #工作\n- [ ] 同名任务 #工作\n- [x] 尚未处理 #个人\n'
     await writeFile(join(root, 'todos.md'), todos)
     await writeFile(join(root, 'links.md'), 'https://example.com/a\n')
     await writeFile(join(root, 'secret.md'), '# 不应自动读取\n')
@@ -143,11 +142,19 @@ test('snapshot reads fixed inputs but never indexes, inserts markers or calls se
  * @type {any}
  */
     const before = await readdir(join(root, '.lazynote'))
+    await expect(text(root, '.lazynote/state.json')).rejects.toMatchObject({ code: 'ENOENT' })
     /** Current snapshot value.
  * @type {import('../src/shared.js').WorkspaceSnapshot}
  */
     const snapshot = await store.snapshot()
-    expect(snapshot.records).toEqual([])
+    expect(snapshot.records).toMatchObject([
+      { kind: 'task', title: '同名任务', done: false, tags: ['工作'], archivePath: null },
+      { kind: 'task', title: '同名任务', done: false, tags: ['工作'], archivePath: null },
+      { kind: 'task', title: '尚未处理', done: true, tags: ['个人'], completedAt: null, completionKnown: false, archivePath: null },
+    ])
+    expect(snapshot.records).toHaveLength(3)
+    expect(snapshot.records[0].id).not.toBe(snapshot.records[1].id)
+    expect((await store.snapshot()).records[0].id).toBe(snapshot.records[0].id)
     expect(snapshot.sources.map(/** Handle the selected workflow values.
  * @param {import('../src/shared.js').SourceDocument} source Selected source value.
  * @returns {string} Operation result.
@@ -156,6 +163,7 @@ test('snapshot reads fixed inputs but never indexes, inserts markers or calls se
     )).toEqual(['todos.md', 'links.md'])
     expect(await text(root, 'todos.md')).toBe(todos)
     expect(await readdir(join(root, '.lazynote'))).toEqual(before)
+    await expect(text(root, '.lazynote/state.json')).rejects.toMatchObject({ code: 'ENOENT' })
     expect(tagger).not.toHaveBeenCalled()
     expect(collector).not.toHaveBeenCalled()
   })
@@ -186,7 +194,7 @@ test.each([
     expect(await readdir(join(root, '.lazynote/history'))).toEqual([])
   })
 
-test('todo keeps stable IDs when moved between heading groups and GET refreshes only tracked tasks', /** todo keeps stable IDs when moved between heading groups and GET refreshes only tracked tasks.
+test('todo keeps stable IDs across groups while GET also projects new tasks without indexing them', /** Preserve persisted identity without hiding current source-only tasks.
  * @returns {Promise<void>} Operation result.
  */
   async () => {
@@ -204,12 +212,17 @@ test('todo keeps stable IDs when moved between heading groups and GET refreshes 
  * @type {string}
  */
     const marked = await text(root, 'todos.md')
+    /** Reading a newly added task must not persist it or reassign tracked identities.
+     * @type {string} */
+    const index = await text(root, '.lazynote/state.json')
     await writeFile(join(root, 'todos.md'), `${marked.replace('## 待安排', '## 2026-11-15')}\n- [ ] 未收录新任务\n`)
     /** Current snapshot value.
  * @type {import('../src/shared.js').WorkspaceSnapshot}
  */
     const snapshot = await store.snapshot()
-    expect(snapshot.records).toHaveLength(1)
+    expect(snapshot.records).toHaveLength(2)
+    expect(snapshot.records[1]).toMatchObject({ title: '未收录新任务', done: false, due: '2026-11-15', archivePath: null })
+    expect(await text(root, '.lazynote/state.json')).toBe(index)
     expect(snapshot.records[0]).toMatchObject({
       id: before.id,
       due: '2026-11-15',

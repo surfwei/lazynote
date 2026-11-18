@@ -35,6 +35,17 @@ export function taskMaterial(raw) {
   return { content: first.slice(0, suffix.index) + raw.slice(first.length), tags }
 }
 
+/** Recover task UUIDs from reference definitions and existing identity comments.
+ * @param {string} raw Task span or generated daily archive.
+ * @returns {string[]} Every identity in source order, including duplicates.
+ */
+export function taskIdentities(raw) {
+  return Array.from(raw.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->|^\[ln:([a-f0-9-]{36})\]: #\r?$/gm), /** Read either supported spelling without changing the UUID.
+   * @param {RegExpExecArray} match Identity marker.
+   * @returns {string} Stable task UUID.
+   */ match => match[1] || match[2])
+}
+
 /** Strictly parse grouped tasks before any persistence is attempted.
  * @param {string} text Complete todos.md bytes.
  * @returns {{items: (import('./shared.js').Segment & {due: string | null; line: number})[]; errors: {line: number; message: string}[]}} Task spans and all line diagnostics.
@@ -117,7 +128,7 @@ export function parseTodos(text) {
       items.push(current)
     }
     else if (line.trim() && !/^# [^#]/.test(line)) {
-      if (current && (/^[ \t]+\S/.test(line) || /^<!-- lazynote:[a-f0-9-]{36} -->$/.test(line))) {
+      if (current && (/^[ \t]+\S/.test(line) || /^<!-- lazynote:[a-f0-9-]{36} -->$/.test(line) || /^\[ln:[a-f0-9-]{36}\]: #$/.test(line))) {
         current.end = offset + raw.length
         current.raw = text.slice(current.start, current.end)
       }
@@ -135,19 +146,15 @@ export function parseTodos(text) {
  * @type {import('./shared.js').Segment & { due: string | null; line: number; }}
  */
     const item of items) {
-    /** Current markers value.
- * @type {RegExpExecArray[]}
- */
-    const markers = [
-      ...item.raw.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->/g),
-    ]
-    for (/** Current marker value.
- * @type {RegExpExecArray}
- */
+    /** Stable identities in either source spelling.
+     * @type {string[]} */
+    const markers = taskIdentities(item.raw)
+    for (/** Current task identity.
+     * @type {string} */
       const marker of markers) {
-      if (identities.has(marker[1]) || markers.length > 1)
+      if (identities.has(marker) || markers.length > 1)
         errors.push({ line: item.line, message: '重复任务标识' })
-      identities.add(marker[1])
+      identities.add(marker)
     }
   }
   return { items, errors }

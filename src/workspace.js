@@ -9,7 +9,7 @@ import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
 import { modelConfigPath, readModelConfig } from './config.js'
 import { workspaceEnv, workspaceReadme } from './templates.js'
-import { normalizeLink, parseTodos, relocateReferences, taskMaterial } from './workflow.js'
+import { normalizeLink, parseTodos, relocateReferences, taskIdentities, taskMaterial } from './workflow.js'
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -66,12 +66,13 @@ export function localDate(instant, timeZone) {
   return dayjs(instant).tz(timeZone).format('YYYY-MM-DD')
 }
 
-/** Remove only LazyNote identity markers while preserving source whitespace.
- * @param {string} text Source segment that may contain LazyNote identity comments.
- * @returns {string} Source content without identity markers; other whitespace is preserved.
+/** Remove identity markers and their separator padding without changing task prose.
+ * @param {string} text Source segment that may contain LazyNote identity markers.
+ * @returns {string} Marker-free content, retaining authored prose and line endings.
  */
 function stripMarker(text) {
-  return text.replace(/\n<!-- lazynote:[a-f0-9-]{36} -->(?:\r?\n)?$/, '').replace(/<!-- lazynote:[a-f0-9-]{36} -->/g, '')
+  return text.replace(/(\r?\n)(?:[ \t]*\r?\n)*\[ln:[a-f0-9-]{36}\]: #(?:\r?\n[ \t]*)*$/, '$1').replace(/^\[ln:[a-f0-9-]{36}\]: #\r?$(?:\n)?/gm, '')
+    .replace(/\n<!-- lazynote:[a-f0-9-]{36} -->(?:\r?\n)?$/, '').replace(/<!-- lazynote:[a-f0-9-]{36} -->/g, '')
 }
 
 /** Append a stable identity marker to source content.
@@ -81,6 +82,16 @@ function stripMarker(text) {
  */
 function withMarker(content, id) {
   return `${content}\n<!-- lazynote:${id} -->`
+}
+
+/** Separate the task identity from prose so Markdown treats it as a definition.
+ * @param {string} content Task Markdown without an identity marker.
+ * @param {string} id Existing or newly assigned task UUID.
+ * @param {string} newline Source file's line ending.
+ * @returns {string} Task with a hidden Markdown reference definition.
+ */
+function withTaskMarker(content, id, newline) {
+  return `${content.replace(/[\r\n][\r\n \t]*$/, '')}${newline}${newline}[ln:${id}]: #`
 }
 
 /** Read optional YAML front matter without accepting non-object metadata.
@@ -961,7 +972,7 @@ export class Workspace {
     }
   }
 
-  /** Read current tracked sources without intake, writes or marker insertion.
+  /** Read current todo source and tracked archives without intake, writes or marker insertion.
    * @returns {Promise<import('./shared.js').WorkspaceSnapshot>} Readonly view.
    */
   async snapshot() {
@@ -991,13 +1002,19 @@ export class Workspace {
         }
       },
     ))
+    /** Source validation also guards temporary task identities against malformed or duplicate markers.
+     * @type {ReturnType<typeof parseTodos>} */
+    const parsedTasks = parseTodos(sources[0].content)
     /** Current tasks value.
  * @type {(import('./shared.js').Segment & { due: string | null; line: number; })[]}
  */
-    const tasks = parseTodos(sources[0].content).items
+    const tasks = parsedTasks.items
     /** Eligible tracked records, refreshed only in memory.
      * @type {import('./shared.js').NoteRecord[]} */
     const records = []
+    /** Tracked source spans already projected with their persisted identity.
+     * @type {Set<(typeof tasks)[number]>} */
+    const displayedTasks = new Set()
     for (/** Current stored value.
  * @type {import('./shared.js').StoredRecord}
  */
@@ -1014,9 +1031,10 @@ export class Workspace {
  * @param {import('./shared.js').Segment & { due: string | null; line: number; }} item Selected item value.
  * @returns {boolean} Operation result.
  */
-          item => item.raw.match(markerPattern)?.[1] === stored.id,
+          item => taskIdentities(item.raw)[0] === stored.id,
         )
         if (item) {
+          displayedTasks.add(item)
           current = this.record(state, stored.id, 'task', stored.source, item.raw, item.due)
           current.completedAt = stored.done && current.done
             ? stored.completedAt || null
@@ -1058,6 +1076,37 @@ export class Workspace {
       }
       if (current.archivePath || (current.sourceAvailable && (current.kind === 'task' || current.tagStatus === 'tagged' || Boolean(stored.taggedHash) || stored.tags.length > 0)))
         records.push(toPublic(current))
+    }
+    if (!parsedTasks.errors.length) {
+      /** Keep identical unindexed tasks distinct without depending on their line numbers.
+       * @type {Map<string, number>} */
+      const occurrences = new Map()
+      for (/** Source-only tasks are visible without becoming persisted records.
+       * @type {(typeof tasks)[number]} */ const item of tasks) {
+        if (displayedTasks.has(item))
+          continue
+        /** Deterministic material identity survives repeated reads and unrelated insertions.
+         * @type {string} */
+        const fingerprint = hash(`${item.due || ''}\0${stripMarker(item.raw)}`)
+        /** Duplicate prose remains separate rather than sharing a Vue key or reader address.
+         * @type {number} */
+        const occurrence = occurrences.get(fingerprint) || 0
+        occurrences.set(fingerprint, occurrence + 1)
+        /** An orphaned persisted marker can retain its identity, but cannot claim another record.
+         * @type {string|undefined} */
+        const marker = taskIdentities(item.raw)[0]
+        /** Temporary identities are never inserted into the Markdown or the index.
+         * @type {string} */
+        const id = marker && !state.records[marker]
+          ? marker
+          : `task-preview-${fingerprint}-${occurrence}`
+        /** Construct display material in memory only; a checked box is not a recorded completion.
+         * @type {import('./shared.js').StoredRecord} */
+        const current = this.record(state, id, 'task', 'todos.md', item.raw, item.due)
+        current.completedAt = null
+        current.completionKnown = false
+        records.push(toPublic(current))
+      }
     }
     /** Current model configured value.
  * @type {boolean}
@@ -1106,7 +1155,7 @@ export class Workspace {
   taskSection(id, archived) {
     if (!archived)
       throw new WorkspaceError('缺少已完成任务归档材料')
-    return `## ${archived.title}\n\n<!-- lazynote:${id} -->\n\n<!-- lazynote:task ${JSON.stringify({
+    return `## ${archived.title}\n\n[ln:${id}]: #\n\n<!-- lazynote:task ${JSON.stringify({
       createdAt: archived.createdAt || null,
       date: archived.date,
       due: archived.due || null,
@@ -1155,7 +1204,7 @@ export class Workspace {
  * @param {import('./shared.js').Segment & { due: string | null; line: number; }} item Selected item value.
  * @returns {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }} Operation result.
  */
-          item => ({ ...item, id: item.raw.match(markerPattern)?.[1] || randomUUID() }),
+          item => ({ ...item, id: taskIdentities(item.raw)[0] || randomUUID() }),
         )
         for (/** Current item value.
  * @type {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }}
@@ -1172,12 +1221,14 @@ export class Workspace {
  * @type {string}
  */
         let marked = original
+        /** Keep authored line endings while normalizing only task boundary spacing.
+         * @type {string} */
+        const newline = original.includes('\r\n') ? '\r\n' : '\n'
         for (/** Current item value.
  * @type {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }}
  */
           const item of [...identified].reverse()) {
-          if (!markerPattern.test(item.raw))
-            marked = `${marked.slice(0, item.start) + withMarker(item.raw, item.id)}\n${marked.slice(item.end)}`
+          marked = `${marked.slice(0, item.start) + withTaskMarker(stripMarker(item.raw), item.id, newline)}${newline}${item.end < original.length ? newline : ''}${marked.slice(item.end)}`
         }
         await this.replaceSource('todos.md', original, marked)
         /** Current items value.
@@ -1195,7 +1246,7 @@ export class Workspace {
         /** Current id value.
  * @type {string | undefined}
  */
-          const id = item.raw.match(markerPattern)?.[1]
+          const id = taskIdentities(item.raw)[0]
           if (!id)
             throw new WorkspaceError('任务缺少标识')
           /** Current record value.
@@ -1253,15 +1304,13 @@ export class Workspace {
             ]
             if (previous !== null) {
             /** Verify every existing daily-file member before shared replacement.
-             * @type {RegExpExecArray[]}
+             * @type {string[]}
              */
-              const identities = [
-                ...previous.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->/g),
-              ]
+              const identities = taskIdentities(previous)
               if (!identities.length || identities.some(/** Unknown members must never be discarded.
-             * @param {RegExpExecArray} match Existing section identity.
+             * @param {string} identity Existing section identity.
              * @returns {boolean} Whether another owner would be overwritten.
-             */ match => match[1] !== id && state.records[match[1]]?.archivePath !== destination,
+             */ identity => identity !== id && state.records[identity]?.archivePath !== destination,
               )) {
                 throw new WorkspaceError('完成归档包含无主内容，未覆盖', 409)
               }
@@ -1314,7 +1363,7 @@ export class Workspace {
  * @type {import('./shared.js').Segment & { due: string | null; line: number; }}
  */
           const item of [...items].reverse()) {
-          if (successful.has(item.raw.match(markerPattern)?.[1]))
+          if (successful.has(taskIdentities(item.raw)[0]))
             remaining = remaining.slice(0, item.start) + remaining.slice(item.end)
         }
         try {

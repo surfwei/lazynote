@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 import { Workspace } from '../src/workspace.js'
 
 /** Actual CLI launcher, never an in-process dispatch mock.
