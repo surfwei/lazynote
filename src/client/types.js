@@ -3,6 +3,8 @@
 /** @typedef {'all' | 'draft' | 'archived'} BlogFilter */
 /** @typedef {'' | import('../shared.js').ResourceType} ResourceFilter */
 /** @typedef {{name: string, records: import('../shared.js').NoteRecord[]}} RecordGroup */
+/** @typedef {{expanded:boolean,query:string}} TagView */
+/** @typedef {{name:string,count:number}} TagOption */
 /** @typedef {{label: string, icon: string}} KindInfo */
 /** @typedef {'article'|'link'|'task'|'refresh'|'close'|'search'|'folder'|'arrow'|'check'|'circle'|'top'|'calendar'|'previous'|'next'} IconName */
 /**
@@ -21,7 +23,7 @@
  * @property {import('vue').Ref<number>} elapsed Seconds spent waiting for the current request.
  * @property {import('vue').Ref<Navigation>} nav Active content type.
  * @property {import('vue').Ref<string>} query Case-insensitive full-text search.
- * @property {import('vue').Ref<string>} tag Exact topic filter.
+ * @property {import('vue').ComputedRef<string[]>} selectedTags Exact topics combined with AND.
  * @property {import('vue').Ref<string>} source Exact source path filter.
  * @property {import('vue').Ref<TaskFilter>} taskFilter Task completion filter, never a content mutation.
  * @property {import('vue').Ref<BlogFilter>} blogFilter Blog publication status.
@@ -40,11 +42,15 @@
  * @property {import('vue').ComputedRef<number>} pageCount Number of matching pages, at least one.
  * @property {import('vue').ComputedRef<string[]>} sources Sorted available source paths.
  * @property {import('vue').ComputedRef<string[]>} tags Sorted available topics in the active category, independent of other filters.
+ * @property {import('vue').ComputedRef<TagView>} tagView Category-local overview disclosure and tag-name search.
+ * @property {import('vue').ComputedRef<TagOption[]>} tagOptions Name-matched topics ordered by full-category record count and name.
  * @property {()=>Promise<void>} refresh Deduplicated file refresh preserving existing context.
  * @property {()=>void} cancel Abort silently and immediately release the current request.
  * @property {()=>Promise<void>} retry Cancel then start a fresh read.
  * @property {()=>void} clearFilters Reset text, topic, source, date and active bookmark-kind filters.
- * @property {(value:string)=>void} applyTag Filter by topic without mutating content.
+ * @property {(value:string)=>void} applyTag Replace topic selection with one exact topic without mutating content.
+ * @property {(value:string)=>void} toggleTag Add or remove a topic without changing other filters.
+ * @property {()=>void} clearTags Clear only the current category's topic selection.
  * @property {()=>void} updateClock Refresh the local-day reference without a network request.
  */
 export {}

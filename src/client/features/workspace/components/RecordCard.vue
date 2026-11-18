@@ -34,7 +34,7 @@ const store = useWorkspace()
     <RecordTags
       class="record-tags"
       :tags="record.tags"
-      :active-tag="store.tag"
+      :active-tags="store.selectedTags"
       @select="store.applyTag"
     />
     <footer class="record-bottom">

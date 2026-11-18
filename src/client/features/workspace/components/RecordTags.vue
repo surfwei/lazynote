@@ -1,10 +1,10 @@
 <script setup>
 /** Display every source label in full on cards and reading pages.
- * @type {Readonly<{tags:string[],activeTag:string}>}
+ * @type {Readonly<{tags:string[],activeTags:string[]}>}
  */
 const props = defineProps({
   tags: { type: Array, required: true },
-  activeTag: { type: String, default: '' },
+  activeTags: { type: Array, required: true },
 })
 /** Delegate filtering to the list or reader without changing source metadata.
  * @type {(event:'select',tag:string)=>void}
@@ -19,8 +19,8 @@ const emit = defineEmits(['select'])
       :key="tag"
       type="button"
       class="tag"
-      :class="{ 'tag--active': activeTag === tag }"
-      :aria-pressed="activeTag === tag"
+      :class="{ 'tag--active': activeTags.includes(tag) }"
+      :aria-pressed="activeTags.includes(tag)"
       :aria-label="`筛选标签：${tag}`"
       :title="tag"
       @click="emit('select', tag)"

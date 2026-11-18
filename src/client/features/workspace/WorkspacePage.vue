@@ -10,6 +10,7 @@ import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
 import TaskRow from './components/TaskRow.vue'
+import TagOverview from './components/TagOverview.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
 
 /** All user filters and request state live in the shared store.
@@ -169,9 +170,10 @@ onBeforeRouteUpdate(store.cancel)
       </nav>
       <div class="search-toolbar">
         <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索…"></label>
-        <FilterSelect :key="`tag-${store.nav}`" v-model="store.tag" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" />
+        <FilterSelect v-if="store.nav === 'task'" :model-value="store.selectedTags[0] || ''" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" @update:model-value="store.applyTag" />
         <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
       </div>
+      <TagOverview v-if="store.nav !== 'task'" :key="store.nav" />
       <div class="date-filters">
         <span>{{ store.nav === 'task' ? (store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期') : '归档日期' }}</span>
         <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
@@ -210,7 +212,7 @@ onBeforeRouteUpdate(store.cancel)
       </fieldset>
       <div ref="heading" class="collection-heading" tabindex="-1">
         <span role="status">{{ store.snapshot ? `${store.filtered.length} 条 · 每页 24 条` : "" }}</span><button
-          v-if="store.query || store.tag || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
+          v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
           class="text-button"
           @click="store.clearFilters"
         >

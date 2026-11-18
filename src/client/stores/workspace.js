@@ -51,10 +51,10 @@ function createWorkspace() {
    * @type {import('vue').Ref<string>}
    */
   const query = categoryFilter('query')
-  /** Exact topic filter, empty for all topics.
-   * @type {import('vue').Ref<string>}
+  /** Exact topics combined with AND; task controls still select one topic.
+   * @type {import('vue').ComputedRef<string[]>}
    */
-  const tag = categoryFilter('tag')
+  const selectedTags = computed(getSelectedTags)
   /** Exact relative source path, empty for all files.
    * @type {import('vue').Ref<string>}
    */
@@ -68,7 +68,7 @@ function createWorkspace() {
    */
   const resourceFilter = ref('')
   /** Category-local retrieval fields survive switching tabs.
-   * @type {import('vue').Ref<Record<import('../types.js').Navigation,{query:string,source:string,start:string,end:string,tag:string}>>}
+   * @type {import('vue').Ref<Record<import('../types.js').Navigation,{query:string,source:string,start:string,end:string,tags:string[]}>>}
    */
   const filters = ref({
     task: {
@@ -76,21 +76,21 @@ function createWorkspace() {
       source: '',
       start: '',
       end: '',
-      tag: '',
+      tags: [],
     },
     link: {
       query: '',
       source: '',
       start: '',
       end: '',
-      tag: '',
+      tags: [],
     },
     article: {
       query: '',
       source: '',
       start: '',
       end: '',
-      tag: '',
+      tags: [],
     },
   })
   /** Inclusive category-local calendar boundaries.
@@ -192,6 +192,26 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<string[]>}
    */
   const tags = computed(getTags)
+  /** Overview disclosure and name search are category-local, not result constraints.
+   * @type {import('vue').Ref<Record<import('../types.js').Navigation,import('../types.js').TagView>>}
+   */
+  const tagViews = ref({
+    task: { expanded: false, query: '' },
+    link: { expanded: false, query: '' },
+    article: { expanded: false, query: '' },
+  })
+  /** Active overview state survives list unmounts without browser persistence.
+   * @type {import('vue').ComputedRef<import('../types.js').TagView>}
+   */
+  const tagView = computed(getTagView)
+  /** Count each record once per topic independently of retrieval constraints.
+   * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
+   */
+  const tagCounts = computed(countTags)
+  /** Name search narrows only the displayed overview options.
+   * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
+   */
+  const tagOptions = computed(searchTags)
   watch(taskFilter, resetTaskPage, { flush: 'sync' })
   watch(blogFilter, resetBlogPage, { flush: 'sync' })
   watch(resourceFilter, resetLinkPage, { flush: 'sync' })
@@ -264,7 +284,7 @@ function createWorkspace() {
   }
 
   /** Bind a retrieval field to its active category without leaking between tabs.
-   * @param {'query'|'source'|'start'|'end'|'tag'} field Category-local field.
+   * @param {'query'|'source'|'start'|'end'} field Category-local field.
    * @returns {import('vue').WritableComputedRef<string>} Active filter binding.
    */
   function categoryFilter(field) {
@@ -286,6 +306,38 @@ function createWorkspace() {
         filters.value[nav.value][field] = value
       },
     })
+  }
+
+  /** Resolve exact topics for the current category independently of the reader.
+   * @returns {string[]} Current topic intersection.
+   */
+  function getSelectedTags() {
+    return filters.value[nav.value].tags
+  }
+  /** Replace topic selection atomically and reset only its category's page.
+   * @param {string[]} values Exact topic names.
+   * @returns {void}
+   */
+  function setTags(values) {
+    if (values.length === selectedTags.value.length && values.every((value, index) => value === selectedTags.value[index]))
+      return
+    pages.value[nav.value] = 1
+    filters.value[nav.value].tags = values
+  }
+  /** Add or remove one topic without changing other retrieval constraints.
+   * @param {string} value Existing topic.
+   * @returns {void}
+   */
+  function toggleTag(value) {
+    setTags(selectedTags.value.includes(value)
+      ? selectedTags.value.filter(tag => tag !== value)
+      : [...selectedTags.value, value])
+  }
+  /** Clear only the current category's topic selection.
+   * @returns {void}
+   */
+  function clearTags() {
+    setTags([])
   }
 
   /** Expose retained records without manufacturing placeholder content.
@@ -365,7 +417,7 @@ function createWorkspace() {
     const draft = !record.archivePath
     return (
       inCategory(record)
-      && (!tag.value || record.tags.includes(tag.value))
+      && selectedTags.value.every(tag => record.tags.includes(tag))
       && (nav.value !== 'article' || (blogFilter.value === 'all' || draft === (blogFilter.value === 'draft')))
       && (nav.value !== 'link' || !resourceFilter.value || (record.resourceType || 'unknown') === resourceFilter.value)
       && (!source.value || source.value === record.source)
@@ -404,6 +456,52 @@ function createWorkspace() {
    */
   function compareTags(left, right) {
     return left.localeCompare(right, 'zh-CN')
+  }
+  /** Read the active category's overview without changing article filters.
+   * @returns {import('../types.js').TagView} In-memory disclosure and search state.
+   */
+  function getTagView() {
+    return tagViews.value[nav.value]
+  }
+  /** Count topics over the full category, including visible blog drafts.
+   * @returns {import('../types.js').TagOption[]} Topics ordered by frequency and name.
+   */
+  function countTags() {
+    /** Duplicate source labels must not count a record twice.
+     * @type {Map<string,number>} */
+    const counts = new Map()
+    for (/** Source record unaffected by the current article filters.
+     * @type {import('../../shared.js').NoteRecord} */ const record of records.value) {
+      if (!inCategory(record))
+        continue
+      for (/** Unique topic within this record.
+       * @type {string} */ const name of new Set(record.tags))
+        counts.set(name, (counts.get(name) || 0) + 1)
+    }
+    return Array.from(counts, /** Present counted topics without modifying source tags.
+     * @param {[string,number]} entry Topic name and record count.
+     * @returns {import('../types.js').TagOption} Display option.
+     */ ([name, count]) => ({ name, count })).sort(compareTagOptions)
+  }
+  /** Break frequency ties with the same collation as other topic controls.
+   * @param {import('../types.js').TagOption} left First topic.
+   * @param {import('../types.js').TagOption} right Second topic.
+   * @returns {number} Frequency-descending, name-ascending ordering.
+   */
+  function compareTagOptions(left, right) {
+    return right.count - left.count || compareTags(left.name, right.name)
+  }
+  /** Search topic names without changing selected topics or the result page.
+   * @returns {import('../types.js').TagOption[]} Matching overview options.
+   */
+  function searchTags() {
+    /** Case-insensitive substring shared by all displayed options.
+     * @type {string} */
+    const query = tagView.value.query.trim().toLocaleLowerCase()
+    return tagCounts.value.filter(/** Match only the topic name, never article text.
+     * @param {import('../types.js').TagOption} option Counted topic.
+     * @returns {boolean} Whether its name contains the search text.
+     */ option => option.name.toLocaleLowerCase().includes(query))
   }
   /** Keep source choices local to the active content category.
    * @param {import('../../shared.js').NoteRecord} record Candidate source record.
@@ -552,7 +650,7 @@ function createWorkspace() {
    */
   function clearFilters() {
     query.value = ''
-    tag.value = ''
+    clearTags()
     source.value = ''
     dateStart.value = ''
     dateEnd.value = ''
@@ -564,7 +662,7 @@ function createWorkspace() {
    * @returns {void}
    */
   function applyTag(value) {
-    tag.value = value
+    setTags(value ? [value] : [])
     selectedId.value = ''
   }
   return {
@@ -576,7 +674,7 @@ function createWorkspace() {
     elapsed,
     nav,
     query,
-    tag,
+    selectedTags,
     source,
     taskFilter,
     blogFilter,
@@ -595,11 +693,15 @@ function createWorkspace() {
     pageCount,
     sources,
     tags,
+    tagView,
+    tagOptions,
     refresh,
     cancel,
     retry,
     clearFilters,
     applyTag,
+    toggleTag,
+    clearTags,
     updateClock,
   }
 }

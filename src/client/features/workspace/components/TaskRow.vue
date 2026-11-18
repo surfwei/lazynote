@@ -24,7 +24,7 @@ const store = useWorkspace()
           <span class="sr-only">{{ record.done ? '已完成：' : '未完成：' }}</span><span class="record-title">{{ titleOf(record) }}</span>
         </RouterLink>
       </h3>
-      <RecordTags v-if="record.tags.length" :tags="record.tags" :active-tag="store.tag" @select="store.applyTag" />
+      <RecordTags v-if="record.tags.length" :tags="record.tags" :active-tags="store.selectedTags" @select="store.applyTag" />
       <p v-if="record.archiveStatus === 'error'" class="error-text" role="status">归档失败 · 打开查看原因</p>
       <p v-else-if="!record.sourceAvailable && !record.archivePath" class="error-text" role="status">源文件不可用</p>
     </div>

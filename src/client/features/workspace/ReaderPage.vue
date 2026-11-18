@@ -189,7 +189,7 @@ onBeforeUnmount(dispose)
           <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
           <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'error'">标签未生成</span>
         </div>
-        <RecordTags class="reader-tags" :tags="store.selected.tags" @select="openTag" />
+        <RecordTags class="reader-tags" :tags="store.selected.tags" :active-tags="store.nav === store.selected.kind ? store.selectedTags : []" @select="openTag" />
         <div v-if="store.selected.kind === 'link' && (store.selected.siteName || store.selected.author)" class="reader-byline">
           <span v-if="store.selected.siteName">{{ store.selected.siteName }}</span>
           <span v-if="store.selected.author">{{ store.selected.author }}</span>
