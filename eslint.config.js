@@ -1,16 +1,9 @@
-import antfu from '@antfu/eslint-config'
+import vue from 'eslint-plugin-vue'
 import jsdoc from 'eslint-plugin-jsdoc'
+import globals from 'globals'
 
-export default antfu(
+export default [
   {
-    typescript: false,
-    vue: true,
-    jsx: false,
-    jsdoc: false,
-    stylistic: { semi: false, quotes: 'single' },
-    markdown: false,
-    yaml: false,
-    jsonc: false,
     ignores: [
       '.agents/**',
       '.scratch/**',
@@ -18,7 +11,24 @@ export default antfu(
       'articles/**',
       '.lazynote/**',
       'dist/**',
+      'release/**',
+      'public/vendor/**',
     ],
+  },
+  ...vue.configs['flat/essential'],
+  {
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.node, Bun: 'readonly' },
+    },
+    rules: {
+      'no-undef': 'error',
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      'no-unreachable': 'error',
+      'no-dupe-args': 'error',
+      'no-dupe-keys': 'error',
+      'valid-typeof': 'error',
+      'no-unsafe-finally': 'error',
+    },
   },
   {
     files: ['**/*.js', '**/*.vue'],
@@ -82,7 +92,7 @@ export default antfu(
         {
           selector: 'ImportDeclaration[source.value=/^(react|react-dom|lucide-react)(\\/|$)/]',
           message:
-            'Use Vue and static Carbon icon classes; React and icon components are not part of this stack.',
+            'Use Vue and local static Carbon icons; React and icon components are not part of this stack.',
         },
       ],
     },
@@ -98,4 +108,4 @@ export default antfu(
       ],
     },
   },
-)
+]

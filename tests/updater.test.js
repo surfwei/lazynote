@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 
 /** Exercise the updater in a separate Bun process with real executable manager fixtures.
  * @type {typeof execFile.__promisify__}
