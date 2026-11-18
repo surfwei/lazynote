@@ -192,7 +192,7 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<string[]>}
    */
   const tags = computed(getTags)
-  /** Overview disclosure and name search are category-local, not result constraints.
+  /** Narrow-screen filter disclosure and tag-name search are category-local, not result constraints.
    * @type {import('vue').Ref<Record<import('../types.js').Navigation,import('../types.js').TagView>>}
    */
   const tagViews = ref({
@@ -200,15 +200,19 @@ function createWorkspace() {
     link: { expanded: false, query: '' },
     article: { expanded: false, query: '' },
   })
-  /** Active overview state survives list unmounts without browser persistence.
+  /** Filter presentation survives list unmounts without browser persistence.
    * @type {import('vue').ComputedRef<import('../types.js').TagView>}
    */
   const tagView = computed(getTagView)
-  /** Count each record once per topic independently of retrieval constraints.
+  /** Count unselected topics over the complete matching result, never just its page.
    * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
    */
-  const tagCounts = computed(countTags)
-  /** Name search narrows only the displayed overview options.
+  const candidateTags = computed(countTags)
+  /** Unsearched candidate count distinguishes exhausted combinations from a name-search miss.
+   * @type {import('vue').ComputedRef<number>}
+   */
+  const tagCandidateCount = computed(countCandidates)
+  /** Name search narrows only the displayed candidate options.
    * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
    */
   const tagOptions = computed(searchTags)
@@ -457,31 +461,37 @@ function createWorkspace() {
   function compareTags(left, right) {
     return left.localeCompare(right, 'zh-CN')
   }
-  /** Read the active category's overview without changing article filters.
-   * @returns {import('../types.js').TagView} In-memory disclosure and search state.
+  /** Read the active category's filter presentation without changing article constraints.
+   * @returns {import('../types.js').TagView} In-memory disclosure and tag-name search.
    */
   function getTagView() {
     return tagViews.value[nav.value]
   }
-  /** Count topics over the full category, including visible blog drafts.
-   * @returns {import('../types.js').TagOption[]} Topics ordered by frequency and name.
+  /** Count viable next topics under every active article constraint.
+   * @returns {import('../types.js').TagOption[]} Unselected topics ordered by prospective count and name.
    */
   function countTags() {
     /** Duplicate source labels must not count a record twice.
      * @type {Map<string,number>} */
     const counts = new Map()
-    for (/** Source record unaffected by the current article filters.
-     * @type {import('../../shared.js').NoteRecord} */ const record of records.value) {
-      if (!inCategory(record))
-        continue
+    for (/** Matching record already satisfies all current filters, including selected topics.
+     * @type {import('../../shared.js').NoteRecord} */ const record of filtered.value) {
       for (/** Unique topic within this record.
-       * @type {string} */ const name of new Set(record.tags))
-        counts.set(name, (counts.get(name) || 0) + 1)
+       * @type {string} */ const name of new Set(record.tags)) {
+        if (!selectedTags.value.includes(name))
+          counts.set(name, (counts.get(name) || 0) + 1)
+      }
     }
     return Array.from(counts, /** Present counted topics without modifying source tags.
      * @param {[string,number]} entry Topic name and record count.
      * @returns {import('../types.js').TagOption} Display option.
      */ ([name, count]) => ({ name, count })).sort(compareTagOptions)
+  }
+  /** Read candidate availability without applying the independent tag-name search.
+   * @returns {number} Number of viable unselected topics.
+   */
+  function countCandidates() {
+    return candidateTags.value.length
   }
   /** Break frequency ties with the same collation as other topic controls.
    * @param {import('../types.js').TagOption} left First topic.
@@ -492,13 +502,13 @@ function createWorkspace() {
     return right.count - left.count || compareTags(left.name, right.name)
   }
   /** Search topic names without changing selected topics or the result page.
-   * @returns {import('../types.js').TagOption[]} Matching overview options.
+   * @returns {import('../types.js').TagOption[]} Matching candidate options.
    */
   function searchTags() {
     /** Case-insensitive substring shared by all displayed options.
      * @type {string} */
     const query = tagView.value.query.trim().toLocaleLowerCase()
-    return tagCounts.value.filter(/** Match only the topic name, never article text.
+    return candidateTags.value.filter(/** Match only the topic name, never article text.
      * @param {import('../types.js').TagOption} option Counted topic.
      * @returns {boolean} Whether its name contains the search text.
      */ option => option.name.toLocaleLowerCase().includes(query))
@@ -695,6 +705,7 @@ function createWorkspace() {
     tags,
     tagView,
     tagOptions,
+    tagCandidateCount,
     refresh,
     cancel,
     retry,

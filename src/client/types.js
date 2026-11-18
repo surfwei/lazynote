@@ -42,8 +42,9 @@
  * @property {import('vue').ComputedRef<number>} pageCount Number of matching pages, at least one.
  * @property {import('vue').ComputedRef<string[]>} sources Sorted available source paths.
  * @property {import('vue').ComputedRef<string[]>} tags Sorted available topics in the active category, independent of other filters.
- * @property {import('vue').ComputedRef<TagView>} tagView Category-local overview disclosure and tag-name search.
- * @property {import('vue').ComputedRef<TagOption[]>} tagOptions Name-matched topics ordered by full-category record count and name.
+ * @property {import('vue').ComputedRef<TagView>} tagView Category-local narrow-screen disclosure and tag-name search.
+ * @property {import('vue').ComputedRef<TagOption[]>} tagOptions Name-matched unselected topics ordered by prospective AND result count and name.
+ * @property {import('vue').ComputedRef<number>} tagCandidateCount Viable unselected topics before the independent name search.
  * @property {()=>Promise<void>} refresh Deduplicated file refresh preserving existing context.
  * @property {()=>void} cancel Abort silently and immediately release the current request.
  * @property {()=>Promise<void>} retry Cancel then start a fresh read.

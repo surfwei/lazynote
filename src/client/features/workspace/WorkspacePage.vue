@@ -10,7 +10,7 @@ import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
 import TaskRow from './components/TaskRow.vue'
-import TagOverview from './components/TagOverview.vue'
+import ArticleFilters from './components/ArticleFilters.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
 
 /** All user filters and request state live in the shared store.
@@ -22,7 +22,7 @@ const store = useWorkspace()
  */
 const route = useRoute()
 watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
-/** Compact categories replace the former sidebar.
+/** Top-level category navigation stays above the content filters.
  * @type {import('../../types.js').Navigation[]}
  */
 const navigation = [
@@ -30,14 +30,17 @@ const navigation = [
   'link',
   'article',
 ]
-/** Attach to the layout-owned scroll element; this page creates no second scroll container.
+/** Attach to App's main scroll element; only the filter sidebar scrolls independently.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
 const root = ref(null)
-/** Measure available card width rather than guessing device categories.
+/** Measure the result column itself, excluding the linked filter sidebar.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
 const content = ref(null)
+/** The parent owns the sticky filter scrollport passed to its filter component.
+ * @type {import('vue').Ref<HTMLElement|null>} */
+const sidebar = ref(null)
 /** Restore keyboard context to the result count after explicit pagination.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
@@ -46,6 +49,13 @@ const heading = ref(null)
  * @type {import('vue').Ref<number>}
  */
 const columns = ref(3)
+/** Share one container-width decision with the filter component and page layout.
+ * @type {import('vue').Ref<boolean>} */
+const narrow = ref(false)
+/** Bound the sticky sidebar to the actual layout-owned scroll viewport.
+ * @type {import('vue').Ref<number>}
+ */
+const filterHeight = ref(600)
 /** Show the floating return control only after meaningful scrolling.
  * @type {import('vue').Ref<boolean>}
  */
@@ -59,6 +69,35 @@ let observer = null
  */
 let frame = 0
 
+watch(filterContext, revealFilteredResults, { flush: 'post' })
+
+/** Observe article constraints only; candidate-name search never moves article results.
+ * @returns {string[]} Active category and its article-filter signature.
+ */
+function filterContext() {
+  return [store.nav, store.query, JSON.stringify(store.selectedTags), store.dateStart, store.dateEnd, store.resourceFilter, store.blogFilter, store.source]
+}
+/** Reveal the first result without stealing filter focus or changing sidebar scroll.
+ * @param {string[]} current New active constraints.
+ * @param {string[]} previous Previous constraints.
+ * @returns {void}
+ */
+function revealFilteredResults(current, previous) {
+  if (current[0] === 'task' || current[0] !== previous[0] || !root.value || !heading.value)
+    return
+  /** Heading location in the shared scroll coordinate space.
+   * @type {number} */
+  const top = root.value.scrollTop + heading.value.getBoundingClientRect().top - root.value.getBoundingClientRect().top
+  if (!narrow.value) {
+    root.value.scrollTo({ top: Math.max(0, top - 12) })
+    return
+  }
+  /** Keep expanded filters in view while exposing the result heading and first card.
+   * @type {number} */
+  const visibleTop = root.value.scrollTop
+  if (top < visibleTop || top + 160 > visibleTop + root.value.clientHeight)
+    root.value.scrollTo({ top: Math.max(0, top - root.value.clientHeight + 160) })
+}
 /** Read only route metadata so retained filters never decide the active page.
  * @returns {unknown} Declared category of the current list route.
  */
@@ -103,6 +142,8 @@ function updateRange() {
  * @returns {void}
  */
 function measure() {
+  narrow.value = (root.value?.clientWidth || window.innerWidth) <= 900
+  filterHeight.value = Math.max(0, (root.value?.clientHeight || 624) - 24)
   columns.value = Math.max(
     1,
     Math.min(4, Math.floor(((content.value?.clientWidth || 1000) + 20) / 340)),
@@ -117,6 +158,7 @@ async function mount() {
   await nextTick()
   root.value = document.querySelector('[data-scroll-root]')
   observer = new ResizeObserver(measure)
+  observer.observe(root.value)
   if (content.value)
     observer.observe(content.value)
   measure()
@@ -155,7 +197,7 @@ onBeforeRouteUpdate(store.cancel)
 </script>
 
 <template>
-  <div ref="content" class="workspace-content" :style="{ '--columns': columns }">
+  <div class="workspace-content" :class="{ 'workspace-content--linked': store.nav !== 'task', 'workspace-content--narrow': store.nav !== 'task' && narrow }" :style="{ '--columns': columns, '--filter-height': `${filterHeight}px` }">
     <div class="workspace-controls">
       <nav class="content-tabs" aria-label="内容类型">
         <RouterLink
@@ -168,26 +210,16 @@ onBeforeRouteUpdate(store.cancel)
           {{ kinds[key].label }}
         </RouterLink>
       </nav>
+      <template v-if="store.nav === 'task'">
       <div class="search-toolbar">
         <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索…"></label>
-        <FilterSelect v-if="store.nav === 'task'" :model-value="store.selectedTags[0] || ''" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" @update:model-value="store.applyTag" />
-        <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
+        <FilterSelect :model-value="store.selectedTags[0] || ''" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" @update:model-value="store.applyTag" />
       </div>
-      <TagOverview v-if="store.nav !== 'task'" :key="store.nav" />
       <div class="date-filters">
-        <span>{{ store.nav === 'task' ? (store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期') : '归档日期' }}</span>
+        <span>{{ store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期' }}</span>
         <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-        <span v-if="store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
       </div>
-      <fieldset v-if="store.nav === 'article'" class="task-filters">
-        <legend class="sr-only">
-          博客归档状态
-        </legend>
-        <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
-        <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
-        <label :class="{ active: store.blogFilter === 'archived' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="archived">已归档</label>
-      </fieldset>
-      <fieldset v-if="store.nav === 'task'" class="task-filters">
+      <fieldset class="task-filters">
         <legend class="sr-only">
           待办完成状态筛选
         </legend>
@@ -210,6 +242,28 @@ onBeforeRouteUpdate(store.cancel)
           value="all"
         >全部</label>
       </fieldset>
+      </template>
+    </div>
+    <aside v-if="store.nav !== 'task'" ref="sidebar" class="workspace-sidebar" aria-label="文章筛选">
+      <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
+        <div class="linked-filters">
+          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索文章…"></label>
+          <div class="date-filters">
+            <span>归档日期</span>
+            <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
+            <span v-if="store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
+          </div>
+          <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
+          <fieldset v-if="store.nav === 'article'" class="task-filters blog-filters">
+            <legend>博客归档状态</legend>
+            <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
+            <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
+            <label :class="{ active: store.blogFilter === 'archived' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="archived">已归档</label>
+          </fieldset>
+        </div>
+      </ArticleFilters>
+    </aside>
+    <div ref="content" class="workspace-results">
       <div ref="heading" class="collection-heading" tabindex="-1">
         <span role="status">{{ store.snapshot ? `${store.filtered.length} 条 · 每页 24 条` : "" }}</span><button
           v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
@@ -238,7 +292,6 @@ onBeforeRouteUpdate(store.cancel)
           </button>
         </template>
       </div>
-    </div>
     <WorkspacePagination
       v-if="store.snapshot && store.pageCount > 1"
       :page="store.page"
@@ -312,6 +365,7 @@ onBeforeRouteUpdate(store.cancel)
     <div v-if="store.loading && store.snapshot" class="local-loading" role="status">
       <BaseIcon name="refresh" class="spinning" />刷新中
     </div>
+    </div>
   </div>
   <button
     v-if="showTop"
@@ -322,3 +376,21 @@ onBeforeRouteUpdate(store.cancel)
     <BaseIcon name="top" />
   </button>
 </template>
+
+<style scoped>
+.workspace-results { min-inline-size: 0; }
+.workspace-content--linked { display: grid; grid-template-columns: minmax(250px, 290px) minmax(0, 1fr); align-items: start; gap: 20px 28px; }
+.workspace-content--linked > .workspace-controls { grid-column: 1 / -1; }
+.workspace-sidebar { position: sticky; inset-block-start: 12px; min-inline-size: 0; max-block-size: var(--filter-height); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 4px 14px 14px 4px; border-inline-end: 1px solid var(--rule); }
+.linked-filters { display: grid; gap: 16px; min-inline-size: 0; }
+.linked-filters .search-field { flex-basis: auto; }
+.linked-filters .search-field:focus-within { outline: 2px solid #596a5c; outline-offset: 3px; }
+.linked-filters .date-filters { margin: 0; gap: 8px; align-items: flex-start; flex-direction: column; }
+.blog-filters { flex-wrap: wrap; gap: 8px 18px; margin: 0; min-inline-size: 0; }
+.blog-filters legend { margin-block-end: 8px; }
+.blog-filters label { display: inline-flex; align-items: center; min-block-size: 44px; }
+.workspace-content--linked .collection-heading { flex-wrap: wrap; gap: 8px 16px; }
+.workspace-content--narrow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.workspace-content--narrow .workspace-sidebar { position: static; max-block-size: none; overflow: visible; border-inline-end: 0; border-block-end: 1px solid var(--rule); padding: 4px 0 16px; }
+.workspace-content--narrow .linked-filters { gap: 14px; }
+</style>

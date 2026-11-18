@@ -300,16 +300,16 @@ test('bookmark topics require every selected tag while preserving other filters 
   expect(store.filtered.map(recordId)).toEqual(['vue-types'])
 })
 
-test('topic overview counts records in its whole category including drafts and searches names independently', /** Keep rare topics discoverable despite result filters and duplicate source tags.
+test('topic candidates show prospective AND counts, exclude selected tags and respect all blog filters', /** Follow continued filtering without mixing discovery search with article retrieval.
  * @returns {void}
  */ () => {
-  /** Blogs share labels with bookmarks but not their topic counts.
+  /** Archived and draft blogs have overlapping topics, unlike bookmark-only labels.
    * @type {ReturnType<typeof useWorkspace>} */
   const store = workspace()
   store.snapshot.records = [
-    record('archived', { kind: 'article', tags: ['Vue', 'Vue', '性能优化'], archivePath: 'blogs/2026/11/a.md' }),
+    record('archived', { kind: 'article', title: '性能专题', tags: ['Vue', 'Vue', '性能优化'], archivePath: 'blogs/2026/11/a.md' }),
     record('draft', { kind: 'article', tags: ['Vue', 'TypeScript'] }),
-    record('rare', { kind: 'article', tags: ['React'] }),
+    record('rare', { kind: 'article', title: '其他文章', tags: ['React'], archivePath: 'blogs/2026/11/b.md' }),
     record('bookmark', { kind: 'link', tags: ['Vue', '收藏专用'] }),
   ]
   store.nav = 'article'
@@ -319,18 +319,81 @@ test('topic overview counts records in its whole category including drafts and s
     { name: 'React', count: 1 },
     { name: 'TypeScript', count: 1 },
   ])
-  store.query = '无匹配全文'
+  store.toggleTag('Vue')
+  expect(store.tagOptions).toEqual([{ name: '性能优化', count: 1 }, { name: 'TypeScript', count: 1 }])
+  store.tagView.query = 'sCr'
+  expect(store.tagOptions).toEqual([{ name: 'TypeScript', count: 1 }])
+  expect(store.filtered.map(recordId)).toEqual(['archived', 'draft'])
+  expect(store.tagCandidateCount).toBe(2)
+  store.toggleTag('TypeScript')
+  expect(store.filtered.map(recordId)).toEqual(['draft'])
+  expect(store.tagCandidateCount).toBe(0)
   store.blogFilter = 'archived'
-  store.dateStart = '2099-01-01'
-  store.toggleTag('React')
-  store.tagView.query = 'vU'
-  expect(store.tagOptions).toEqual([{ name: 'Vue', count: 2 }])
-  expect(store.selectedTags).toEqual(['React'])
   expect(store.filtered).toEqual([])
-  store.tagView.query = '无匹配标签'
   expect(store.tagOptions).toEqual([])
+  expect(store.selectedTags).toEqual(['Vue', 'TypeScript'])
+  store.clearTags()
   store.tagView.query = ''
-  expect(store.tagOptions.map(option => option.name)).toEqual(['Vue', '性能优化', 'React', 'TypeScript'])
+  expect(store.tagOptions).toEqual([
+    { name: '性能优化', count: 1 },
+    { name: 'React', count: 1 },
+    { name: 'Vue', count: 1 },
+  ])
+  store.query = '性能'
+  expect(store.tagOptions).toEqual([{ name: '性能优化', count: 1 }, { name: 'Vue', count: 1 }])
+  store.dateStart = '2099-01-01'
+  expect(store.tagOptions).toEqual([])
+  store.dateStart = '2026-11-10'
+  store.dateEnd = '2026-11-10'
+  expect(store.tagOptions).toEqual([{ name: '性能优化', count: 1 }, { name: 'Vue', count: 1 }])
   store.nav = 'link'
   expect(store.tagOptions).toEqual([{ name: '收藏专用', count: 1 }, { name: 'Vue', count: 1 }])
+})
+
+test('bookmark candidates count every matching page under keyword, date and resource constraints', /** Guard against paged counts and nonmatching resource leakage.
+ * @returns {void}
+ */ () => {
+  /** More than one page of eligible articles plus excluded bookmarks.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = workspace()
+  store.snapshot.records = Array.from({ length: 26 }, /** Build archived articles around an inclusive calendar boundary.
+   * @param {unknown} _ Unused array slot.
+   * @param {number} index Stable fixture identity.
+   * @returns {import('../src/shared.js').NoteRecord} Archived bookmark.
+   */ (_, index) => record(`article-${index}`, {
+    kind: 'link',
+    title: '组件专题',
+    resourceType: 'article',
+    archivePath: `links/2026/11/${index}.md`,
+    date: index === 25 ? '2026-11-09' : '2026-11-10',
+    tags: ['Vue', '性能优化', index === 24 ? '最后一页' : '常规'],
+  }))
+  store.snapshot.records.push(
+    record('tool', { kind: 'link', title: '组件工具', resourceType: 'tool', archivePath: 'links/tool.md', tags: ['Vue', '工具专用'] }),
+    record('other', { kind: 'link', title: '无关文章', resourceType: 'article', archivePath: 'links/other.md', tags: ['Vue', '其他专用'] }),
+  )
+  store.nav = 'link'
+  store.query = '组件'
+  store.dateStart = '2026-11-10'
+  store.dateEnd = '2026-11-10'
+  store.resourceFilter = 'article'
+  store.page = 2
+  store.toggleTag('Vue')
+  expect(store.page).toBe(1)
+  expect(store.tagOptions).toEqual([
+    { name: '性能优化', count: 25 },
+    { name: '常规', count: 24 },
+    { name: '最后一页', count: 1 },
+  ])
+  store.page = 2
+  store.tagView.query = '最后'
+  expect(store.tagOptions).toEqual([{ name: '最后一页', count: 1 }])
+  expect(store.page).toBe(2)
+  store.toggleTag('最后一页')
+  expect(store.page).toBe(1)
+  expect(store.filtered.map(recordId)).toEqual(['article-24'])
+  expect(store.tagOptions).toEqual([])
+  expect(store.tagCandidateCount).toBe(1)
+  store.tagView.query = ''
+  expect(store.tagOptions).toEqual([{ name: '性能优化', count: 1 }])
 })
