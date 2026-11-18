@@ -106,7 +106,7 @@ function renderText(tokens, index) {
  * @returns {string} Inert task-state markup.
  */
 function renderTaskState(match, state) {
-  return `<span class="markdown-task-state"><i aria-hidden="true" class="inline-block text-sm ${
+  return `<span class="markdown-task-state"><i aria-hidden="true" class="task-state-icon ${
     state.toLowerCase() === 'x'
       ? icons.check
       : icons.circle
@@ -329,6 +329,6 @@ export function archiveCommand(record) {
     return record.archivePath ? 'lazynote archive' : 'lazynote link'
   return record.archivePath
     ? 'lazynote archive'
-    : `lazynote blog ${JSON.stringify(record.source)}`
+    : `lazynote blog '${record.source.replaceAll('\'', '\'\\\'\'')}'`
 }
 export { categoryRoutes, kinds, resourceTypes }

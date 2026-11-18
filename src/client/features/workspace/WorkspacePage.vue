@@ -4,10 +4,12 @@ import { useEventListener, useInterval } from 'vue-hooks-plus'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import DateRangePicker from '../../components/base/DateRangePicker.vue'
+import FilterSelect from '../../components/base/FilterSelect.vue'
 import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
 import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
+import TaskRow from './components/TaskRow.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
 
 /** All user filters and request state live in the shared store.
@@ -153,7 +155,7 @@ onBeforeRouteUpdate(store.cancel)
 
 <template>
   <div ref="content" class="workspace-content" :style="{ '--columns': columns }">
-    <div class="workspace-controls z-100">
+    <div class="workspace-controls">
       <nav class="content-tabs" aria-label="内容类型">
         <RouterLink
           v-for="key in navigation"
@@ -167,18 +169,8 @@ onBeforeRouteUpdate(store.cancel)
       </nav>
       <div class="search-toolbar">
         <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索…"></label>
-        <label class="source-filter"><span class="sr-only">主题</span><select v-model="store.tag">
-          <option value="">全部标签</option>
-          <option v-for="tag in store.tags" :key="tag" :value="tag">
-            #{{ tag }}
-          </option>
-        </select></label>
-        <label v-if="store.nav === 'link'" class="source-filter"><span class="sr-only">收藏资源类型</span><select v-model="store.resourceFilter">
-          <option value="">全部资源类型</option>
-          <option v-for="(label, type) in resourceTypes" :key="type" :value="type">
-            {{ label }}
-          </option>
-        </select></label>
+        <FilterSelect :key="`tag-${store.nav}`" v-model="store.tag" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" />
+        <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
       </div>
       <div class="date-filters">
         <span>{{ store.nav === 'task' ? (store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期') : '归档日期' }}</span>
@@ -254,6 +246,7 @@ onBeforeRouteUpdate(store.cancel)
     <section
       v-if="!store.snapshot && store.loading"
       class="skeleton-grid"
+      :class="{ 'task-skeleton': store.nav === 'task' }"
       role="status"
       aria-label="正在读取本地文件"
     >
@@ -273,7 +266,7 @@ onBeforeRouteUpdate(store.cancel)
     </section>
     <section v-else-if="!store.records.length" class="results-empty">
       <h1>还没有记录</h1>
-      <p>在 todos.md 记录待办后运行 lazynote todo；在 links.md 写入网址后运行 lazynote link。博客使用 lazynote tag 文件.md 生成标签并显示草稿，使用 lazynote blog 文件.md 归档。</p>
+      <p>在 todos.md 记录待办后刷新即可查看，运行 lazynote todo 持久化和归档；在 links.md 写入网址后运行 lazynote link。博客使用 lazynote tag 文件.md 生成标签并显示草稿，使用 lazynote blog 文件.md 归档。</p>
     </section>
     <section v-else-if="!store.filtered.length" class="results-empty">
       <h1>没有匹配内容</h1>
@@ -283,7 +276,7 @@ onBeforeRouteUpdate(store.cancel)
         查看全部状态
       </button>
       <p v-if="store.nav === 'task'">
-        在 <code>todos.md</code> 的日期或“待安排”标题下记录任务，运行 <code>lazynote todo</code> 同步；完成任务会归档到 dones。
+        在 <code>todos.md</code> 的日期或“待安排”标题下记录任务，保存后刷新即可查看；运行 <code>lazynote todo</code> 持久化索引并归档完成项。
       </p>
       <p v-if="store.nav === 'link'">
         在 <code>links.md</code> 每行写一个 HTTP(S) 网址，然后运行 <code>lazynote link</code> 收藏。
@@ -295,12 +288,15 @@ onBeforeRouteUpdate(store.cancel)
         查看全部归档状态
       </button>
     </section>
-    <section v-else class="card-browser" aria-label="内容卡片" :aria-busy="store.loading">
+    <section v-else class="card-browser" :aria-label="store.nav === 'task' ? '待办清单' : '内容卡片'" :aria-busy="store.loading">
       <section v-for="group in store.pagedGroups" :key="group.name" class="record-group">
         <h2 v-if="group.name" class="group-heading">
           {{ group.name }}
         </h2>
-        <div class="card-grid">
+        <div v-if="store.nav === 'task'" class="task-list">
+          <TaskRow v-for="record in group.records" :key="record.id" :record="record" />
+        </div>
+        <div v-else class="card-grid">
           <RecordCard v-for="record in group.records" :key="record.id" :record="record" />
         </div>
       </section>
@@ -311,13 +307,13 @@ onBeforeRouteUpdate(store.cancel)
       :page-count="store.pageCount"
       @change="changePage"
     />
-    <div v-if="store.loading && store.snapshot" class="local-loading z-800" role="status">
+    <div v-if="store.loading && store.snapshot" class="local-loading" role="status">
       <BaseIcon name="refresh" class="spinning" />刷新中
     </div>
   </div>
   <button
     v-if="showTop"
-    class="back-top icon-button z-200"
+    class="back-top icon-button"
     aria-label="返回顶部"
     @click="scrollToTop"
   >

@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 import { useWorkspace } from '../src/client/stores/workspace.js'
 
 /** Build a public record with explicit task or article differences.

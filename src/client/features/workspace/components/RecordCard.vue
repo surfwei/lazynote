@@ -15,10 +15,10 @@ const store = useWorkspace()
 </script>
 
 <template>
-  <article class="record-card" :class="{ completed: record.kind === 'task' && record.done }">
+  <article class="record-card">
     <div class="record-topline">
       <span class="record-kind"><i
-        class="inline-block shrink-0 text-sm"
+        class="record-icon"
         :class="kinds[record.kind].icon"
         aria-hidden="true"
       />{{ kinds[record.kind].label }}</span><span v-if="record.kind === 'link'" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
@@ -40,7 +40,7 @@ const store = useWorkspace()
     <footer class="record-bottom">
       <span class="record-source" :title="record.source">{{
         record.sourceAvailable ? record.source : record.archivePath ? "已归档" : "源文件不可用"
-      }}</span><span v-if="record.kind !== 'task' && record.tagStatus === 'error'" class="error-text">标签未生成</span><span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>
+      }}</span><span v-if="record.tagStatus === 'error'" class="error-text">标签未生成</span><span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>
     </footer>
   </article>
 </template>

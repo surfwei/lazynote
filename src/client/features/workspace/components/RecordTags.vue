@@ -18,7 +18,7 @@ const emit = defineEmits(['select'])
       v-for="tag in props.tags"
       :key="tag"
       type="button"
-      class="tag z-10"
+      class="tag"
       :class="{ 'tag--active': activeTag === tag }"
       :aria-pressed="activeTag === tag"
       :aria-label="`筛选标签：${tag}`"
