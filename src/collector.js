@@ -6,9 +6,9 @@ import { request as requestHttps } from 'node:https'
 import { isIP } from 'node:net'
 import { Readability } from '@mozilla/readability'
 import dayjs from 'dayjs'
-import { JSDOM, VirtualConsole } from 'jsdom'
 import TurndownService from 'turndown'
-import { strikethrough, tables, taskListItems } from 'turndown-plugin-gfm'
+import { strikethrough, taskListItems } from 'turndown-plugin-gfm'
+import { parsePageDocument } from './html.js'
 
 /** Maximum uncompressed HTML bytes accepted for resource metadata and optional article extraction.
  * @type {number} */
@@ -413,7 +413,7 @@ function articleCodeLanguage(element) {
   return ''
 }
 
-/** Normalize DOM tables for the GFM plugin, which otherwise emits raw HTML for headerless tables.
+/** Normalize DOM tables for structured GFM serialization, including headerless and ragged tables.
  * @param {Element} container Article extraction DOM.
  * @returns {void} Retains all cells and captions without inventing column labels.
  */
@@ -422,9 +422,24 @@ function prepareArticleTables(container) {
    * @param {HTMLTableElement} table Source table retained by Readability.
    * @returns {void} Normalizes table sections and whitespace for the maintained GFM converter.
    */ (table) => {
-    /** Original rows, excluding any nested tables' own rows.
+    /** Original direct table rows, excluding nested tables, in HTML table collection order.
      * @type {HTMLTableRowElement[]} */
-      const rows = Array.from(table.rows)
+      const rows = Array.from(table.querySelectorAll('tr')).filter(/** Select the direct rows included in an HTML table collection.
+       * @param {HTMLTableRowElement} row Descendant candidate row.
+       * @returns {boolean} Whether the row belongs to this table rather than a nested table.
+       */ row =>
+        row.parentElement === table
+        || (row.parentElement?.parentElement === table && /^(?:THEAD|TBODY|TFOOT)$/.test(row.parentElement.tagName)),
+      ).sort(/** Match standard HTML table collection order independently of section source order.
+       * @param {HTMLTableRowElement} left First source row.
+       * @param {HTMLTableRowElement} right Second source row.
+       * @returns {number} Header-before-body-before-footer ordering.
+       */ (left, right) => {
+        /** Stable section priorities, preserving original row order within each group.
+         * @type {Record<string,number>} */
+        const order = { THEAD: 0, TABLE: 1, TBODY: 1, TFOOT: 2 }
+        return order[left.parentElement.tagName] - order[right.parentElement.tagName]
+      })
       if (!rows.length) {
         table.replaceWith(...table.childNodes)
         return
@@ -434,7 +449,7 @@ function prepareArticleTables(container) {
       const width = Math.max(...rows.map(/** Count source row cells.
      * @param {HTMLTableRowElement} row Original table row.
      * @returns {number} Number of cells in this row.
-     */ row => row.cells.length,
+     */ row => row.querySelectorAll(':scope > th, :scope > td').length,
       ))
       if (!width) {
         table.replaceWith(...table.childNodes)
@@ -443,7 +458,7 @@ function prepareArticleTables(container) {
       /** Whether the first source row actually declares headings.
      * @type {boolean} */
       const hasHeader = rows[0].parentElement?.tagName === 'THEAD'
-        || Array.from(rows[0].cells).some(/** Recognize declared header cells rather than promoting ordinary data.
+        || Array.from(rows[0].querySelectorAll(':scope > th, :scope > td')).some(/** Recognize declared header cells rather than promoting ordinary data.
        * @param {HTMLTableCellElement} cell First-row source cell.
        * @returns {boolean} Whether the source calls this cell a heading.
        */ cell => cell.tagName === 'TH',
@@ -457,11 +472,18 @@ function prepareArticleTables(container) {
       /** Body section preserving source row order.
      * @type {HTMLTableSectionElement} */
       const body = document.createElement('tbody')
-      if (table.caption) {
+      /** Original direct caption, never a nested table's caption.
+       * @type {Element|undefined} */
+      const originalCaption = Array.from(table.children).find(/** Exclude nested tables' captions.
+       * @param {Element} child Direct table child.
+       * @returns {boolean} Whether this is the table's own caption.
+       */ child => child.tagName === 'CAPTION',
+      )
+      if (originalCaption) {
       /** Separate paragraph retaining the source table caption.
        * @type {HTMLParagraphElement} */
         const caption = document.createElement('p')
-        caption.append(...table.caption.childNodes)
+        caption.append(...originalCaption.childNodes)
         table.before(caption)
       }
       rows.forEach(/** Retain each source row with uniform cell tags and no inter-cell text nodes.
@@ -474,7 +496,7 @@ function prepareArticleTables(container) {
           const heading = hasHeader && index === 0
           /** Original cell nodes retained in their original order.
        * @type {HTMLTableCellElement[]} */
-          const cells = Array.from(row.cells)
+          const cells = Array.from(row.querySelectorAll(':scope > th, :scope > td'))
           row.replaceChildren()
           for (/** Current column position, including any empty padding cells.
         * @type {number} */
@@ -492,7 +514,8 @@ function prepareArticleTables(container) {
       if (!hasHeader) {
       /** Empty header represents absent source labels without relabeling the first data row.
        * @type {HTMLTableRowElement} */
-        const header = head.insertRow()
+        const header = document.createElement('tr')
+        head.append(header)
         for (/** Blank header column matching the source table width.
         * @type {number} */
           let column = 0; column < width; column++)
@@ -568,8 +591,41 @@ function articleMarkdown(container) {
      */
     keepReplacement(content) { return content },
   })
-  // The aggregate gfm plugin also installs a code-wrapper rule that uses unsafe fixed-length fences.
-  converter.use([tables, strikethrough, taskListItems])
+  // Use DOM queries rather than the GFM table plugin's browser-only rows/cells collections.
+  // The aggregate gfm plugin also installs a code-wrapper rule with unsafe fixed-length fences.
+  converter.use([strikethrough, taskListItems])
+  converter.addRule('articleTableSections', {
+    filter: ['thead', 'tbody', 'tfoot'],
+    /** Retain converted rows without introducing section markup.
+     * @param {string} content Converted table-section content.
+     * @returns {string} Markdown rows.
+     */
+    replacement(content) { return content },
+  })
+  converter.addRule('articleTableRows', {
+    filter: 'tr',
+    /** Insert the GFM heading separator after the single normalized header row.
+     * @param {string} content Converted row cells.
+     * @param {HTMLElement} node Normalized table row.
+     * @returns {string} Markdown row with any required heading separator.
+     */
+    replacement(content, node) {
+      /** Exactly one separator per normalized column, including empty heading cells.
+       * @type {string} */
+      const border = node.parentElement?.tagName === 'THEAD'
+        ? `\n| ${'--- | '.repeat(node.children.length).trimEnd()}`
+        : ''
+      return `\n${content}${border}`
+    },
+  })
+  converter.addRule('articleTables', {
+    filter: 'table',
+    /** Serialize normalized rows without raw HTML or excess empty lines.
+     * @param {string} content Converted table content.
+     * @returns {string} Block-delimited GFM table.
+     */
+    replacement(content) { return `\n\n${content.replace('\n\n', '\n')}\n\n` },
+  })
   converter.addRule('literalCodeBlocks', {
     filter: 'pre',
     /** Use literal DOM text, not escaped or whitespace-collapsed child Markdown.
@@ -637,24 +693,17 @@ function headingSection(wrapper) {
  * @throws {Error} Rejects login walls, subscription walls, insufficient text, missing titles, and unreadable HTML.
  */
 function readableArticle(page, url, publicTitle) {
-  /** Script-disabled DOM whose window is always closed after readable-article extraction.
- * @type {JSDOM} */
-  let dom
+  /** Detached standards-parsed DOM with no browser lifecycle, scripts, or resource loader.
+ * @type {Document} */
+  let document
   try {
-    // No runScripts or resources: neither scripts nor external resources are loaded.
-    dom = new JSDOM(page.body, {
-      url: url.href,
-      contentType: page.contentType,
-      virtualConsole: new VirtualConsole(),
-    })
+    document = parsePageDocument(page.body, page.contentType)
   }
   catch {
     throw new Error('网页编码或 HTML 内容无法解析')
   }
   try {
-    /** HTML document inspected for login walls and cleaned before Readability runs.
- * @type {Document} */
-    const document = dom.window.document
+    // Metadata uses a separate document, before this extraction pass mutates any nodes.
     /** Page title retained as a fallback and inspected for login-page indicators.
  * @type {string} */
     const originalTitle = document.title.trim()
@@ -801,9 +850,6 @@ function readableArticle(page, url, publicTitle) {
       throw error
     throw new Error('网页正文解析失败，无法确认已完整获取公开文章')
   }
-  finally {
-    dom.window.close()
-  }
 }
 
 /** Inspect bounded HTML metadata without allowing scripts, resource loads, or Readability mutations.
@@ -830,17 +876,10 @@ function inspectResource(page, url) {
     result.metadataError = '视频媒体未提供网页标题元数据'
     return result
   }
-  /** Isolated document with all execution and remote resource loading disabled.
-   * @type {JSDOM} */
-  const dom = new JSDOM(page.body, {
-    url: url.href,
-    contentType: page.contentType,
-    virtualConsole: new VirtualConsole(),
-  })
-  try {
-    /** Unmodified public document inspected before article extraction.
-     * @type {Document} */
-    const document = dom.window.document
+  /** Separate inert document inspected before article extraction mutates its own DOM.
+   * @type {Document} */
+  const document = parsePageDocument(page.body, page.contentType)
+  {
     /** Read one nonempty metadata field.
      * @param {string} selector Metadata selector.
      * @returns {string|null} Normalized response value, never a fabricated fallback.
@@ -966,9 +1005,6 @@ function inspectResource(page, url) {
     if (!result.title)
       result.metadataError = '网页未提供可识别的标题元数据'
     return result
-  }
-  finally {
-    dom.window.close()
   }
 }
 
