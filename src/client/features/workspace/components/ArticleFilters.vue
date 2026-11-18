@@ -145,10 +145,13 @@ function clearSearch() {
       </div>
     </div>
     <div :id="id" class="topic-panel" :class="{ 'topic-panel--expanded': store.tagView.expanded }">
-      <slot />
-      <div class="topic-search">
-        <label class="search-field"><span class="sr-only">搜索候选标签名</span><input ref="search" v-model="store.tagView.query" type="search" placeholder="搜索候选标签名…"></label>
-        <button v-if="store.tagView.query" type="button" class="text-button" @click="clearSearch">清空标签搜索</button>
+      <div class="filter-toolbar">
+        <slot name="search" />
+        <div class="topic-search">
+          <label class="search-field"><span class="tag-search-icon" aria-hidden="true">#</span><span class="sr-only">搜索候选标签名</span><input ref="search" v-model="store.tagView.query" type="search" placeholder="搜索标签…"></label>
+          <button v-if="store.tagView.query" type="button" class="text-button" aria-label="清空标签搜索" @click="clearSearch">清空</button>
+        </div>
+        <slot />
       </div>
       <p class="topic-hint candidate-hint">仅显示当前条件下可继续组合的标签；数量为再选后剩余文章数。</p>
       <fieldset v-if="store.tagOptions.length" class="topic-options">
@@ -168,7 +171,7 @@ function clearSearch() {
 
 <style scoped>
 .article-filters, .topic-panel, .topic-options, .topic-name { min-inline-size: 0; }
-.topic-summary { position: sticky; inset-block-start: 0; z-index: 1; padding-block: 2px 14px; background: white; }
+.topic-summary { position: sticky; inset-block-start: 0; z-index: 20; padding-block: 2px 14px; background: white; }
 .topic-heading, .topic-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .desktop-filter-title { font-size: 18px; font-weight: 500; }
 .topic-toggle { display: none; align-items: center; gap: 12px; min-block-size: 44px; padding-inline: 10px; border: 1px solid var(--rule); border-radius: 8px; font-size: 14px; }
@@ -177,31 +180,44 @@ function clearSearch() {
 .mobile-result-count { display: none; color: var(--muted); font-size: 14px; }
 .selected-topics { margin-block-start: 10px; }
 .selected-topics .tag-list { max-block-size: 24dvh; overflow: auto; overscroll-behavior: contain; padding: 4px; }
-.selected-topics .tag { min-block-size: 44px; }
+.selected-topics .tag { min-block-size: 44px; align-items: center; justify-content: center; }
+.selected-topics .tag > :last-child { flex: none; }
 .clear-topics { margin-block-start: 6px; }
 .topic-panel { display: grid; gap: 18px; }
-.topic-search { gap: 8px; }
-.topic-search .search-field { flex-basis: 160px; }
-.topic-search .search-field:focus-within { outline: 2px solid #596a5c; outline-offset: 3px; }
+.article-filters { container: article-filters / inline-size; }
+.filter-toolbar { display: grid; grid-template-columns: minmax(220px, 1.5fr) minmax(180px, 1fr) minmax(180px, 1fr) minmax(160px, .8fr); align-items: stretch; gap: 12px; min-inline-size: 0; padding: 8px 4px 4px; }
+.filter-toolbar :deep(.search-field) { min-inline-size: 0; block-size: 100%; min-block-size: 44px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; gap: 8px; }
+.filter-toolbar :deep(.search-field:focus-within) { outline: 2px solid #596a5c; outline-offset: 2px; }
+.filter-toolbar :deep(.range-trigger), .filter-toolbar :deep(.filter-select-trigger) { inline-size: 100%; min-block-size: 44px; block-size: 100%; border: 1px solid var(--rule); border-radius: 8px; padding: 8px 12px; }
+.filter-toolbar :deep(.source-filter) { min-inline-size: 0; max-inline-size: none; }
+.topic-search { flex-wrap: nowrap; min-inline-size: 0; gap: 8px; }
+.topic-search .search-field { flex: 1 1 0; }
+.topic-search .text-button { flex: none; min-inline-size: 44px; min-block-size: 44px; }
+.tag-search-icon { flex: none; color: var(--muted); }
 .topic-options { margin: 0; padding: 0; border: 0; }
 .topic-options legend { margin-block-end: 10px; font-size: 14px; }
-.topic-choices { display: flex; flex-direction: column; gap: 8px; padding: 4px; }
-.topic-choice { display: flex; align-items: center; gap: 8px; min-inline-size: 0; inline-size: 100%; min-block-size: 44px; padding: 8px 10px; border: 1px solid #e6ebe6; border-radius: 8px; background: #f4f6f3; font-size: 14px; text-align: start; }
+.topic-choices { display: flex; flex-wrap: wrap; gap: 8px; max-block-size: 160px; overflow: auto; overscroll-behavior: contain; padding: 4px; }
+.topic-choice { display: flex; align-items: center; gap: 8px; min-inline-size: 0; max-inline-size: 100%; min-block-size: 44px; padding: 8px 10px; border: 1px solid #e6ebe6; border-radius: 8px; background: #f4f6f3; font-size: 14px; text-align: start; }
 .topic-choice:hover { border-color: #94ad91; background: #e5eee2; }
 .topic-choice:focus-visible, .selected-topics .tag:focus-visible { outline: 2px solid #596a5c; outline-offset: 2px; }
 .topic-name { overflow-wrap: anywhere; }
 .topic-count { flex: none; margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .candidate-empty { padding-block-end: 8px; }
 .article-filters--narrow { display: flex; flex-direction: column; max-block-size: min(44dvh, 360px); }
-.article-filters--narrow .topic-summary { position: static; display: flex; flex-direction: column; flex: 0 1 auto; min-block-size: 0; max-block-size: 28dvh; padding-block-end: 0; }
+.article-filters--narrow .topic-summary { position: static; display: flex; flex-direction: column; flex: none; min-block-size: 0; padding-block-end: 0; }
 .article-filters--narrow .topic-heading { flex: none; }
+.article-filters--narrow .filter-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .article-filters--narrow .desktop-filter-title { display: none; }
 .article-filters--narrow .topic-toggle { display: inline-flex; }
 .article-filters--narrow .mobile-result-count { display: block; flex-basis: 100%; }
 .article-filters--narrow .selected-topics { display: flex; flex-direction: column; min-block-size: 0; flex: 0 1 auto; }
-.article-filters--narrow .selected-topics .tag-list { flex: 1 1 auto; min-block-size: 44px; }
+.article-filters--narrow .selected-topics .tag-list { flex: 1 1 auto; min-block-size: 44px; max-block-size: min(24dvh, 140px); }
 .article-filters--narrow .selected-topics .tag-list:focus-within { min-block-size: min(100px, 14dvh); }
 .article-filters--narrow .clear-topics { flex: none; align-self: flex-start; }
+.article-filters--narrow .topic-choices { flex-direction: column; flex-wrap: nowrap; max-block-size: none; overflow: visible; }
 .article-filters--narrow .topic-panel { display: none; flex: 1 1 auto; min-block-size: 0; max-block-size: min(26dvh, 220px); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; margin-block-start: 18px; padding: 4px; }
 .article-filters--narrow .topic-panel--expanded { display: grid; }
+@container article-filters (width < 560px) {
+  .article-filters .filter-toolbar { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

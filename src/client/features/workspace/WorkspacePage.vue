@@ -88,10 +88,6 @@ function revealFilteredResults(current, previous) {
   /** Heading location in the shared scroll coordinate space.
    * @type {number} */
   const top = root.value.scrollTop + heading.value.getBoundingClientRect().top - root.value.getBoundingClientRect().top
-  if (!narrow.value) {
-    root.value.scrollTo({ top: Math.max(0, top - 12) })
-    return
-  }
   /** Keep expanded filters in view while exposing the result heading and first card.
    * @type {number} */
   const visibleTop = root.value.scrollTop
@@ -143,7 +139,7 @@ function updateRange() {
  */
 function measure() {
   narrow.value = (root.value?.clientWidth || window.innerWidth) <= 900
-  filterHeight.value = Math.max(0, (root.value?.clientHeight || 624) - 24)
+  filterHeight.value = Math.min(440, Math.max(0, (root.value?.clientHeight || 624) * 0.55))
   columns.value = Math.max(
     1,
     Math.min(4, Math.floor(((content.value?.clientWidth || 1000) + 20) / 340)),
@@ -244,12 +240,13 @@ onBeforeRouteUpdate(store.cancel)
       </fieldset>
       </template>
     </div>
-    <aside v-if="store.nav !== 'task'" ref="sidebar" class="workspace-sidebar" aria-label="文章筛选">
+    <section v-if="store.nav !== 'task'" ref="sidebar" class="workspace-filter-bar" aria-label="文章筛选">
       <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
-        <div class="linked-filters">
+        <template #search>
           <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索文章…"></label>
-          <div class="date-filters">
-            <span>归档日期</span>
+        </template>
+        <div class="linked-filters">
+          <div class="date-filters" role="group" aria-label="归档日期">
             <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
             <span v-if="store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
           </div>
@@ -262,7 +259,7 @@ onBeforeRouteUpdate(store.cancel)
           </fieldset>
         </div>
       </ArticleFilters>
-    </aside>
+    </section>
     <div ref="content" class="workspace-results">
       <div ref="heading" class="collection-heading" tabindex="-1">
         <span role="status">{{ store.snapshot ? `${store.filtered.length} 条 · 每页 24 条` : "" }}</span><button
@@ -379,18 +376,15 @@ onBeforeRouteUpdate(store.cancel)
 
 <style scoped>
 .workspace-results { min-inline-size: 0; }
-.workspace-content--linked { display: grid; grid-template-columns: minmax(250px, 290px) minmax(0, 1fr); align-items: start; gap: 20px 28px; }
-.workspace-content--linked > .workspace-controls { grid-column: 1 / -1; }
-.workspace-sidebar { position: sticky; inset-block-start: 12px; min-inline-size: 0; max-block-size: var(--filter-height); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 4px 14px 14px 4px; border-inline-end: 1px solid var(--rule); }
-.linked-filters { display: grid; gap: 16px; min-inline-size: 0; }
-.linked-filters .search-field { flex-basis: auto; }
-.linked-filters .search-field:focus-within { outline: 2px solid #596a5c; outline-offset: 3px; }
-.linked-filters .date-filters { margin: 0; gap: 8px; align-items: flex-start; flex-direction: column; }
+.workspace-content--linked { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
+.workspace-filter-bar { min-inline-size: 0; max-block-size: var(--filter-height); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0 4px 14px; border-block-end: 1px solid var(--rule); }
+.linked-filters { display: contents; }
+.linked-filters .date-filters { margin: 0; gap: 8px; align-items: stretch; min-inline-size: 0; }
 .blog-filters { flex-wrap: wrap; gap: 8px 18px; margin: 0; min-inline-size: 0; }
-.blog-filters legend { margin-block-end: 8px; }
+.blog-filters legend { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden; }
 .blog-filters label { display: inline-flex; align-items: center; min-block-size: 44px; }
 .workspace-content--linked .collection-heading { flex-wrap: wrap; gap: 8px 16px; }
 .workspace-content--narrow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.workspace-content--narrow .workspace-sidebar { position: static; max-block-size: none; overflow: visible; border-inline-end: 0; border-block-end: 1px solid var(--rule); padding: 4px 0 16px; }
-.workspace-content--narrow .linked-filters { gap: 14px; }
+.workspace-content--narrow .workspace-filter-bar { max-block-size: none; overflow: visible; padding: 0 0 16px; }
+.workspace-content--narrow .linked-filters { display: contents; }
 </style>
