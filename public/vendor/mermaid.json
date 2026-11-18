@@ -1,0 +1,7 @@
+{
+  "package": "mermaid",
+  "version": "12.3.0",
+  "file": "mermaid.min.js",
+  "sha256": "336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3",
+  "license": "MERMAID-LICENSE"
+}
