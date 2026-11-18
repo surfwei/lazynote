@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 import { Workspace } from '../src/workspace.js'
 
 /** Exercise the same public lifecycle for source commands and actual release executables.

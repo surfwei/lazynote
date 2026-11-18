@@ -53,7 +53,11 @@ export function createApplication(workspace) {
    * @param {import('express').Response} res Outgoing response.
    * @returns {Promise<void>} Completes the snapshot response.
    */ async (_req, res) => {
-      res.json({ code: 0, data: await workspace.snapshot(), message: '' })
+      res.json({
+        code: 0,
+        data: await workspace.snapshot(),
+        message: '',
+      })
     })
   app.use('/api', /**
    * Reject unknown readonly API routes.

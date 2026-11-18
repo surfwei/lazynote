@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from 'vite-plus/test'
+import { expect, test } from 'vitest'
 import { createApplication } from '../src/api.js'
 import { Workspace } from '../src/workspace.js'
 
@@ -171,7 +171,7 @@ test('未知接口和索引读取失败均返回标准错误响应，HEAD 不返
     )
   })
 
-test('读取只刷新已收录记录，不处理新草稿或勾选完成的归档副作用', /** Check that GET never performs explicit command work or changes persisted source/index bytes.
+test('读取展示当前待办但不处理新草稿、不索引新任务也不归档完成项', /** Keep source-only todos visible while GET leaves source and index bytes unchanged.
  * @returns {Promise<void>} Completes readonly source revision and no-intake assertions.
  */ async () => {
     await withApplication(/** Edit tracked sources, then inspect the HTTP read without running a command.
@@ -181,7 +181,7 @@ test('读取只刷新已收录记录，不处理新草稿或勾选完成的归�
    */ async (address, root) => {
         /** Exact source revision after the user manually checks the task.
      * @type {string} */
-        const checked = (await readFile(join(root, 'todos.md'), 'utf8')).replace('- [ ]', '- [x]')
+        const checked = `${(await readFile(join(root, 'todos.md'), 'utf8')).replace('- [ ]', '- [x]')}\n- [ ] 刚写入未整理的事项 #工作\n`
         await writeFile(join(root, 'todos.md'), checked)
         await writeFile(join(root, '未打标签的草稿.md'), '不应通过 GET 收录。')
         /** Persisted index must not be changed by reading newly checked state.
@@ -193,8 +193,18 @@ test('读取只刷新已收录记录，不处理新草稿或勾选完成的归�
         expect(response.data.records.find(/** Identify the tracked task.
      * @param {import('../src/shared.js').NoteRecord} record Candidate.
      * @returns {boolean} Whether task.
-     */ record => record.kind === 'task',
+     */ record => record.kind === 'task' && record.title === '只在文件中完成的事项',
         ).done).toBe(true)
+        expect(response.data.records.find(/** Source-only tasks need no marker or explicit todo run to be readable.
+         * @param {import('../src/shared.js').NoteRecord} record Snapshot candidate.
+         * @returns {boolean} Whether this is the new source-only task.
+         */ record => record.title === '刚写入未整理的事项')).toMatchObject({
+          kind: 'task',
+          source: 'todos.md',
+          done: false,
+          tags: ['工作'],
+          archivePath: null,
+        })
         expect(response.data.records.some(/** Reject implicit draft ingestion.
      * @param {import('../src/shared.js').NoteRecord} record Candidate.
      * @returns {boolean} Whether the new draft leaked.
