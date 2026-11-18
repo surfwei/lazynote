@@ -28,7 +28,7 @@ const store = useWorkspace()
     </main>
     <div
       v-if="store.toast"
-      class="toast z-[1400]"
+      class="toast"
       role="alert"
       aria-live="assertive"
     >
