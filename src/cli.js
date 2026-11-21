@@ -9,13 +9,16 @@ import { version } from './version.js'
 const usage = `用法：lazynote <命令>
 
   init          补齐 todos.md、links.md，不覆盖已有内容
-  todo          校验日期分组待办，归档完成项后移除
+  todo          整理和归档待办；配置 Habitica 后双向同步
+  todo --watch  立即同步，随后在前台每轮间隔 60 秒
+  todo --resolve 本地UUID --prefer local|habitica  处理指定待办冲突
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
   link --refresh 文件.md  为指定已收藏文章重新获取正文，不调用 AI
   tag 文件.md   为指定原稿或已归档文章生成标签，不归档
   blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
   archive       仅刷新已归档文章的本地正文和标签
   web           启动本机只读网页
+  publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   update        按安装来源升级 LazyNote 自身
   -v            显示当前版本（也支持 --version）
 
@@ -72,6 +75,107 @@ async function tagServices(command) {
   }
 }
 
+/** Print the result of one completed operation.
+ * @param {string} label Workflow name.
+ * @param {import('./shared.js').OperationReport} report Counts and per-record failures.
+ * @returns {void} Writes the same result format for every workflow.
+ */
+function printReport(label, report) {
+  console.log(`${label}完成 ${report.processed} 条，未变化 ${report.skipped} 条，未完成 ${report.failed} 条。`)
+  for (/** Safe per-record failure details for the selected workflow.
+   * @type {{id:string,title:string,message:string}}
+   */ const error of report.errors) console.error(`✗ ${error.title}：${error.message}`)
+}
+
+/** Synchronize on demand or in a single foreground loop, independent of AI.
+ * @param {import('./workspace.js').Workspace} workspace Selected content workspace.
+ * @param {boolean} watch Whether to wait for subsequent passes.
+ * @param {{id:string,prefer:'local'|'habitica'}} [resolution] Conflict decision for a single task.
+ * @returns {Promise<void>} Reports each pass and exits on interrupt or after one pass.
+ * @throws {Error} Rejects missing credentials and single-pass startup failures.
+ */
+async function sync(workspace, watch, resolution) {
+  /** Account ID from the environment or the invocation-directory dotenv configuration.
+   * @type {string|undefined}
+   */
+  const userId = process.env.HABITICA_USER_ID?.trim()
+  /** API token from the same configuration source as the other CLI settings.
+   * @type {string|undefined}
+   */
+  const apiToken = process.env.HABITICA_API_TOKEN?.trim()
+  if (!userId && !apiToken && !watch && !resolution) {
+    console.log('懒记 · 开始待办整理')
+    /** Offline archive results use the same reporting as the other commands.
+     * @type {import('./shared.js').OperationReport}
+     */
+    const report = await workspace.todo()
+    printReport('待办整理', report)
+    if (report.failed)
+      process.exitCode = 1
+    return
+  }
+  if (!userId || !apiToken)
+    throw new Error('Habitica 同步需要 HABITICA_USER_ID 和 HABITICA_API_TOKEN（环境变量或调用目录 .env）')
+
+  /** Load the adapter only for explicit synchronization.
+   * @type {typeof import('./habitica.js')}
+   */
+  const { createHabiticaClient } = await import('./habitica.js')
+  /** The promise timer can be interrupted without leaving an active handle.
+   * @type {typeof import('node:timers/promises')}
+   */
+  const { setTimeout: delay } = await import('node:timers/promises')
+  /** Stop waiting immediately, but allow active synchronization to release its lock.
+   * @type {AbortController}
+   */
+  const stop = new AbortController()
+  /** Handle the first Ctrl+C gracefully; a second uses the default signal action.
+   * @returns {void} Stops scheduling passes and sets the conventional interrupt status.
+   */
+  function interrupt() {
+    stop.abort()
+    process.exitCode = 130
+  }
+  if (watch)
+    process.once('SIGINT', interrupt)
+  try {
+    while (!stop.signal.aborted) {
+      console.log('懒记 · 开始Habitica 同步')
+      try {
+        /** Use the workspace timezone, reread for every pass.
+         * @type {import('./shared.js').State}
+         */
+        const { timeZone } = await workspace.state()
+        /** A pass runs to completion before the next delay is scheduled.
+         * @type {import('./shared.js').OperationReport}
+         */
+        const report = await workspace.syncTodos(createHabiticaClient({ userId, apiToken, timeZone }), resolution)
+        printReport('Habitica 同步', report)
+        if (!watch && report.failed)
+          process.exitCode = 1
+      }
+      catch (error) {
+        if (!watch)
+          throw error
+        console.error(error instanceof Error ? error.message : 'Habitica 同步失败')
+      }
+      if (!watch || stop.signal.aborted)
+        break
+      try {
+        await delay(60_000, undefined, { signal: stop.signal })
+      }
+      catch (error) {
+        if (!stop.signal.aborted)
+          throw error
+      }
+    }
+  }
+  finally {
+    if (watch)
+      process.off('SIGINT', interrupt)
+  }
+}
+
 /** Execute one explicit workflow with source removal owned by its successful archive.
  * @returns {Promise<void>} Reports progress and marks partial failures through the exit status.
  * @throws {Error} Rejects invalid arguments or operation startup failures.
@@ -97,7 +201,7 @@ async function main() {
     await update()
     return
   }
-  /** Tag and blog accept a Markdown path; link --refresh requires one owned article archive.
+  /** Single path or option for commands accepting arguments.
    * @type {string|undefined}
    */
   const file = process.argv[3]
@@ -107,8 +211,20 @@ async function main() {
   /** The refresh flag accepts exactly one non-option Markdown archive path.
    * @type {string|undefined} */
   const refreshFile = refresh ? process.argv[4] : undefined
+  /** Watch is valid only as the sole sync option.
+   * @type {boolean}
+   */
+  const watch = command === 'todo' && process.argv.length === 4 && file === '--watch'
+  /** Explicit conflict resolution, scoped to one local task UUID.
+   * @type {{id:string,prefer:'local'|'habitica'}|undefined}
+   */
+  let resolution
   if (command === 'tag' || command === 'blog') {
     if (process.argv.length !== 4 || !file || file.startsWith('-') || !/\.md$/i.test(file))
+      throw new Error(usage)
+  }
+  else if (command === 'publish') {
+    if (process.argv.length !== 4 || !file || file.startsWith('-'))
       throw new Error(usage)
   }
   else if (command === 'link') {
@@ -120,9 +236,22 @@ async function main() {
       throw new Error(usage)
     }
   }
+  else if (command === 'todo') {
+    if (process.argv.length !== 3 && !watch) {
+      /** The only accepted remaining form is --resolve UUID --prefer SIDE.
+       * @type {string[]}
+       */
+      const [, id, preferFlag, prefer] = process.argv.slice(3)
+      if (process.argv.length !== 7 || file !== '--resolve'
+        || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id ?? '')
+        || preferFlag !== '--prefer' || (prefer !== 'local' && prefer !== 'habitica')) {
+        throw new Error(usage)
+      }
+      resolution = { id: id.toLowerCase(), prefer }
+    }
+  }
   else if (process.argv.length !== 3 || ![
     'init',
-    'todo',
     'link',
     'archive',
     'web',
@@ -152,6 +281,22 @@ async function main() {
    * @type {Workspace}
    */
   const workspace = new Workspace(workspaceRoot(), services)
+  if (command === 'publish' && file) {
+    /** Load the static exporter only for the explicitly selected publication command.
+     * @type {typeof import('./publication.js')}
+     */
+    const { publishSite } = await import('./publication.js')
+    /** Counts reflect the local export only; nothing has been pushed or deployed.
+     * @type {{articles:number,bookmarks:number,directory:string}}
+     */
+    const result = await publishSite(workspace, file)
+    console.log(`已导出到 ${result.directory}：${result.articles} 篇博客、${result.bookmarks} 条收藏。请预览并审查后自行提交与推送。`)
+    return
+  }
+  if (command === 'todo') {
+    await sync(workspace, watch, resolution)
+    return
+  }
   if (command === 'init') {
     /** Initialization reports each existing or newly created entry without replacing it.
      * @type {{created:string[],existing:string[]}}
@@ -169,7 +314,6 @@ async function main() {
    * @type {Record<string,string>}
    */
   const labels = {
-    todo: '待办整理',
     link: '链接收藏',
     tag: '打标签',
     blog: '博客归档',
@@ -185,9 +329,6 @@ async function main() {
    */
   let report
   switch (command) {
-    case 'todo':
-      report = await workspace.todo()
-      break
     case 'link':
       report = refresh
         ? await workspace.refreshLink(refreshFile)
@@ -202,10 +343,7 @@ async function main() {
     default:
       report = await workspace.archive()
   }
-  console.log(`${label}完成 ${report.processed} 条，未变化 ${report.skipped} 条，未完成 ${report.failed} 条。`)
-  for (/** Safe per-record failure details for the operation the user actually selected.
-   * @type {{id:string,title:string,message:string}}
-   */ const error of report.errors) console.error(`✗ ${error.title}：${error.message}`)
+  printReport(label, report)
   if (report.failed)
     process.exitCode = 1
 }

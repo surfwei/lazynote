@@ -119,6 +119,19 @@ function checkedURL(input, base) {
   return url
 }
 
+/** Normalize a public outbound link without fetching it, preserving its anchor.
+ * @param {string} input Authored absolute resource URL.
+ * @returns {string} Checked public HTTP(S) link.
+ */
+export function publicResourceLink(input) {
+  /** Public address without navigation fragment.
+   * @type {URL}
+   */
+  const url = checkedURL(input)
+  url.hash = new URL(input).hash
+  return url.href
+}
+
 /** Enforce the shared collection deadline.
  * @param {number} deadline Absolute collection deadline in Unix milliseconds.
  * @returns {number} Positive milliseconds remaining before the deadline.
