@@ -75,7 +75,7 @@ lazynote web
 
 保持网页终端运行；另开终端进入同一内容目录执行整理命令。原文、归档、索引与 `.env` 默认以调用时的当前目录为根。网页仅服务安装包自有构建产物，不暴露源码或内容目录。
 
-`lazynote init` 补齐 `todos.md`、`links.md`、`README.md`、`.env` 与内部历史目录。README 包含操作示例，`.env` 是当前笔记项目的配置模板；填写自己的模型名和密钥即可，不依赖 CLI 源码或安装目录。已有文件不覆盖，重复执行只创建缺失文件。
+`lazynote init` 补齐 `todos.md`、`links.md`、`README.md`、`.env`、内部历史目录和 `.github/workflows/pages.yml`。不覆盖自定义工作流；旧的 LazyNote 生成模板会自动升级。GitHub Actions 在运行器上构建网页并部署，不需要提交本地生成的网页。
 
 ## 2. 配置自动标签
 
@@ -134,22 +134,16 @@ links/2026/11/参考资料-稳定标识.md
 lazynote publish "$HOME/Documents/public-notes"
 ```
 
-命令仅在本地发布仓库生成 `site/` 和 `.github/workflows/pages.yml`，不调用模型、不推送，也不更改 GitHub 设置。博客公开正文；收藏只公开标题、标签和原始网址，不复制收藏正文或原始 HTML。只复制博客正文引用的、位于私有根目录 `assets/` 下的已有 PNG、JPEG、GIF、WebP 或 AVIF 位图，不下载外部图片，也不跟随正文里的来源链接。待办、完成归档、草稿、白名单、工作区索引和密钥不属于导出内容。
+导出只生成公开数据、被选中博客引用的图片和 `.github/workflows/pages.yml`，不调用模型、不推送，也不更改 GitHub 设置。博客公开正文；收藏只公开标题、标签和原文网址。待办、完成记录、草稿、白名单、工作区索引和密钥不属于导出内容。
 
-公开站沿用本机网页的收藏和博客界面，包括卡片、搜索、标签筛选和分页；没有待办入口。生成数据按原有年月分别写入 `site/blogs/YYYY/MM/index.json` 和 `site/links/YYYY/MM/index.json`，不改动本地 Markdown 目录。博客默认打开站内阅读页，收藏可跳转原文。源码安装修改网页后，先在安装目录运行 `bun run build` 再导出。
+公开数据按原年月写入 `blogs/YYYY/MM/index.json` 和 `links/YYYY/MM/index.json`，由 `workspace.json` 索引；本地原始 Markdown 不改动。GitHub Actions 从固定版本的 LazyNote 源码构建博客与收藏界面，将验证过的公开数据和网页一起部署。无需本地生成或提交 `site/`、`index.html` 或前端构建资源。
 
-先在本机预览。以 `/site/` 为站点前缀，可检查首页、文章、样式与图片是否在项目子路径下正常打开；生成的站内链接和资源地址使用相对路径。
-
-```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory "$HOME/Documents/public-notes"
-# 打开 http://127.0.0.1:8000/site/ ，看完按 Ctrl+C 停止
-```
-
-确认正文、图片、收藏标签和网址都可以公开，并检查暂存的完整变更。只暂存生成的站点与工作流，不要使用 `git add .`：
+确认正文、图片、收藏标签和网址都可以公开，并检查暂存的完整变更。仅在独立的发布检出目录暂存，不要从原始工作区执行 `git add .`：
 
 ```sh
 cd "$HOME/Documents/public-notes"
-git add -- site/ .github/workflows/pages.yml
+git add -- .github/workflows/pages.yml .lazynote-site workspace.json
+# 有博客、收藏或图片时，只额外暂存已生成的 blogs/、links/、assets/。
 git diff --cached --name-status
 git diff --cached
 ```

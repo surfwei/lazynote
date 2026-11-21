@@ -8,7 +8,7 @@ import { version } from './version.js'
  */
 const usage = `用法：lazynote <命令>
 
-  init          补齐 todos.md、links.md，不覆盖已有内容
+  init          补齐待办、收藏与 GitHub Pages 工作流，不覆盖已有内容
   todo          整理和归档待办；配置 Habitica 后双向同步
   todo --watch  立即同步，随后在前台每轮间隔 60 秒
   todo --resolve 本地UUID --prefer local|habitica  处理指定待办冲突

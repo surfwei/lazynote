@@ -346,6 +346,11 @@ export class Workspace {
         report.existing.push(file)
       }
     }
+    /** Install the same Pages workflow as public export without replacing existing configuration.
+     * @type {typeof import('./publication-pages.js')}
+     */
+    const { ensurePagesWorkflow } = await import('./publication-pages.js')
+    report[await ensurePagesWorkflow(this.root, true)].push('.github/workflows/pages.yml')
     return report
   }
 

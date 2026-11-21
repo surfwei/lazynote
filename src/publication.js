@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, posix, relative, resolve, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import lockfile from 'proper-lockfile'
 import { isMap, parseDocument } from 'yaml'
 import { publicResourceLink } from './collector.js'
@@ -36,6 +35,10 @@ const bundleAsset = /^[A-Za-z0-9_-]+-[a-z0-9]+\.(?:js|css|woff2)$/
  * @type {RegExp}
  */
 const rasterAsset = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp|avif)$/
+/** The only repository-root paths managed by the export.
+ * @type {Set<string>}
+ */
+const managedRoot = new Set(['index.html', 'workspace.json', '.lazynote-site', 'assets', 'vendor', 'blogs', 'links', 'LXGW-WenKai-GB-LICENSE.txt'])
 /** Optional private metadata at the start of an authored document.
  * @type {RegExp}
  */
@@ -276,51 +279,6 @@ async function checkWorkspaceSite(site, entries) {
   }
 }
 
-/** Copy the existing frontend with project-relative URLs.
- * @param {string} destination Fresh staging directory.
- * @returns {Promise<void>} Writes the public shell, assets and relevant licenses.
- */
-async function copyWorkspaceFrontend(destination) {
-  /** Same installation-owned frontend path used by `lazynote web`.
-   * @type {string}
-   */
-  const frontend = fileURLToPath(new URL(import.meta.url.startsWith('file:///$bunfs/') ? './dist/' : '../dist/', import.meta.url))
-  /** The build's explicit asset list, never the content workspace.
-   * @type {string[]}
-   */
-  let files
-  try { files = JSON.parse(await readFile(join(frontend, 'publication-assets.json'), 'utf8')) }
-  catch { throw new Error('缺少发布版前端构建产物：源码安装请先执行 bun run build') }
-  if (!Array.isArray(files) || !files.length)
-    throw new Error('前端构建清单无效，请重新构建')
-  await mkdir(join(destination, 'assets'))
-  for (/** One bundle asset.
-   * @type {string}
-   */ const file of files) {
-    if (typeof file !== 'string' || !file.startsWith('assets/') || !bundleAsset.test(file.slice(7)))
-      throw new Error('前端构建清单含未受支持的资源路径')
-    /** CSS font URLs are resolved relative to the stylesheet itself.
-     * @type {Buffer|string}
-     */
-    const data = file.endsWith('.css') ? (await readFile(join(frontend, file), 'utf8')).replaceAll(/url\((["']?)\/assets\//g, 'url($1./') : await readFile(join(frontend, file))
-    await writeFile(join(destination, file), data)
-  }
-  /** Modify only the trusted build shell, never user-provided metadata.
-   * @type {string}
-   */
-  const shell = (await readFile(join(frontend, 'index.html'), 'utf8'))
-    .replaceAll(/((?:href|src)=")\/assets\//g, '$1./assets/')
-    .replace(/(<meta name="description" content=")[^"]*"/, '$1懒记 LazyNote — 公开博客与收藏。"')
-    .replace('<head>', `<head>
-    <meta name="lazynote-public" content="1">
-    <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">`)
-  await writeFile(join(destination, 'index.html'), shell)
-  await mkdir(join(destination, 'vendor'))
-  await writeFile(join(destination, 'vendor', 'CARBON-LICENSE'), await readFile(join(frontend, 'vendor', 'CARBON-LICENSE')))
-  await writeFile(join(destination, 'LXGW-WenKai-GB-LICENSE.txt'), await readFile(join(frontend, 'LXGW-WenKai-GB-LICENSE.txt')))
-}
-
 /** Validate an old output before any replacement or cleanup. Unowned files are never removed.
  * @param {string} site Generated directory under the publishing checkout.
  * @returns {Promise<boolean>} Whether a prior, owned site exists.
@@ -375,6 +333,52 @@ async function ownedSite(site) {
   return true
 }
 
+/** Identify generated files that can be replaced safely, including older nested exports.
+ * @param {string} destination Dedicated publication checkout.
+ * @returns {Promise<string[]>} Exact old paths to back up before swapping.
+ */
+async function previousOutput(destination) {
+  /** Current checkout entries, never traversing unrelated files.
+   * @type {import('node:fs').Dirent[]}
+   */
+  const entries = await readdir(destination, { withFileTypes: true })
+  /** Old root output, or just the older root shell.
+   * @type {import('node:fs').Dirent[]}
+   */
+  const old = entries.filter(/** The output cannot claim arbitrary repository files.
+   * @param {import('node:fs').Dirent} entry Candidate output.
+   * @returns {boolean} Whether this name could conflict.
+   */ entry => managedRoot.has(entry.name))
+  /** v2 marker for previously generated content.
+   * @type {import('node:fs').Dirent|undefined}
+   */
+  const owner = old.find(/** Locate the generator marker only.
+   * @param {import('node:fs').Dirent} entry Existing entry.
+   * @returns {boolean} Whether this is the marker.
+   */ entry => entry.name === '.lazynote-site')
+  /** Verified legacy output, not an arbitrary directory named site.
+   * @type {boolean}
+   */
+  const legacy = await ownedSite(join(destination, 'site'))
+  if (owner?.isFile() && await readFile(join(destination, owner.name), 'utf8') === workspaceMarker) {
+    await checkWorkspaceSite(destination, old)
+  }
+  else if (old.length && !(legacy && old.length === 1 && old[0].name === 'index.html' && old[0].isFile()
+    && (await readFile(join(destination, 'index.html'), 'utf8')).includes('<meta name="lazynote-content" content="site">'))) {
+    throw new Error('发布仓库根目录已有非 LazyNote 生成的文件，未覆盖')
+  }
+  /** Only known input files have been validated for backup.
+   * @type {string[]}
+   */
+  const names = old.map(/** Collect a validated entry name.
+   * @param {import('node:fs').Dirent} entry Known previous output.
+   * @returns {string} Top-level output name.
+   */ entry => entry.name)
+  if (legacy)
+    names.push('site')
+  return names
+}
+
 /** Export only explicitly selected content into a separate Git checkout without pushing data.
  * @param {Workspace} workspace Private source workspace, never a GitHub workspace.
  * @param {string} checkout Existing separate publication Git checkout.
@@ -404,19 +408,15 @@ export async function publishSite(workspace, checkout) {
   })
   if (!git || (!git.isDirectory() && !git.isFile()))
     throw new Error('发布目标必须是独立 Git 仓库的根目录，请先克隆仓库')
-  /** Published output belongs to the exporter, but all other checkout files belong to the user.
-   * @type {string}
-   */
-  const site = join(destination, 'site')
   /** Serialize publishes into this checkout across processes.
    * @type {() => Promise<void>}
    */
   const release = await lockfile.lock(destination, { lockfilePath: join(destination, '.lazynote-publication.lock'), retries: 0 })
   try {
-    /** Validate before rendering a replacement.
-     * @type {boolean}
+    /** Verified old output names in the publishing checkout.
+     * @type {string[]}
      */
-    const exists = await ownedSite(site)
+    const previous = await previousOutput(destination)
     /** Only explicitly selected records.
      * @type {Awaited<ReturnType<typeof selectEntries>>}
      */
@@ -440,7 +440,6 @@ export async function publishSite(workspace, checkout) {
     try {
       await mkdir(next)
       await writeFile(join(next, '.lazynote-site'), workspaceMarker)
-      await copyWorkspaceFrontend(next)
       /** Selected public records grouped under the same archive directories.
        * @type {Map<string,object[]>}
        */
@@ -545,20 +544,48 @@ export async function publishSite(workspace, checkout) {
       }
       await writeFile(join(next, 'workspace.json'), `${JSON.stringify({ months: [...months.keys()] })}\n`)
       await ensurePagesWorkflow(destination)
-      if (exists)
-        await rename(site, backup)
-      try { await rename(next, site) }
+      await mkdir(backup)
+      /** Preserve the previous output if any rename fails.
+       * @type {string[]}
+       */
+      const saved = []
+      /** Newly installed generated entries, for rollback in reverse.
+       * @type {string[]}
+       */
+      const installed = []
+      try {
+        for (/** Validated old output name.
+         * @type {string}
+         */ const name of previous) {
+          await rename(join(destination, name), join(backup, name))
+          saved.push(name)
+        }
+        for (/** Entry generated in isolated staging.
+         * @type {string}
+         */ const name of await readdir(next)) {
+          await rename(join(next, name), join(destination, name))
+          installed.push(name)
+        }
+      }
       catch (error) {
-        if (exists) {
-          recover = true
-          await rename(backup, site).catch(/** Preserve the old output when a rollback fails, with an actionable location.
-           * @returns {never} Recovery-location diagnostic.
-           */ () => { throw new Error(`无法恢复旧发布网站，请从 ${backup} 恢复`) })
+        recover = true
+        try {
+          for (/** Newly installed entry.
+           * @type {string}
+           */ const name of installed.reverse())
+            await rename(join(destination, name), join(next, name))
+          for (/** Backed-up entry.
+           * @type {string}
+           */ const name of saved.reverse())
+            await rename(join(backup, name), join(destination, name))
           recover = false
+        }
+        catch {
+          throw new Error(`无法恢复旧发布文件，请检查 ${backup}`)
         }
         throw error
       }
-      return { articles: articles.length, bookmarks: bookmarks.length, directory: site }
+      return { articles: articles.length, bookmarks: bookmarks.length, directory: destination }
     }
     finally {
       if (!recover)
