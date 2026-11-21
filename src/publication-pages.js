@@ -10,6 +10,7 @@ const legacyWorkflowDigests = new Set([
   '5543a1edfb75b0957d40f0dd98f1fde14c932ae1667ee848270637274805885b',
   '98df426416d5e69db2ffbb447cc0c160e6068748ceeddee6cabf9e23838c7ae3',
   '40c04c45129bd37ac5bbc7638edcfa526bf208e5f7e957a2e6563cb3b38d2f34',
+  'f1d9c9e8db69aef3eb512fd2c182ed3b50e64ee2de26a716bb61d96fe36aac19',
 ])
 
 /** Assemble a Pages artifact on the runner using only validated public files.
@@ -19,13 +20,14 @@ const workflow = `name: Publish LazyNote site
 
 on:
   push:
+    branches: [master]
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   upload:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: read

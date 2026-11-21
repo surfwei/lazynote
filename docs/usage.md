@@ -148,7 +148,7 @@ git diff --cached --name-status
 git diff --cached
 ```
 
-审查无误后自行提交，并推送到仓库的默认分支。首次部署时，在 GitHub 仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。工作流仅部署默认分支，可在 **Actions** 中从默认分支手动运行；成功后的站点地址以部署结果为准。
+审查无误后自行提交，并推送到 `master`。首次部署时，在 GitHub 仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。只有推送到 `master` 会自动触发工作流，也可在 **Actions** 中选 `master` 手动运行；成功后的站点地址以部署结果为准。
 
 **公开仓库和 Git 历史都可被他人读取。** 在 `publish.txt` 删除一行，或将它清空以撤下全部条目，再导出、提交并推送。这样只会更新当前站点，不会从 Git 历史、已有副本或缓存中抹去旧内容。
 
