@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it'
 import { isMap, parseDocument } from 'yaml'
 import { highlightCode } from './highlight.js'
 import { icons } from './icons.js'
+import { isPublic } from './public-mode.js'
 import './syntax.css'
 
 /** Record labels and icons contain no layout instructions or promotional descriptions.
@@ -173,6 +174,8 @@ export function plainText(value) {
  * @returns {string} Nonempty display title.
  */
 export function titleOf(record) {
+  if (isPublic)
+    return record.title.trim() || record.url || '无标题记录'
   if (record.kind === 'link')
     return record.collectedTitle?.trim() || record.url || record.resolvedUrl || '网址未提供'
   return (
@@ -276,6 +279,8 @@ export function recordMetadata(record, zone, today) {
       hostname = new URL(record.url || '').hostname
     }
     catch { /* Invalid source metadata must not prevent reading the retained body. */ }
+    if (isPublic)
+      return hostname ? [hostname] : []
     return [
       record.archivePath ? '收藏已保存' : '待收藏',
       record.metadataStatus !== 'saved'
@@ -292,6 +297,8 @@ export function recordMetadata(record, zone, today) {
       ].filter(Boolean).join(' · '),
     ].filter(Boolean)
   }
+  if (isPublic)
+    return record.date ? [date(record.date)] : []
   return record.archivePath
     ? [`归档 ${date(record.archivedAt || record.date)}`]
     : ['草稿 · 尚未归档']

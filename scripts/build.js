@@ -183,6 +183,10 @@ try {
    * @returns {string} Local stylesheet link. */ file => `  <link rel="stylesheet" href="${assetUrl(file.path)}" />`).join('\n')}\n  </head>`)
   await Bun.write(join(staging, 'index.html'), html)
   // Do not discard the last successful build on a compiler or asset failure.
+  await Bun.write(join(staging, 'publication-assets.json'), JSON.stringify(result.outputs.map(/** List installation-owned assets for static publication.
+   * @param {import('bun').BuildArtifact} file Emitted file.
+   * @returns {string} Asset path relative to the frontend build.
+   */ file => assetUrl(file.path).slice(1))))
   await rm(output, { recursive: true, force: true })
   await rename(staging, output)
 }

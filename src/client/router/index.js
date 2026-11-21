@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import ReaderPage from '../features/workspace/ReaderPage.vue'
 import WorkspacePage from '../features/workspace/WorkspacePage.vue'
+import { homeRoute, isPublic } from '../public-mode.js'
 /** Keep at most twenty route positions in memory; never persist private navigation state.
  * @type {Map<string,number>}
  */
@@ -11,13 +12,13 @@ const positions = new Map()
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', redirect: '/todos' },
-    {
+    { path: '/', redirect: { name: homeRoute } },
+    ...(!isPublic ? [{
       path: '/todos',
       name: 'todos',
       component: WorkspacePage,
       meta: { category: 'task' },
-    },
+    }] : []),
     {
       path: '/links',
       name: 'links',
@@ -31,6 +32,7 @@ const router = createRouter({
       meta: { category: 'article' },
     },
     { path: '/record/:id', name: 'record', component: ReaderPage },
+    ...(isPublic ? [{ path: '/:pathMatch(.*)*', redirect: { name: homeRoute } }] : []),
   ],
   scrollBehavior: restoreScroll,
 })

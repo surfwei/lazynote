@@ -6,6 +6,7 @@ import BaseIcon from '../../components/base/BaseIcon.vue'
 import DateRangePicker from '../../components/base/DateRangePicker.vue'
 import FilterSelect from '../../components/base/FilterSelect.vue'
 import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
+import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
@@ -25,11 +26,7 @@ watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
 /** Top-level category navigation stays above the content filters.
  * @type {import('../../types.js').Navigation[]}
  */
-const navigation = [
-  'task',
-  'link',
-  'article',
-]
+const navigation = isPublic ? ['article', 'link'] : ['task', 'link', 'article']
 /** Attach to App's main scroll element; only the filter sidebar scrolls independently.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
@@ -243,15 +240,15 @@ onBeforeRouteUpdate(store.cancel)
     <section v-if="store.nav !== 'task'" ref="sidebar" class="workspace-filter-bar" aria-label="文章筛选">
       <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
         <template #search>
-          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索文章…"></label>
+          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="store.nav === 'link' && isPublic ? '搜索收藏…' : '搜索文章…'"></label>
         </template>
         <div class="linked-filters">
-          <div class="date-filters" role="group" aria-label="归档日期">
+          <div v-if="!isPublic || store.nav === 'article'" class="date-filters" role="group" :aria-label="isPublic ? '日期' : '归档日期'">
             <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-            <span v-if="store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
+            <span v-if="!isPublic && store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
           </div>
-          <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
-          <fieldset v-if="store.nav === 'article'" class="task-filters blog-filters">
+          <FilterSelect v-if="!isPublic && store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
+          <fieldset v-if="!isPublic && store.nav === 'article'" class="task-filters blog-filters">
             <legend>博客归档状态</legend>
             <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
             <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
@@ -281,7 +278,7 @@ onBeforeRouteUpdate(store.cancel)
         </button>
       </div>
       <div v-if="store.loading && store.elapsed >= 3" class="notice" role="status">
-        <span>正在读取本地文件…</span><template v-if="store.elapsed >= 8">
+        <span>{{ isPublic ? '正在读取公开内容…' : '正在读取本地文件…' }}</span><template v-if="store.elapsed >= 8">
           <button class="text-button" @click="store.cancel">
             取消读取
           </button><button class="text-button" @click="store.retry">
@@ -300,7 +297,7 @@ onBeforeRouteUpdate(store.cancel)
       class="skeleton-grid"
       :class="{ 'task-skeleton': store.nav === 'task' }"
       role="status"
-      aria-label="正在读取本地文件"
+      :aria-label="isPublic ? '正在读取公开内容' : '正在读取本地文件'"
     >
       <article v-for="n in 6" :key="n" class="skeleton-card">
         <div class="skeleton-line short" />
@@ -317,8 +314,8 @@ onBeforeRouteUpdate(store.cancel)
       </button>
     </section>
     <section v-else-if="!store.records.length" class="results-empty">
-      <h1>还没有记录</h1>
-      <p>在 todos.md 记录待办后刷新即可查看，运行 lazynote todo 持久化和归档；在 links.md 写入网址后运行 lazynote link。博客使用 lazynote tag 文件.md 生成标签并显示草稿，使用 lazynote blog 文件.md 归档。</p>
+      <h1>{{ isPublic ? '还没有公开内容' : '还没有记录' }}</h1>
+      <p v-if="!isPublic">在 todos.md 记录待办后刷新即可查看，运行 lazynote todo 持久化和归档；在 links.md 写入网址后运行 lazynote link。博客使用 lazynote tag 文件.md 生成标签并显示草稿，使用 lazynote blog 文件.md 归档。</p>
     </section>
     <section v-else-if="!store.filtered.length" class="results-empty">
       <h1>没有匹配内容</h1>
@@ -330,13 +327,13 @@ onBeforeRouteUpdate(store.cancel)
       <p v-if="store.nav === 'task'">
         在 <code>todos.md</code> 的日期或“待安排”标题下记录任务，保存后刷新即可查看；运行 <code>lazynote todo</code> 持久化索引并归档完成项。
       </p>
-      <p v-if="store.nav === 'link'">
+      <p v-if="!isPublic && store.nav === 'link'">
         在 <code>links.md</code> 每行写一个 HTTP(S) 网址，然后运行 <code>lazynote link</code> 收藏。
       </p>
-      <p v-if="store.nav === 'article'">
+      <p v-if="!isPublic && store.nav === 'article'">
         根目录博客须先执行 <code>lazynote tag 文件.md</code> 才会显示草稿；归档使用 <code>lazynote blog 文件.md</code>。
       </p>
-      <button v-if="store.nav === 'article'" class="text-button" @click="store.blogFilter = 'all'">
+      <button v-if="!isPublic && store.nav === 'article'" class="text-button" @click="store.blogFilter = 'all'">
         查看全部归档状态
       </button>
     </section>

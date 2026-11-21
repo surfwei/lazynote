@@ -1,5 +1,6 @@
 <script setup>
 import { kinds, recordMetadata, resourceTypes, titleOf } from '../../../presentation.js'
+import { isPublic } from '../../../public-mode.js'
 import { useWorkspace } from '../../../stores/workspace.js'
 import RecordTags from './RecordTags.vue'
 /** Immutable source record; object props are fully described by the shared contract.
@@ -21,7 +22,7 @@ const store = useWorkspace()
         class="record-icon"
         :class="kinds[record.kind].icon"
         aria-hidden="true"
-      />{{ kinds[record.kind].label }}</span><span v-if="record.kind === 'link'" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
+      />{{ kinds[record.kind].label }}</span><span v-if="!isPublic && record.kind === 'link'" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="!isPublic && record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
     </div>
     <h2>
       <RouterLink :id="`record-${props.record.id}`" class="record-open" :to="{ name: 'record', params: { id: props.record.id } }">
@@ -37,7 +38,7 @@ const store = useWorkspace()
       :active-tags="store.selectedTags"
       @select="store.applyTag"
     />
-    <footer class="record-bottom">
+    <footer v-if="!isPublic" class="record-bottom">
       <span class="record-source" :title="record.source">{{
         record.sourceAvailable ? record.source : record.archivePath ? "已归档" : "源文件不可用"
       }}</span><span v-if="record.tagStatus === 'error'" class="error-text">标签未生成</span><span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>

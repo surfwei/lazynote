@@ -5,6 +5,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, toRef, watch } from 'vue'
 import XEUtils from 'xe-utils'
 import { readWorkspace } from '../api/modules/workspace.api.js'
+import { isPublic } from '../public-mode.js'
 import { useErrors } from './errors.js'
 
 dayjs.extend(utc)
@@ -46,7 +47,7 @@ function createWorkspace() {
   /** Selected content category, independent of source-file contents.
    * @type {import('vue').Ref<import('../types.js').Navigation>}
    */
-  const nav = ref('task')
+  const nav = ref(isPublic ? 'article' : 'task')
   /** Full-text keyword, retained across file refreshes.
    * @type {import('vue').Ref<string>}
    */
@@ -414,7 +415,7 @@ function createWorkspace() {
       ? (record.done
           ? record.completedAt || ''
           : record.due || '')
-      : record.archivedAt || (record.archivePath ? record.date : '')
+      : record.archivedAt || (isPublic || record.archivePath ? record.date : '')
     /** Snapshot includes eligible drafts; later edits retain their previous successful tags.
      * @type {boolean}
      */
