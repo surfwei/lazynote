@@ -5,6 +5,27 @@ import MarkdownIt from 'markdown-it'
  */
 const markdown = new MarkdownIt({ html: true })
 
+/** A bare task label retains the original Markdown spelling.
+ * @type {RegExp}
+ */
+const bareTaskTag = /^[\p{L}\p{N}_][\p{L}\p{N}_.+-]*$/u
+/** Task label tokens, with JSON-quoted names for labels containing whitespace or punctuation.
+ * @type {RegExp}
+ */
+const taskTagToken = /#([\p{L}\p{N}_][\p{L}\p{N}_.+-]*|"(?:[^"\\\u0000-\u001F]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*")/gu
+/** Only whole tokens in a contiguous line-end suffix are labels.
+ * @type {RegExp}
+ */
+const taskTagSuffix = new RegExp(`(?:[ \\t]+${taskTagToken.source})+[ \\t]*$`, 'u')
+
+/** Render a tag without changing its name when it is imported from another task list.
+ * @param {string} tag Exact nonempty tag name.
+ * @returns {string} Markdown suffix token.
+ */
+export function taskTag(tag) {
+  return `#${bareTaskTag.test(tag) ? tag : JSON.stringify(tag)}`
+}
+
 /** Separate only a first-line, whitespace-delimited suffix of literal task tags.
  * @param {string} raw Authored task span, including any notes and identity.
  * @returns {{content: string; tags: string[]}} Display material without changing source bytes.
@@ -20,17 +41,16 @@ export function taskMaterial(raw) {
     : raw.slice(0, end)
   /** Contiguous literal suffix tokens, including their separator whitespace.
    * @type {RegExpMatchArray|null} */
-  const suffix = first.match(/(?:[ \t]+#[\p{L}\p{N}_][\p{L}\p{N}_.+-]*)+[ \t]*$/u)
+  const suffix = first.match(taskTagSuffix)
   if (!suffix)
     return { content: raw, tags: [] }
   /** Source-ordered unique tags; case remains authored.
    * @type {string[]} */
   const tags = [
-    ...new Set(suffix[0].trim().split(/[ \t]+/).map(/** Remove only the literal tag prefix.
-   * @param {string} tag Whitespace-delimited token.
-   * @returns {string} Authored tag name.
-   */ tag => tag.slice(1),
-    )),
+    ...new Set(Array.from(suffix[0].matchAll(taskTagToken), /** Decode an exact bare or quoted label.
+     * @param {RegExpMatchArray} token Matched source token.
+     * @returns {string} Authored tag name.
+     */ token => token[1].startsWith('"') ? JSON.parse(token[1]) : token[1])),
   ]
   return { content: first.slice(0, suffix.index) + raw.slice(first.length), tags }
 }
