@@ -10,11 +10,12 @@
 
 三种安装渠道：源码使用 Bun 1.4.2+，执行 `bun install --frozen-lockfile`、`bun run build`、`bun link`；npm 发行包同样需要 Bun 1.4.2+，但不需要开发依赖；mise 的 GitHub 发行包是包含运行时与前端的原生可执行文件，不需要另装 Bun。内容和 `.env` 默认属于调用时的当前目录；网页只服务安装包自己的构建产物，不暴露源码或内容目录。
 
-当前仅有本地 Bun-link 源码安装，没有 Git remote、已发布的 npm 包或 GitHub Release；不能直接假定 `npm install -g lazynote` 或 mise 安装已可用。发布与安装的真实前置条件、`github:OWNER/lazynote` 中的 owner 以及配置版本固定规则见[使用指南](docs/usage.md#1-首次安装)。
+npm 包 [`lazynote@1.0.0`](https://www.npmjs.com/package/lazynote) 已发布，并通过 registry 下载、隔离全局安装与 CLI 运行验证。使用 `npm install -g lazynote` 安装，再运行 `lazynote -v` 检查版本；运行仍需 Bun 1.4.2+。GitHub Release 尚未发布，mise 安装仍需真实远程仓库与发行资产；`github:OWNER/lazynote` 中的 owner 和配置版本固定规则见[使用指南](docs/usage.md#1-首次安装)。
 
 - `lazynote init`：补齐待办模板、空链接入口、操作说明 `README.md` 和项目级 `.env` 配置模板；已有文件不覆盖，不调用 AI。
 - `lazynote todo`：校验日期分组清单与行末手写标签（如 `#工作 #菜大王`）、更新索引；完成项及标签成功保存至 `dones/年/月/日.md` 后移除，不调用 AI。
   待办身份使用独占一行的 `[ln:UUID]: #` Markdown 引用定义，前面留空行以在预览中隐藏；`todo` 自动转换已有身份注释并保留原 UUID，网页读取不改写文件。
+  配置 Habitica 凭据后，同一个 `lazynote todo` 也会同步个人待办；未配置时仍只在本地整理。`todo --watch` 可选，前台每轮间隔 60 秒。见 [配置同步](docs/usage.md#可选habitica-个人-to-do-同步)。
 - `lazynote link`：公开元信息、主题标签及文章所需正文全部成功后才保存新收藏并清理入口；教程体系、工具、视频和待识别资源不要求正文。失败报告 `failed`、计入未完成，URL 留在 `links.md`，重新运行即可再试。
 - `lazynote link --retry`：补全已有收藏中未成功的元信息、文章正文和标签，不重复收录或重做成功阶段；失败不覆盖原文件和索引，成功才提交补全结果。
 - `lazynote link --refresh 文件.md`：仅重新获取指定已收藏文章的正文，不调用 AI。替换前保留完整旧文件历史，保留路径、首次归档日期、标签和自定义元数据；失败不改旧正文，正文变化后标签待更新不取消既有收藏。
@@ -23,6 +24,7 @@
 - `lazynote archive`：仅刷新已归档文章的本地正文与标签；不收录新入口、不联网、不依赖模型配置。
 - `lazynote web`：启动只读网页，每次由系统分配可用端口，实际地址以终端输出为准，每次启动可能改变。
   网页直接只读展示 `todos.md` 中格式有效的待办，无需先运行整理命令；无内部标识的待办使用临时阅读身份，不写入索引、不补标识、不归档。完成项持久化与归档仍由 `todo` 命令负责。
+- `lazynote publish <checkout>`：从私有内容根目录的 `publish.txt` 逐项导出已归档博客与收藏到单独的 Git 仓库，不调用 AI、不推送。白名单每行填一个实际路径，例如 `blogs/2026/11/我的文章.md` 或 `links/2026/11/参考资料-稳定标识.md`。博客发布正文，收藏只发布标题、标签和原始网址；仅导出博客引用的、存在于私有根目录 `assets/` 下的受支持位图，不下载外部图片或跟随正文来源链接。使用 `git clone https://github.com/ORG/REPO.git` 克隆单独的公开仓库，按[发布指南](docs/usage.md#公开发布到-github-pages)预览并审查暂存的 `site/` 和 `.github/workflows/pages.yml`，自行提交、推送并将 Pages 来源设为 GitHub Actions。公开仓库及其 Git 历史可被他人读取，不要提交任何私有资料。
 - `lazynote -v` / `lazynote --version`：显示 LazyNote 自身版本，不初始化内容目录。
 - `lazynote update`：仅更新当前安装渠道中的 LazyNote 自身，不更新 Bun、mise、npm 或其他工具；源码链接安装需自行更新源码并重新构建。
 
@@ -55,7 +57,7 @@ bun run check
 
 `.github/workflows/release.yml` 接受版本标签或手工指定已有标签，要求标签严格等于 `v` 加 `package.json` 版本；分别在 macOS arm64、Linux x64 原生 runner 检查和编译，再向当前 workflow 所属仓库上传归档及 `SHA256SUMS`，最后用 npm OIDC 发布。仓库所有者从 workflow 的真实仓库上下文获得，不写死 GitHub 地址。npm 发布前 `prepack` 构建前端；消费者安装仅需生产依赖与 Bun，无运行时 Vite。
 
-运行 workflow 前必须先建立真实远程仓库与版本标签、允许 GitHub Release 写入，并在 npm 为 `lazynote` 配置当前仓库、`release.yml` 和 `npm` environment 对应的 trusted publisher。首次创建包可能需要包所有者先完成 npm 的人工初始化；本项目不会注册账号、上传代码或替你配置发布权限。当前没有实际执行发布，不将 workflow 文件视作发布成功证据。
+运行 workflow 前必须先建立真实远程仓库与版本标签、允许 GitHub Release 写入，并在 npm 为 `lazynote` 配置当前仓库、`release.yml` 和 `npm` environment 对应的 trusted publisher。首次发布也可由包所有者在本地使用已登录的 npm 执行 `npm publish --access public`；`prepack` 会先构建前端。npm 若提示仍在处理或 registry 返回 `0.0.0-stage`，不要将上传成功当作正式版本可安装；检查账号的 Staged Packages 和 `npm stage list lazynote`，有待批准版本时核对内容并批准，再从 registry 安装验证。workflow 文件本身不代表 GitHub Release 或 npm 发布成功。
 
 ## 技术约束
 

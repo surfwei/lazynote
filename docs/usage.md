@@ -4,9 +4,9 @@
 
 ## 1. 首次安装
 
-当前是本地 Bun-link 源码安装：没有 Git remote，npm 上也尚无已发布的 `lazynote` 包，GitHub Release 未发布。下面的 npm／mise 命令是**发行完成后的安装方式**，不是目前已验证可下载的地址；不要猜测仓库所有者。
+npm 包 [`lazynote@1.0.0`](https://www.npmjs.com/package/lazynote) 已发布，已验证从 registry 下载并在隔离全局目录安装、运行 CLI，运行需要 Bun 1.4.2+。也可使用本地 Bun-link 源码安装。GitHub Release 尚未发布，mise 命令仍需先完成发行，不要猜测仓库所有者。
 
-### 源码安装（当前可用）
+### 源码安装
 
 安装 Bun 1.4.2+，确保 `bun` 在 PATH 中。在下载的源码目录执行：
 
@@ -24,7 +24,7 @@ export PATH="$(bun pm bin -g):$PATH"
 
 新终端的 PATH 请自行配置；程序不会改写 shell 配置。前端使用 Bun 原生构建与 Vue 官方组件编译器，无需安装 Vite-plus 或全局 `vp`。更新源码后在原安装目录重新执行 `bun install --frozen-lockfile` 和 `bun run build`；路径未变无需重新 `bun link`，不要移动或删除链接来源。
 
-### npm 发行包（发布后）
+### npm 全局安装
 
 先安装 Bun 1.4.2+ 供命令运行，并准备 npm。npm 只是分发渠道，不替换项目的 Bun 开发流程：
 
@@ -113,6 +113,51 @@ lazynote web
 
 网页只负责阅读：没有新建、编辑、删除或勾选待办的功能。
 
+### 公开发布到 GitHub Pages
+
+公开站点与本机只读网页是两回事。先创建一个单独的公开 GitHub 仓库，再将它克隆到私有内容目录之外；将 `ORG/REPO` 换成你的仓库：
+
+```sh
+git clone https://github.com/ORG/REPO.git "$HOME/Documents/public-notes"
+cd "$HOME/Documents/my-notes"
+```
+
+在私有内容根目录创建 `publish.txt`。每行一个实际存在的归档路径，必须是相对于内容根目录的 `blogs/YYYY/MM/文件名.md` 或 `links/YYYY/MM/文件名.md`；不用 `./`、引号、通配符或绝对路径。空行和以 `#` 开头的注释会忽略。例如：
+
+```text
+# 逐篇检查后才加入白名单
+blogs/2026/11/我的文章.md
+links/2026/11/参考资料-稳定标识.md
+```
+
+```sh
+lazynote publish "$HOME/Documents/public-notes"
+```
+
+命令仅在本地发布仓库生成 `site/` 和 `.github/workflows/pages.yml`，不调用模型、不推送，也不更改 GitHub 设置。博客公开正文；收藏只公开标题、标签和原始网址，不复制收藏正文或原始 HTML。只复制博客正文引用的、位于私有根目录 `assets/` 下的已有 PNG、JPEG、GIF、WebP 或 AVIF 位图，不下载外部图片，也不跟随正文里的来源链接。待办、完成归档、草稿、白名单、工作区索引和密钥不属于导出内容。
+
+公开站沿用本机网页的收藏和博客界面，包括卡片、搜索、标签筛选和分页；没有待办入口。生成数据按原有年月分别写入 `site/blogs/YYYY/MM/index.json` 和 `site/links/YYYY/MM/index.json`，不改动本地 Markdown 目录。博客默认打开站内阅读页，收藏可跳转原文。源码安装修改网页后，先在安装目录运行 `bun run build` 再导出。
+
+先在本机预览。以 `/site/` 为站点前缀，可检查首页、文章、样式与图片是否在项目子路径下正常打开；生成的站内链接和资源地址使用相对路径。
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$HOME/Documents/public-notes"
+# 打开 http://127.0.0.1:8000/site/ ，看完按 Ctrl+C 停止
+```
+
+确认正文、图片、收藏标签和网址都可以公开，并检查暂存的完整变更。只暂存生成的站点与工作流，不要使用 `git add .`：
+
+```sh
+cd "$HOME/Documents/public-notes"
+git add -- site/ .github/workflows/pages.yml
+git diff --cached --name-status
+git diff --cached
+```
+
+审查无误后自行提交，并推送到仓库的默认分支。首次部署时，在 GitHub 仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。工作流仅部署默认分支，可在 **Actions** 中从默认分支手动运行；成功后的站点地址以部署结果为准。
+
+**公开仓库和 Git 历史都可被他人读取。** 在 `publish.txt` 删除一行，或将它清空以撤下全部条目，再导出、提交并推送。这样只会更新当前站点，不会从 Git 历史、已有副本或缓存中抹去旧内容。
+
 ## 4. 待办：todos.md
 
 ```md
@@ -139,6 +184,33 @@ lazynote todo
 - 归档日期是命令检测完成的本地日期。首次收录、截止、完成记录时间分别保留；首次发现即完成时，完成周期为未知。
 - 稳定标识注释由程序维护；跨组移动时带上任务、说明与标识，不复制标识给其他任务。
 - 不调用 AI。详细步骤见 [Todo 使用流程](todo-workflow.md)。
+
+### 可选：Habitica 个人 To-Do 同步
+
+在 Habitica 的账号设置中查找自己的 User ID 和 API Token。先进入要同步的内容目录，再在该目录的 `.env` 中新增以下两行并填入自己的值，或在启动命令的环境中提供这两个变量。密钥只留在本机，不发到聊天或提交 Git。默认情况下，进程环境中的同名变量优先。`LAZYNOTE_ROOT` 只选择内容目录，不改变 `.env` 的查找位置；若从其他目录调用，请显式提供目标工作区对应账号的环境变量，避免误用调用目录中的 Habitica 凭据。
+
+```dotenv
+HABITICA_USER_ID=
+HABITICA_API_TOKEN=
+```
+
+```sh
+lazynote todo
+# 或在本机保持唤醒时前台运行，Ctrl+C 停止：
+lazynote todo --watch
+```
+
+- 未配置 Habitica 时，`todo` 只在本地整理；同时配置两个凭据后，同一个命令还会双向同步，不需要模型。只填一项会报错，避免误以为已同步。`--watch` 立即执行第一轮，每轮结束后等 60 秒，不安装后台服务。关闭终端、停止命令或机器休眠后不会持续同步。
+- 仅处理个人 To-Do，不同步习惯、每日任务、奖励或团队／挑战任务。首次同步两边的未完成任务（包括本地 `#工作`）；过去的完成历史不批量搬运。确认标题、截止日期、补充说明和标签都可以交给 Habitica 后，再运行同步。
+- 两端通过稳定的本地 UUID 和 Habitica ID 关联。同名未关联任务仍是不同任务。标签名称有空格或标点时，Markdown 用 `#"含空格的标签"` 保存；补充说明用两个空格缩进。手机和工作区使用相同的时区，避免截止日期跨天。
+- 任一端明确勾完成，另一端同步完成；LazyNote 按检测完成日归档。同步手机撤销完成时，原待办恢复到清单，已撤销的生成归档条目随之移除；若归档被手工改过，保留原文件并报错。真正的删除不复制，任务消失不推断为完成。
+- 手机在两次同步之间新建并完成的待办，也会通过 Habitica 的近期完成列表补回。长期离线且该列表触及 API 上限时，会提示可能漏掉此前从未关联的完成项；已关联项仍可按 ID 核对。
+- 两端改不同字段会合并；对同一个字段做了不同修改时，命令保留两边并报告本地 UUID。检查后用 `--prefer local` 或 `--prefer habitica` 选择该条待办的冲突字段，不影响其他任务。
+- `.lazynote/habitica.json` 记录任务对应关系和上次同步值，应和私有工作区一起备份，不删除、不提交 Git，也不含 API 令牌。第一次同步对应关系会绑定到当前账号。
+
+```sh
+lazynote todo --resolve 00000000-0000-4000-8000-000000000000 --prefer local
+```
 
 ## 5. 收藏：links.md
 
@@ -328,7 +400,7 @@ const tags: string[] = ['uni-app', '工程规范']
 LAZYNOTE_ROOT=./my-notes
 ```
 
-`LAZYNOTE_ROOT` 控制原文、归档和索引；未设置时使用调用时的当前目录。`.env` 始终从调用目录加载，不随内容根移动。网页和命令须使用同一内容根；配置变化后重启网页。
+`LAZYNOTE_ROOT` 控制原文、归档和索引；未设置时使用调用时的当前目录。`.env` 默认从调用目录加载，不随内容根移动；这也适用于 [Habitica 同步凭据](#可选habitica-个人-to-do-同步)。网页和命令须使用同一内容根；配置变化后重启网页。
 
 - 备份整个内容目录，尤其是 `.lazynote/`；它不是可以随意删除的构建缓存。
 - 本地内容是明文文件；Git 默认忽略项目默认目录中的原文、归档、索引和密钥。自定义内容目录如果放进其他 Git 仓库，需要自行配置忽略规则。
