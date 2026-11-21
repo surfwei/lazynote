@@ -11,6 +11,7 @@ const legacyWorkflowDigests = new Set([
   '98df426416d5e69db2ffbb447cc0c160e6068748ceeddee6cabf9e23838c7ae3',
   '40c04c45129bd37ac5bbc7638edcfa526bf208e5f7e957a2e6563cb3b38d2f34',
   'f1d9c9e8db69aef3eb512fd2c182ed3b50e64ee2de26a716bb61d96fe36aac19',
+  '69b76652e0952ff23c5adaad182949d1b48c966e2f6e743368396fe6a56cca1c',
 ])
 
 /** Assemble a Pages artifact on the runner using only validated public files.
@@ -67,11 +68,12 @@ jobs:
               if not stat.S_ISDIR(path.lstat().st_mode):
                   raise SystemExit(f'Expected real directory: {str(path)!r}')
 
-          def require_file(path):
+          def require_file(path, include=True):
               info = path.lstat()
               if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                   raise SystemExit(f'Expected regular, unlinked file: {str(path)!r}')
-              files.append(path)
+              if include:
+                  files.append(path)
 
           root = Path('.')
           required = {'workspace.json', '.lazynote-site'}
@@ -100,8 +102,12 @@ jobs:
                           if not re.fullmatch(r'0[1-9]|1[0-2]', month.name):
                               raise SystemExit(f'Unexpected archive month: {str(month)!r}')
                           require_directory(month)
-                          if {child.name for child in month.iterdir()} != {'index.json'}:
-                              raise SystemExit(f'Expected only index.json in {str(month)!r}')
+                          for child in month.iterdir():
+                              if child.name == 'index.json':
+                                  continue
+                              if path.name != 'blogs' or child.suffix != '.md':
+                                  raise SystemExit(f'Unexpected archive file: {str(child)!r}')
+                              require_file(child, include=False)
                           index = month / 'index.json'
                           require_file(index)
                           records = json.loads(index.read_text(encoding='utf-8'))

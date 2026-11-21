@@ -134,11 +134,11 @@ links/2026/11/参考资料-稳定标识.md
 lazynote publish "$HOME/Documents/public-notes"
 ```
 
-导出只生成公开数据、被选中博客引用的图片和 `.github/workflows/pages.yml`，不调用模型、不推送，也不更改 GitHub 设置。博客公开正文；收藏只公开标题、标签和原文网址。待办、完成记录、草稿、白名单、工作区索引和密钥不属于导出内容。
+导出会将选中博客的原始 `.md` 按原路径、原字节复制到发布仓库，并生成公开网页数据、博客引用的图片和 `.github/workflows/pages.yml`；不调用模型、不推送，也不更改 GitHub 设置。收藏只导出标题、标签和原文网址，不复制收藏 Markdown。待办、完成记录、草稿、白名单、工作区索引和密钥不属于导出内容。
 
-公开数据按原年月写入 `blogs/YYYY/MM/index.json` 和 `links/YYYY/MM/index.json`，由 `workspace.json` 索引；本地原始 Markdown 不改动。GitHub Actions 从固定版本的 LazyNote 源码构建博客与收藏界面，将验证过的公开数据和网页一起部署。无需本地生成或提交 `site/`、`index.html` 或前端构建资源。
+公开网页数据按原年月写入 `blogs/YYYY/MM/index.json` 和 `links/YYYY/MM/index.json`，由 `workspace.json` 索引。GitHub Actions 构建界面并部署公开网页数据，原始 `.md` 只保留在 GitHub 仓库，方便直接查阅。无需本地生成或提交 `site/`、`index.html` 或前端构建资源。
 
-确认正文、图片、收藏标签和网址都可以公开，并检查暂存的完整变更。仅在独立的发布检出目录暂存，不要从原始工作区执行 `git add .`：
+选中博客的 Markdown 源文件及其元数据、注释都可在公开仓库阅读。确认整份原文、图片、收藏标签和网址都能公开，并检查暂存的完整变更。仅在独立的发布检出目录暂存，不要从原始工作区执行 `git add .`：
 
 ```sh
 cd "$HOME/Documents/public-notes"

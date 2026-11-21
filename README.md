@@ -24,7 +24,7 @@ npm 包 [`lazynote@1.0.0`](https://www.npmjs.com/package/lazynote) 已发布，�
 - `lazynote archive`：仅刷新已归档文章的本地正文与标签；不收录新入口、不联网、不依赖模型配置。
 - `lazynote web`：启动只读网页，每次由系统分配可用端口，实际地址以终端输出为准，每次启动可能改变。
   网页直接只读展示 `todos.md` 中格式有效的待办，无需先运行整理命令；无内部标识的待办使用临时阅读身份，不写入索引、不补标识、不归档。完成项持久化与归档仍由 `todo` 命令负责。
-- `lazynote publish <checkout>`：按私有工作区的 `publish.txt` 导出公开数据和博客引用的本地图片到独立发布检出，不调用 AI、不推送。博客发布正文，收藏只发布标题、标签和原始网址。按[发布指南](docs/usage.md#公开发布到-github-pages)审查数据后提交，GitHub Actions 构建并部署网页；不要提交 `site/` 或私有资料。
+- `lazynote publish <checkout>`：按私有工作区的 `publish.txt` 导出博客原始 Markdown、公开网页数据和博客引用的本地图片到独立发布检出，不调用 AI、不推送。收藏只发布标题、标签和原始网址。按[发布指南](docs/usage.md#公开发布到-github-pages)审查整份博客原文后提交；GitHub Actions 构建并部署网页，不部署 Markdown 源文件。
 - `lazynote -v` / `lazynote --version`：显示 LazyNote 自身版本，不初始化内容目录。
 - `lazynote update`：仅更新当前安装渠道中的 LazyNote 自身，不更新 Bun、mise、npm 或其他工具；源码链接安装需自行更新源码并重新构建。
 

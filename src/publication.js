@@ -8,7 +8,7 @@ import { renderPublicContent } from './publication-html.js'
 import { ensurePagesWorkflow } from './publication-pages.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
-/** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string}} Article */
+/** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer}} Article */
 /** @typedef {{id:string,title:string,tags:string[],url:string,path:string}} Bookmark */
 
 /** Only archived article and bookmark paths are selectable, never arbitrary workspace files.
@@ -126,11 +126,15 @@ async function selectEntries(workspace) {
    * @type {[string,number]}
    */ const [path, line] of selected) {
     try {
-      /** Only an explicitly selected archive is read.
+      /** Original archive bytes; selected blog sources are exported without rewriting.
+       * @type {Buffer}
+       */
+      const original = await readFile(await checkedFile(workspace, path))
+      /** Decode for validation and rendering, separately from the published source.
        * @type {string}
        */
-      const raw = await readFile(await checkedFile(workspace, path), 'utf8')
-      /** Archive front matter, excluded from all generated documents.
+      const raw = original.toString('utf8')
+      /** Archive front matter, projected separately for the website.
        * @type {RegExpMatchArray|null}
        */
       const header = frontMatter.exec(raw)
@@ -182,6 +186,7 @@ async function selectEntries(workspace) {
           date: meta.date,
           tags: meta.tags,
           path,
+          original,
           body: originalMetadata && isMap(parseDocument(originalMetadata[1]).contents) ? body[1].slice(originalMetadata[0].length) : body[1],
         })
       }
@@ -248,7 +253,7 @@ async function checkTree(directory, levels) {
    * @type {import('node:fs').Dirent}
    */ const entry of await readdir(directory, { withFileTypes: true })) {
     if (!levels[0].test(entry.name) || (levels.length > 1 ? !entry.isDirectory() : !entry.isFile()))
-      throw new Error('site/ 中有非 LazyNote 生成文件，不覆盖')
+      throw new Error('发布目录中有非 LazyNote 生成文件，不覆盖')
     if (levels.length > 1)
       await checkTree(join(directory, entry.name), levels.slice(1))
   }
@@ -257,9 +262,10 @@ async function checkTree(directory, levels) {
 /** Reject unrelated content in the managed public directory.
  * @param {string} site Previously generated site.
  * @param {import('node:fs').Dirent[]} entries Immediate children.
+ * @param {boolean} [blogSources] Allow exported Markdown only in the current checkout layout.
  * @returns {Promise<void>} Only permits the public tree.
  */
-async function checkWorkspaceSite(site, entries) {
+async function checkWorkspaceSite(site, entries, blogSources = false) {
   for (/** Existing output child.
    * @type {import('node:fs').Dirent}
    */ const entry of entries) {
@@ -272,7 +278,11 @@ async function checkWorkspaceSite(site, entries) {
      */
     const levels = entry.name === 'assets' ? [new RegExp(`${bundleAsset.source}|${rasterAsset.source}`)]
       : entry.name === 'vendor' ? [/^CARBON-LICENSE$/]
-        : ['blogs', 'links'].includes(entry.name) ? [/^\d{4}$/, /^(?:0[1-9]|1[0-2])$/, /^index\.json$/] : []
+        : ['blogs', 'links'].includes(entry.name) ? [
+            /^\d{4}$/,
+            /^(?:0[1-9]|1[0-2])$/,
+            blogSources && entry.name === 'blogs' ? /^(?:index\.json|[^/\\\u0000-\u001f]+\.md)$/u : /^index\.json$/,
+          ] : []
     if (!levels.length)
       throw new Error('site/ 中有非 LazyNote 生成文件，不覆盖')
     await checkTree(join(site, entry.name), levels)
@@ -361,7 +371,7 @@ async function previousOutput(destination) {
    */
   const legacy = await ownedSite(join(destination, 'site'))
   if (owner?.isFile() && await readFile(join(destination, owner.name), 'utf8') === workspaceMarker) {
-    await checkWorkspaceSite(destination, old)
+    await checkWorkspaceSite(destination, old, true)
   }
   else if (old.length && !(legacy && old.length === 1 && old[0].name === 'index.html' && old[0].isFile()
     && (await readFile(join(destination, 'index.html'), 'utf8')).includes('<meta name="lazynote-content" content="site">'))) {
@@ -542,6 +552,10 @@ export async function publishSite(workspace, checkout) {
         await mkdir(join(next, posix.dirname(path)), { recursive: true })
         await writeFile(join(next, path), `${JSON.stringify(records)}\n`)
       }
+      for (/** Selected blog archive beside its monthly index.
+       * @type {Article}
+       */ const { path, original } of articles)
+        await writeFile(join(next, path), original)
       await writeFile(join(next, 'workspace.json'), `${JSON.stringify({ months: [...months.keys()] })}\n`)
       await ensurePagesWorkflow(destination)
       await mkdir(backup)
