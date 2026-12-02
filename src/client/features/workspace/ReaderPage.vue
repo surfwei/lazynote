@@ -166,7 +166,7 @@ onBeforeUnmount(dispose)
   <article class="reader-page" aria-labelledby="reader-title" :aria-busy="store.loading || pending">
     <header class="reader-toolbar">
       <button class="text-button" @click="backToList">
-        返回列表
+        <BaseIcon name="previous" />返回列表
       </button>
       <span>{{ store.selected ? kinds[store.selected.kind].label : '原文阅读' }} · 只读</span>
       <button class="icon-button" :disabled="store.loading" aria-label="刷新当前阅读内容" @click="store.refresh">
@@ -205,6 +205,7 @@ onBeforeUnmount(dispose)
             <span v-for="label in recordMetadata(store.selected, store.zone, store.today)" :key="label">{{ label }}</span>
           </template>
           <template v-if="!isPublic">
+            <span v-if="store.selected.kind === 'article' && !store.selected.archivePath">草稿</span>
             <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
             <span v-if="store.selected.kind !== 'task' && store.selected.tagStatus === 'tagged'">已打标签</span>
             <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
@@ -231,11 +232,11 @@ onBeforeUnmount(dispose)
         <p v-if="!store.selected.sourceAvailable && store.selected.kind !== 'link' && (store.selected.kind !== 'task' || !store.selected.archivePath)" class="notice">
           {{ store.selected.archivePath ? "入口内容已归档，显示保留的原文。" : "源文件不可用，显示保留的原文。" }}
         </p>
-        <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint">
-          草稿 · 使用 <code>{{ archiveCommand(store.selected) }}</code> 归档；归档后从根目录移除原稿。
-        </p>
-        <p v-if="store.selected.kind === 'article' && store.selected.tagStatus === 'pending'" class="reader-hint">
-          生成标签：<code>lazynote tag {{ quotePath(store.selected.archivePath || store.selected.source) }}</code>
+        <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint reader-note">
+          归档：<code>{{ archiveCommand(store.selected) }}</code>。成功后从根目录移除原稿。
+          <template v-if="store.selected.tagStatus === 'pending'">
+            生成标签：<code>lazynote tag {{ quotePath(store.selected.source) }}</code>。
+          </template>
         </p>
         <div v-if="store.selected.kind !== 'link' && store.selected.tagStatus === 'error'" class="notice notice-error">
           <span>打标签失败：{{ store.selected.tagError || "请检查模型配置" }}。
@@ -245,9 +246,6 @@ onBeforeUnmount(dispose)
         <div v-if="store.selected.archiveStatus === 'error'" class="notice notice-error">
           <span>归档失败：{{ store.selected.archiveError || "请检查归档路径" }} · <code>{{ archiveCommand(store.selected) }}</code> 重试</span>
         </div>
-        <p v-else-if="store.selected.archivePath && store.selected.kind === 'article'" class="reader-hint">
-          编辑本地归档后运行 <code>lazynote archive</code> 刷新；网页只读，不会自动归档。
-        </p>
         <section v-if="store.selected.kind === 'task' && taskNotes.trim()" class="task-notes" aria-label="补充说明">
           <h2>补充说明</h2>
           <MarkdownContent :content="taskNotes" />
@@ -303,6 +301,14 @@ onBeforeUnmount(dispose)
               </div>
             </dl>
             <p v-if="store.selected.kind === 'task'" class="reader-hint">{{ recordMetadata(store.selected, store.zone, store.today).join(' · ') }}</p>
+            <template v-if="store.selected.kind === 'article' && store.selected.archivePath">
+              <p v-if="store.selected.tagStatus === 'pending'" class="reader-hint">
+                生成标签：<code>lazynote tag {{ quotePath(store.selected.archivePath) }}</code>。
+              </p>
+              <p class="reader-hint">
+                编辑本地归档后运行 <code>lazynote archive</code> 刷新；网页只读，不会自动归档。
+              </p>
+            </template>
             <template v-if="store.selected.kind === 'link'">
               <p v-if="store.selected.metadataStatus !== 'saved'" class="reader-hint">
                 元信息未获取：{{ store.selected.metadataError || "网页未提供可用元信息" }}。运行 <code>lazynote link --retry</code> 重试。
