@@ -162,14 +162,14 @@ onBeforeUnmount(dispose)
 </template>
 
 <style scoped>
-.filter-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; border-bottom: 1px solid var(--rule); padding: 0 8px; font-size: 14px; text-align: left; }
+.filter-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; border-bottom: 1px solid var(--rule); padding: 0 8px; background: var(--paper); font-size: 14px; text-align: left; }
 .filter-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.filter-select-trigger[aria-expanded="true"] { border-color: #94ad91; }
+.filter-select-trigger[aria-expanded="true"] { border-color: var(--accent-rule); }
 .filter-select-chevron { flex: none; color: var(--muted); }
-.filter-select-panel { position: fixed; inset: auto; margin: 0; padding: 5px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--rule); border-radius: 8px; background: #fff; color: #202321; font: inherit; box-shadow: 0 8px 26px #20232112; }
+.filter-select-panel { position: fixed; inset: auto; margin: 0; padding: 5px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); color: var(--ink); font: inherit; box-shadow: 0 8px 26px #24232120; }
 .filter-select-panel button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 8px 10px; border-radius: 5px; text-align: left; font-size: 14px; }
 .filter-select-panel button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.filter-select-panel button[aria-selected="true"] { color: #294b33; background: #e5eee2; }
-.filter-select-panel button:hover { background: #edf1ec; }
-.filter-select-panel button:focus-visible { outline: 2px solid #596a5c; outline-offset: -2px; }
+.filter-select-panel button:hover { background: var(--paper-inset); }
+.filter-select-panel button[aria-selected="true"] { color: var(--accent-hover); background: var(--accent-wash); }
+.filter-select-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 </style>

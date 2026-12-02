@@ -534,16 +534,16 @@ onBeforeUnmount(removeListeners)
 </template>
 
 <style scoped>
-.range-trigger { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 32px; padding: 4px 9px; border: 1px solid var(--rule); border-radius: 4px; font-size: 15px; background: #fff; }
+.range-trigger { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 32px; padding: 4px 9px; border: 1px solid var(--rule); border-radius: 4px; font-size: 15px; background: var(--paper); }
 .range-trigger i { flex: none; color: var(--muted); }
 .range-trigger span { min-width: 0; }
-.range-panel { box-sizing: border-box; position: fixed; inset: auto; margin: 0; width: min(304px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 12px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; color: #202321; font: inherit; box-shadow: 0 8px 26px #20232112; }
+.range-panel { box-sizing: border-box; position: fixed; inset: auto; margin: 0; width: min(304px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); color: var(--ink); font: inherit; box-shadow: 0 8px 26px #24232120; }
 .range-heading { display: flex; align-items: center; justify-content: space-between; }
 .range-heading .period-title { width: auto; min-height: 30px; padding: 2px 6px; font-size: 16px; font-weight: 500; }
 .period-titles { display: flex; align-items: center; gap: 2px; }
 .period-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 6px 0 12px; }
 .period-grid button { min-height: 40px; border-radius: 4px; font-size: 15px; }
-.period-grid button[aria-pressed="true"] { background: #596a5c; color: #fff; }
+.period-grid button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .period-grid button:disabled { cursor: not-allowed; }
 .range-heading button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 4px; font-size: 25px; }
 .range-status { margin: 6px 0 10px; color: var(--muted); text-align: center; font-size: 14px; }
@@ -552,15 +552,15 @@ onBeforeUnmount(removeListeners)
 .range-grid { gap: 4px 0; }
 .range-grid button { box-sizing: border-box; min-width: 0; height: 34px; margin: 0; padding: 0; border: 0; border-radius: 0; font-size: 15px; background: transparent; }
 .range-grid button.outside { color: var(--muted); }
-.range-grid button.today { box-shadow: inset 0 0 0 1px #a6b0a5; }
-.range-grid button.included { color: #354b3b; background: #e4ebe2; }
+.range-grid button.today { box-shadow: inset 0 0 0 1px var(--accent-rule); }
+.range-grid button.included { color: var(--accent-hover); background: var(--accent-wash); }
 .range-grid button.included:nth-child(7n + 1), .range-grid button.range-start { border-top-left-radius: 5px; border-bottom-left-radius: 5px; }
 .range-grid button.included:nth-child(7n), .range-grid button.range-end { border-top-right-radius: 5px; border-bottom-right-radius: 5px; }
-.range-grid button.range-start, .range-grid button.range-end { background: #596a5c; color: #fff; box-shadow: none; }
-.range-panel button:hover { background: #edf1ec; color: #202321; }
-.range-grid button.included:hover { background: #d6e1d3; }
-.range-grid button.range-start:hover, .range-grid button.range-end:hover { background: #4c5e50; color: #fff; }
-.range-panel button:focus-visible { outline: 2px solid #596a5c; outline-offset: -2px; }
+.range-grid button.range-start, .range-grid button.range-end { background: var(--accent); color: #fff; box-shadow: none; }
+.range-panel button:hover:not(:disabled) { background: var(--paper-inset); color: var(--ink); }
+.range-grid button.included:hover { background: var(--accent-wash); color: var(--accent-hover); }
+.range-grid button.range-start:hover, .range-grid button.range-end:hover { background: var(--accent-hover); color: #fff; }
+.range-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .range-grid button.range-start:focus-visible, .range-grid button.range-end:focus-visible { outline-color: #fff; outline-offset: -3px; }
 .range-footer { display: flex; justify-content: space-between; padding-top: 9px; margin-top: 9px; border-top: 1px solid var(--rule); }
 .range-footer button { padding: 4px 8px; border-radius: 3px; font-size: 15px; }
