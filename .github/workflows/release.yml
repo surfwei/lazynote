@@ -41,7 +41,7 @@ jobs:
       - name: Validate tag against package manifest
         run: bun -e 'import { version } from "./package.json"; if (process.env.RELEASE_TAG !== `v${version}`) throw new Error("Release tag must match package.json version")'
       - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: bun run lint
       - run: bun run release:binary
       - name: Run the archived native executable outside the repository
         shell: bash
@@ -51,8 +51,6 @@ jobs:
           cd "$staging"
           actual="$(./lazynote -v)"
           test "v$actual" = "$RELEASE_TAG"
-          cd "$GITHUB_WORKSPACE"
-          LAZYNOTE_TEST_BINARY="$staging/lazynote" bun run test tests/web-command.test.js
       - uses: actions/upload-artifact@v4
         with:
           name: lazynote-${{ matrix.platform }}

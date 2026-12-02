@@ -47,15 +47,15 @@ npm 包 [`lazynote@1.0.0`](https://www.npmjs.com/package/lazynote) 已发布，�
 bun run check
 ```
 
-该命令依次执行 ESLint（保留 JSDoc 校验）、Bun 原生前端构建与独立 Vitest 测试。网页集成测试使用真实构建产物；单独运行测试前先执行 `bun run build`。CI 使用相同命令。项目源码、组件和测试均为 JavaScript；没有 TypeScript 编译步骤。
+该命令执行 ESLint（含 JSDoc 校验）和 Bun 原生前端构建。CI 使用相同命令，不自动运行测试。项目没有 TypeScript 编译步骤。
 
-可分别运行 `bun run test` 与 `bun run build`。测试由独立 Vitest 执行；`bun test` 是另一套测试运行器，不用于本项目。Vite 只供测试器使用，不再承担前端构建；无需 Vite-plus、Tailwind、UnoCSS 或全量图标包。
+需要时可手动运行 `bun run test`；网页测试使用真实构建产物，先执行 `bun run build`。Vite 只供 Vitest 使用，不承担前端构建。
 
 ## 发行
 
 `bun run release:binary` 先构建前端，再使用 [Bun 独立可执行文件编译器](https://bun.sh/docs/compiler/executables#embed-directories)（`compile.assets` 等价于 `--asset dist`）嵌入完整只读前端。正文解析不再依赖 jsdom 的浏览器模拟环境、样式表或同步 XHR worker，因此不再修改第三方源码来嵌入这些资源。原生执行文件、按主机系统与架构命名的 `.tar.gz` 和对应 `.sha256` 输出到 `release/`。该目录不是内容目录，也不会进入 npm 包。
 
-`.github/workflows/release.yml` 接受版本标签或手工指定已有标签，要求标签严格等于 `v` 加 `package.json` 版本；分别在 macOS arm64、Linux x64 原生 runner 检查和编译，再向当前 workflow 所属仓库上传归档及 `SHA256SUMS`，最后用 npm OIDC 发布。仓库所有者从 workflow 的真实仓库上下文获得，不写死 GitHub 地址。npm 发布前 `prepack` 构建前端；消费者安装仅需生产依赖与 Bun，无运行时 Vite。
+`.github/workflows/release.yml` 接受版本标签或手工指定已有标签，要求标签严格等于 `v` 加 `package.json` 版本；在 macOS arm64、Linux x64 分别执行 ESLint、编译并核对归档中的可执行文件版本，不运行测试套件。流程向当前 workflow 所属仓库上传归档及 `SHA256SUMS`，最后用 npm OIDC 发布。仓库所有者从 workflow 的真实仓库上下文获得，不写死 GitHub 地址。npm 发布前 `prepack` 构建前端；消费者安装仅需生产依赖与 Bun，无运行时 Vite。
 
 运行 workflow 前必须先建立真实远程仓库与版本标签、允许 GitHub Release 写入，并在 npm 为 `lazynote` 配置当前仓库、`release.yml` 和 `npm` environment 对应的 trusted publisher。首次发布也可由包所有者在本地使用已登录的 npm 执行 `npm publish --access public`；`prepack` 会先构建前端。npm 若提示仍在处理或 registry 返回 `0.0.0-stage`，不要将上传成功当作正式版本可安装；检查账号的 Staged Packages 和 `npm stage list lazynote`，有待批准版本时核对内容并批准，再从 registry 安装验证。workflow 文件本身不代表 GitHub Release 或 npm 发布成功。
 

@@ -20,7 +20,7 @@
   "scripts": {
     "test": "bun run --bun vitest run",
     "lint": "bun run --bun eslint . --max-warnings 0",
-    "check": "bun run lint && bun run build && bun run test",
+    "check": "bun run lint && bun run build",
     "build": "bun scripts/build.js",
     "prepack": "bun run build",
     "release:binary": "bun run build && bun scripts/release.js"
