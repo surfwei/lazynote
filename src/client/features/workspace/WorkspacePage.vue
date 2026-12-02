@@ -23,36 +23,24 @@ const store = useWorkspace()
  */
 const route = useRoute()
 watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
-/** Top-level category navigation stays above the content filters.
+/** The side index shows only categories available in the active workspace.
  * @type {import('../../types.js').Navigation[]}
  */
 const navigation = isPublic ? ['article', 'link'] : ['task', 'link', 'article']
-/** Attach to App's main scroll element; only the filter sidebar scrolls independently.
+/** Attach to App's shared list and reader scroll element.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
 const root = ref(null)
-/** Measure the result column itself, excluding the linked filter sidebar.
- * @type {import('vue').Ref<HTMLElement|null>}
- */
-const content = ref(null)
-/** The parent owns the sticky filter scrollport passed to its filter component.
+/** Desktop sidebar also owns the linked category filters' scroll position.
  * @type {import('vue').Ref<HTMLElement|null>} */
 const sidebar = ref(null)
 /** Restore keyboard context to the result count after explicit pagination.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
 const heading = ref(null)
-/** Responsive grid column count follows the measured available width.
- * @type {import('vue').Ref<number>}
- */
-const columns = ref(3)
 /** Share one container-width decision with the filter component and page layout.
  * @type {import('vue').Ref<boolean>} */
 const narrow = ref(false)
-/** Bound the sticky sidebar to the actual layout-owned scroll viewport.
- * @type {import('vue').Ref<number>}
- */
-const filterHeight = ref(600)
 /** Show the floating return control only after meaningful scrolling.
  * @type {import('vue').Ref<boolean>}
  */
@@ -131,16 +119,11 @@ function updateRange() {
   frame = 0
   showTop.value = (root.value?.scrollTop || 0) > 600
 }
-/** Measure actual content width for the bounded card grid.
+/** Match the filter disclosure to the width available inside the app shell.
  * @returns {void}
  */
 function measure() {
   narrow.value = (root.value?.clientWidth || window.innerWidth) <= 900
-  filterHeight.value = Math.min(440, Math.max(0, (root.value?.clientHeight || 624) * 0.55))
-  columns.value = Math.max(
-    1,
-    Math.min(4, Math.floor(((content.value?.clientWidth || 1000) + 20) / 340)),
-  )
   scheduleScroll()
 }
 /** Attach layout resources, then read files without modifying the current scroll position.
@@ -152,8 +135,6 @@ async function mount() {
   root.value = document.querySelector('[data-scroll-root]')
   observer = new ResizeObserver(measure)
   observer.observe(root.value)
-  if (content.value)
-    observer.observe(content.value)
   measure()
   void store.refresh()
 }
@@ -190,8 +171,11 @@ onBeforeRouteUpdate(store.cancel)
 </script>
 
 <template>
-  <div class="workspace-content" :class="{ 'workspace-content--linked': store.nav !== 'task', 'workspace-content--narrow': store.nav !== 'task' && narrow }" :style="{ '--columns': columns, '--filter-height': `${filterHeight}px` }">
-    <div class="workspace-controls">
+  <div class="workspace-content" :class="{ 'workspace-content--narrow': narrow }">
+    <aside ref="sidebar" class="workspace-sidebar" aria-label="分类与筛选">
+      <h2 class="workspace-side-title">
+        分类
+      </h2>
       <nav class="content-tabs" aria-label="内容类型">
         <RouterLink
           v-for="key in navigation"
@@ -200,47 +184,34 @@ onBeforeRouteUpdate(store.cancel)
           active-class="active"
           :aria-current="store.nav === key ? 'page' : undefined"
         >
+          <i class="record-icon" :class="kinds[key].icon" aria-hidden="true" />
           {{ kinds[key].label }}
         </RouterLink>
       </nav>
-      <template v-if="store.nav === 'task'">
-      <div class="search-toolbar">
-        <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索…"></label>
-        <FilterSelect :model-value="store.selectedTags[0] || ''" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" @update:model-value="store.applyTag" />
-      </div>
-      <div class="date-filters">
-        <span>{{ store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期' }}</span>
-        <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-      </div>
-      <fieldset class="task-filters">
-        <legend class="sr-only">
-          待办完成状态筛选
-        </legend>
-        <label :class="{ active: store.taskFilter === 'open' }"><input
-          v-model="store.taskFilter"
-          type="radio"
-          name="task-filter"
-          value="open"
-        >未完成</label>
-        <label :class="{ active: store.taskFilter === 'done' }"><input
-          v-model="store.taskFilter"
-          type="radio"
-          name="task-filter"
-          value="done"
-        >已完成</label>
-        <label :class="{ active: store.taskFilter === 'all' }"><input
-          v-model="store.taskFilter"
-          type="radio"
-          name="task-filter"
-          value="all"
-        >全部</label>
-      </fieldset>
-      </template>
-    </div>
-    <section v-if="store.nav !== 'task'" ref="sidebar" class="workspace-filter-bar" aria-label="文章筛选">
-      <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
+      <section v-if="store.nav === 'task'" class="workspace-task-filters" aria-label="待办筛选">
+        <h2 class="workspace-side-title">
+          筛选
+        </h2>
+        <div class="search-toolbar">
+          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索待办…"></label>
+          <FilterSelect :model-value="store.selectedTags[0] || ''" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" @update:model-value="store.applyTag" />
+        </div>
+        <div class="date-filters">
+          <span>{{ store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期' }}</span>
+          <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
+        </div>
+        <fieldset class="task-filters">
+          <legend class="sr-only">
+            待办完成状态筛选
+          </legend>
+          <label :class="{ active: store.taskFilter === 'open' }"><input v-model="store.taskFilter" type="radio" name="task-filter" value="open">未完成</label>
+          <label :class="{ active: store.taskFilter === 'done' }"><input v-model="store.taskFilter" type="radio" name="task-filter" value="done">已完成</label>
+          <label :class="{ active: store.taskFilter === 'all' }"><input v-model="store.taskFilter" type="radio" name="task-filter" value="all">全部</label>
+        </fieldset>
+      </section>
+      <ArticleFilters v-else :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
         <template #search>
-          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="store.nav === 'link' && isPublic ? '搜索收藏…' : '搜索文章…'"></label>
+          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="store.nav === 'link' ? '搜索收藏…' : '搜索文章…'"></label>
         </template>
         <div class="linked-filters">
           <div v-if="!isPublic || store.nav === 'article'" class="date-filters" role="group" :aria-label="isPublic ? '日期' : '归档日期'">
@@ -248,25 +219,49 @@ onBeforeRouteUpdate(store.cancel)
             <span v-if="!isPublic && store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
           </div>
           <FilterSelect v-if="!isPublic && store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
-          <fieldset v-if="!isPublic && store.nav === 'article'" class="task-filters blog-filters">
-            <legend>博客归档状态</legend>
+          <fieldset v-if="!isPublic && store.nav === 'article'" class="task-filters">
+            <legend class="sr-only">博客归档状态</legend>
             <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
             <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
             <label :class="{ active: store.blogFilter === 'archived' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="archived">已归档</label>
           </fieldset>
         </div>
       </ArticleFilters>
-    </section>
-    <div ref="content" class="workspace-results">
-      <div ref="heading" class="collection-heading" tabindex="-1">
-        <span role="status">{{ store.snapshot ? `${store.filtered.length} 条 · 每页 24 条` : "" }}</span><button
-          v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
-          class="text-button"
-          @click="store.clearFilters"
-        >
-          清除筛选
-        </button>
-      </div>
+    </aside>
+    <div class="workspace-results">
+      <header ref="heading" class="collection-heading" tabindex="-1">
+        <div class="collection-intro">
+          <h1>{{ kinds[store.nav].label }}</h1>
+          <span v-if="store.snapshot" role="status">{{ store.filtered.length }} 条 · 每页 24 条</span>
+          <p v-if="!isPublic" class="workflow-note">
+            <template v-if="store.nav === 'task'">
+              在 <code>todos.md</code> 记录或勾选待办。整理与归档：<code>lazynote todo</code>
+            </template>
+            <template v-else-if="store.nav === 'link'">
+              在 <code>links.md</code> 每行写一个网址。收藏：<code>lazynote link</code>
+            </template>
+            <template v-else>
+              预览草稿：<code>lazynote tag 文件.md</code> · 归档：<code>lazynote blog 文件.md</code>
+            </template>
+          </p>
+        </div>
+        <div class="collection-actions">
+          <button
+            v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
+            class="text-button"
+            @click="store.clearFilters"
+          >
+            清除筛选
+          </button>
+          <WorkspacePagination
+            v-if="store.snapshot && store.pageCount > 1"
+            class="workspace-pagination--top"
+            :page="store.page"
+            :page-count="store.pageCount"
+            @change="changePage"
+          />
+        </div>
+      </header>
       <div v-if="store.error" class="notice notice-error" role="alert">
         <span>{{ store.snapshot ? "刷新失败，保留上次内容。" : "读取失败。" }} {{ store.error }}</span><button class="text-button" @click="store.retry">
           重试
@@ -286,12 +281,6 @@ onBeforeRouteUpdate(store.cancel)
           </button>
         </template>
       </div>
-    <WorkspacePagination
-      v-if="store.snapshot && store.pageCount > 1"
-      :page="store.page"
-      :page-count="store.pageCount"
-      @change="changePage"
-    />
     <section
       v-if="!store.snapshot && store.loading"
       class="skeleton-grid"
@@ -308,31 +297,21 @@ onBeforeRouteUpdate(store.cancel)
       </article>
     </section>
     <section v-else-if="!store.snapshot" class="results-empty">
-      <h1>尚未读取</h1>
+      <h2>尚未读取</h2>
       <button class="button" @click="store.refresh">
         重新读取
       </button>
     </section>
     <section v-else-if="!store.records.length" class="results-empty">
-      <h1>{{ isPublic ? '还没有公开内容' : '还没有记录' }}</h1>
-      <p v-if="!isPublic">在 todos.md 记录待办后刷新即可查看，运行 lazynote todo 持久化和归档；在 links.md 写入网址后运行 lazynote link。博客使用 lazynote tag 文件.md 生成标签并显示草稿，使用 lazynote blog 文件.md 归档。</p>
+      <h2>{{ isPublic ? '还没有公开内容' : '还没有记录' }}</h2>
     </section>
     <section v-else-if="!store.filtered.length" class="results-empty">
-      <h1>没有匹配内容</h1>
+      <h2>没有匹配内容</h2>
       <button class="text-button" @click="store.clearFilters">
         清除筛选
       </button><button v-if="store.nav === 'task'" class="text-button" @click="store.taskFilter = 'all'">
         查看全部状态
       </button>
-      <p v-if="store.nav === 'task'">
-        在 <code>todos.md</code> 的日期或“待安排”标题下记录任务，保存后刷新即可查看；运行 <code>lazynote todo</code> 持久化索引并归档完成项。
-      </p>
-      <p v-if="!isPublic && store.nav === 'link'">
-        在 <code>links.md</code> 每行写一个 HTTP(S) 网址，然后运行 <code>lazynote link</code> 收藏。
-      </p>
-      <p v-if="!isPublic && store.nav === 'article'">
-        根目录博客须先执行 <code>lazynote tag 文件.md</code> 才会显示草稿；归档使用 <code>lazynote blog 文件.md</code>。
-      </p>
       <button v-if="!isPublic && store.nav === 'article'" class="text-button" @click="store.blogFilter = 'all'">
         查看全部归档状态
       </button>
@@ -373,15 +352,30 @@ onBeforeRouteUpdate(store.cancel)
 
 <style scoped>
 .workspace-results { min-inline-size: 0; }
-.workspace-content--linked { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
-.workspace-filter-bar { min-inline-size: 0; max-block-size: var(--filter-height); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0 4px 14px; border-block-end: 1px solid var(--rule); }
+.workspace-sidebar {
+  position: sticky;
+  inset-block-start: 16px;
+  min-inline-size: 0;
+  max-block-size: calc(100dvh - 96px);
+  padding: 16px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-inset);
+}
+.workspace-sidebar > .content-tabs + * {
+  margin-block-start: 16px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--rule);
+}
+.workspace-side-title { margin-block-end: 8px; color: var(--muted); font-size: 0.8rem; font-weight: 500; }
 .linked-filters { display: contents; }
 .linked-filters .date-filters { margin: 0; gap: 8px; align-items: stretch; min-inline-size: 0; }
-.blog-filters { flex-wrap: wrap; gap: 8px 18px; margin: 0; min-inline-size: 0; }
-.blog-filters legend { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden; }
-.blog-filters label { display: inline-flex; align-items: center; min-block-size: 44px; }
-.workspace-content--linked .collection-heading { flex-wrap: wrap; gap: 8px 16px; }
-.workspace-content--narrow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.workspace-content--narrow .workspace-filter-bar { max-block-size: none; overflow: visible; padding: 0 0 16px; }
-.workspace-content--narrow .linked-filters { display: contents; }
+.linked-filters .reader-hint { margin: 0; }
+.workspace-content--narrow .workspace-sidebar { position: static; max-block-size: none; overflow: visible; }
+.workspace-content--narrow .workspace-side-title { display: none; }
+.workspace-content--narrow .content-tabs { grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr)); }
+.workspace-content--narrow .content-tabs a { justify-content: center; }
 </style>

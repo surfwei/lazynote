@@ -24,7 +24,7 @@ const store = useWorkspace()
         </button>
       </div>
     </header>
-    <main id="workspace" data-scroll-root class="main-workspace" tabindex="0" aria-label="笔记卡片">
+    <main id="workspace" data-scroll-root class="main-workspace" tabindex="0" aria-label="笔记内容">
       <RouterView />
     </main>
     <div
