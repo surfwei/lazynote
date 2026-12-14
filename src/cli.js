@@ -11,6 +11,7 @@ import { version } from './version.js'
 const usage = `用法：lazynote <命令>
 
   init [--template] 补齐工作区；--template 为新词典添加基础分类，不覆盖已有配置
+  migrate [--apply] 预览旧草稿与配置；仅 --apply 备份后迁移
   add [url] [--now]  记录网址，省略网址时读取剪贴板；--now 仅立即整理此条
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
   link --refresh 文件.md  为指定已收藏文章重新获取正文，不调用 AI
@@ -117,6 +118,17 @@ async function main() {
   }
   if (process.argv.length === 3 && (command === '-v' || command === '--version')) {
     console.log(version)
+    return
+  }
+  if (command === 'migrate') {
+    if (process.argv.length !== 3 && !(process.argv.length === 4 && process.argv[3] === '--apply'))
+      throw new Error(usage)
+    /** No network or classification services participate in migration.
+     * @type {[typeof import('./config.js'), typeof import('./workspace.js'), typeof import('./migration.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { migrate }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./migration.js'),
+    ])
+    console.log(await migrate(new Workspace(workspaceRoot()), process.argv[3] === '--apply'))
     return
   }
   if (process.argv.length === 3 && command === 'update') {

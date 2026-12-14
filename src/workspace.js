@@ -71,7 +71,7 @@ export function localDate(instant, timeZone) {
  * @returns {string|undefined} Optional authored marker UUID.
  * @throws {WorkspaceError} A file cannot claim multiple identities.
  */
-function sourceMarker(raw) {
+export function sourceMarker(raw) {
   /** Stop at the second marker even for a malformed file containing many.
    * @type {(RegExpExecArray|undefined)[]} */
   const [first, duplicate] = raw.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->/g)
