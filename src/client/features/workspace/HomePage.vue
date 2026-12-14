@@ -7,6 +7,7 @@ import { categoryRoutes, kinds, titleOf } from '../../presentation.js'
 import { readingHistory, recentActivity } from '../../stores/home.js'
 import { useReading } from '../../stores/reading.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
+import WorkspaceReadStatus from './components/WorkspaceReadStatus.vue'
 
 /** Use the unfiltered snapshot without disturbing any list's page or filters.
  * @type {ReturnType<typeof useWorkspace>} */
@@ -124,21 +125,7 @@ onBeforeUnmount(store.cancel)
       <RouterLink :to="{ name: categoryRoutes.tags }">标签</RouterLink>
       <RouterLink :to="{ name: categoryRoutes.archives }">时间归档</RouterLink>
     </nav>
-    <div v-if="store.error" class="notice notice-error" role="alert">
-      <span>{{ store.snapshot ? '刷新失败，保留上次内容。' : '读取失败。' }}{{ store.error }}</span>
-      <button class="text-button" @click="store.retry">重试</button>
-    </div>
-    <div v-else-if="store.loading && (!store.snapshot || store.elapsed >= 3)" class="notice" role="status">
-      <span>正在读取本地文件…</span>
-      <template v-if="store.elapsed >= 8">
-        <button class="text-button" @click="store.cancel">取消读取</button>
-        <button class="text-button" @click="store.retry">重试</button>
-      </template>
-    </div>
-    <section v-else-if="!store.snapshot" class="results-empty">
-      <h2>读取已取消</h2>
-      <button class="button" @click="store.refresh">重新读取</button>
-    </section>
+    <WorkspaceReadStatus />
     <section v-if="store.snapshot && !store.records.length" class="results-empty">
       <h2>工作区还没有内容</h2>
       <p>把 Markdown 文件放进 <code>notes/</code> 或 <code>drafts/</code>，再刷新文件。</p>
