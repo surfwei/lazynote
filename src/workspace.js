@@ -273,6 +273,25 @@ export function tagDigest(content, collectedContent) {
   return hash(JSON.stringify([content, collectedContent]))
 }
 
+/** Keep read-only and persisted views of manually edited archives in agreement.
+ * @param {Workspace} workspace Owner and archive validators.
+ * @param {import('./shared.js').StoredRecord} stored Last indexed revision.
+ * @param {string} raw Current archive bytes.
+ * @param {import('./taxonomy.js').Taxonomy} taxonomy Validated dictionary for the scan.
+ * @param {number} mtimeMs Modification time observed during the guarded read.
+ * @returns {import('./shared.js').StoredRecord} Current material with an independent first archive date.
+ */
+function projectArchive(workspace, stored, raw, taxonomy, mtimeMs) {
+  /** A dictionary-only change must not advance the modification date.
+   * @type {import('./shared.js').StoredRecord} */
+  const current = stored.kind === 'article'
+    ? workspace.articleMaterial(stored, raw, taxonomy)
+    : workspace.bookmarkMaterial(stored, raw, taxonomy)
+  if (current.revision !== stored.revision)
+    current.updatedAt = new Date(mtimeMs).toISOString()
+  return current
+}
+
 /** Exclude internal freshness and frozen archive material from a public record.
  * @param {import('./shared.js').StoredRecord} record Persisted record containing independent stage metadata.
  * @returns {import('./shared.js').NoteRecord} Readonly public record without private stage bookkeeping.
@@ -353,7 +372,7 @@ function isLocalDocument(record) {
     || (record.kind === 'article' && record.source.startsWith('drafts/')))
 }
 
-/** @typedef {{source:string,raw:string,revision:string,marker?:string}} LocalSource */
+/** @typedef {{source:string,raw:string,revision:string,marker?:string,modified:string}} LocalSource */
 
 /** Apply live documents to this in-memory view only. The caller decides whether to persist it.
  * @param {Workspace} workspace Reader and authoring rules.
@@ -382,6 +401,9 @@ async function reconcileDocuments(workspace, state, taxonomy, changes) {
     if (isLocalDocument(record))
       absent.set(record.source, record)
   }
+  /** Reuse the leaf stat already obtained by the safe path check, not a second filesystem pass.
+   * @type {{mtimeMs?:number}} */
+  const file = {}
   /** Defer only unmatched paths until all existing paths have been seen.
    * @type {LocalSource[]} */
   const additions = []
@@ -397,7 +419,7 @@ async function reconcileDocuments(workspace, state, taxonomy, changes) {
       try {
         /** Markdown is never written back by this pass.
          * @type {string|null} */
-        const raw = await workspace.read(source)
+        const raw = await workspace.read(source, file)
         if (!raw?.trim())
           continue
         /** Preserve the UUID and first-seen time during in-place edits.
@@ -414,14 +436,18 @@ async function reconcileDocuments(workspace, state, taxonomy, changes) {
         /** A marker can identify a renamed and edited draft without touching its bytes.
          * @type {string|undefined} */
         const marker = sourceMarker(raw)
+        /** A scan or dictionary change is not an edit. First-seen time stays independent.
+         * @type {string} */
+        const modified = owner?.revision === revision ? owner.updatedAt : new Date(file.mtimeMs).toISOString()
         if (!owner) {
-          additions.push({ source, raw, revision, marker })
+          additions.push({ source, raw, revision, marker, modified })
           unique.set(marker ?? revision, !unique.has(marker ?? revision))
           continue
         }
         if (marker && marker !== owner.id)
           throw new WorkspaceError('文章标识与现有来源冲突')
         state.records[owner.id] = workspace.record(state, owner.id, owner.kind, source, raw, revision, taxonomy)
+        state.records[owner.id].updatedAt = modified
         absent.delete(source)
         report.processed++
       }
@@ -462,7 +488,7 @@ async function reconcileDocuments(workspace, state, taxonomy, changes) {
   }
   for (/** New document or uniquely moved original.
    * @type {LocalSource} */
-    const { source, raw, revision, marker } of additions) {
+    const { source, raw, revision, marker, modified } of additions) {
     /** An explicit identity has priority over matching by exact content.
      * @type {import('./shared.js').StoredRecord|null|undefined} */
     const moved = marker ? state.records[marker] : moves.get(revision)
@@ -483,6 +509,7 @@ async function reconcileDocuments(workspace, state, taxonomy, changes) {
      * @type {string} */
     const id = marker ?? moved?.id ?? documentId(source, state)
     state.records[id] = workspace.record(state, id, source.startsWith('notes/') ? 'note' : 'article', source, raw, revision, taxonomy)
+    state.records[id].updatedAt = modified
     report.processed++
   }
   for (/** Remove only the search index entry; immutable history is independent.
@@ -575,10 +602,11 @@ export class Workspace {
 
   /** Reject traversal and symbolic links within workspace content.
  * @param {string} path Workspace-relative content or internal-state path.
+ * @param {{mtimeMs?:number}} [file] Receive the guarded leaf's modification time when reading live content.
  * @returns {Promise<string>} Absolute path contained within the workspace and free of existing symlink components.
  * @throws {Error} Rejects root access, traversal outside the workspace, or symbolic-link components.
  */
-  async safePath(path) {
+  async safePath(path, file) {
     /** Resolved absolute candidate checked against the configured content root.
  * @type {string} */
     const absolute = resolve(this.root, path)
@@ -595,8 +623,13 @@ export class Workspace {
       const segment of rel.split(sep)) {
       current = join(current, segment)
       try {
-        if ((await lstat(current)).isSymbolicLink())
+        /** Reuse the inspected attributes only after rejecting links, never those of a parent directory.
+         * @type {import('node:fs').Stats} */
+        const stats = await lstat(current)
+        if (stats.isSymbolicLink())
           throw new WorkspaceError('内容路径不能使用符号链接')
+        if (file && current === absolute)
+          file.mtimeMs = stats.mtimeMs
       }
       catch (/** Path-inspection failure; only nonexistent components are allowed to pass.
  * @type {unknown} */
@@ -610,12 +643,20 @@ export class Workspace {
 
   /** Read safe UTF-8 content, allowing missing files.
  * @param {string} path Workspace-relative file to read through the safe-path guard.
+ * @param {{mtimeMs?:number}} [file] Receive the last modification time for a successful read.
  * @returns {Promise<string | null>} UTF-8 file contents, or null when the file does not exist.
  * @throws {Error} Propagates unsafe paths and read failures other than missing files.
  */
-  async read(path) {
+  async read(path, file) {
     try {
-      return await readFile(await this.safePath(path), 'utf8')
+      if (file)
+        file.mtimeMs = undefined
+      /** A file missing at inspection is not eligible for this scan, even if it appears during the read.
+       * @type {string} */
+      const absolute = await this.safePath(path, file)
+      if (file && file.mtimeMs === undefined)
+        return null
+      return await readFile(absolute, 'utf8')
     }
     catch (/** Source-read failure; nonexistent files yield null while other failures propagate.
  * @type {unknown} */
@@ -1286,6 +1327,9 @@ export class Workspace {
     const scan = await reconcileDocuments(this, state, taxonomy)
     if (options.strict && scan.failed)
       throw new WorkspaceError(`文稿扫描冲突：${scan.errors[0].title}，请检查来源后重新预览`, 409)
+    /** Only current archive bytes can change their last modification time.
+     * @type {{mtimeMs?:number}} */
+    const file = {}
     for (/** Indexed record; unsupported kinds remain untouched on disk.
      * @type {import('./shared.js').StoredRecord} */
       const stored of Object.values(state.records)) {
@@ -1304,12 +1348,9 @@ export class Workspace {
         /** Only this already-owned archive is read; no root discovery.
          * @type {string | null}
          */
-        const raw = await this.read(stored.archivePath)
-        if (raw !== null) {
-          current = stored.kind === 'article'
-            ? this.articleMaterial(stored, raw, taxonomy)
-            : this.bookmarkMaterial(stored, raw, taxonomy)
-        }
+        const raw = await this.read(stored.archivePath, file)
+        if (raw !== null)
+          current = projectArchive(this, stored, raw, taxonomy, file.mtimeMs)
       }
       else if (stored.kind === 'article' && !stored.source.includes('/')) {
         /** Current raw value.
@@ -2153,6 +2194,9 @@ export class Workspace {
         /** All owned archives use the same validated vocabulary.
          * @type {import('./taxonomy.js').Taxonomy} */
         const taxonomy = await readTaxonomy(this)
+        /** Reuse the guarded leaf's modification date when a local revision changed.
+         * @type {{mtimeMs?:number}} */
+        const file = {}
         for (/** Current stored value.
  * @type {import('./shared.js').StoredRecord}
  */
@@ -2167,14 +2211,12 @@ export class Workspace {
           /** Current raw value.
  * @type {string | null}
  */
-            const raw = await this.read(stored.archivePath)
+            const raw = await this.read(stored.archivePath, file)
             if (raw === null)
               throw new WorkspaceError(`归档文件缺失：${stored.archivePath}`, 409)
             /** Archive refresh reconciles the index, never reserializes an author's current file.
              * @type {import('./shared.js').StoredRecord} */
-            const candidate = stored.kind === 'article'
-              ? this.articleMaterial(stored, raw, taxonomy)
-              : this.bookmarkMaterial(stored, raw, taxonomy)
+            const candidate = projectArchive(this, stored, raw, taxonomy, file.mtimeMs)
             /** Only interrupted bookmark commits have staged material to finish writing.
              * @type {boolean} */
             const resume = stored.archiveStatus === 'pending' && stored.pendingArchiveRevision === candidate.revision
@@ -2183,8 +2225,6 @@ export class Workspace {
               report.skipped++
               continue
             }
-            if (stored.revision !== candidate.revision)
-              candidate.updatedAt = this.now().toISOString()
             await this.preserve(candidate.id, candidate.collectedContent ?? candidate.content)
             if (resume) {
               /** Recovery is still conditional on an unchanged destination.

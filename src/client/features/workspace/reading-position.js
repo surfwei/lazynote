@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { preferences } from '../../preferences.js'
 import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
+import { readingHistory } from '../../stores/home.js'
 import { readingPosition } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
 
@@ -55,6 +56,16 @@ export function useReadingPosition() {
        * @type {HTMLElement|null} */
       const target = element.scrollTop ? element : document.getElementById('reader-title')
       target?.focus({ preventScroll: true })
+      if (preferences.value?.workspaceId) {
+        try {
+          readingHistory(preferences.value.workspaceId).remember(id, store.today)
+        }
+        catch (error) {
+          if (!(error instanceof DOMException))
+            throw error
+          store.toast = '无法保存最近阅读，请检查浏览器的存储权限或可用空间。'
+        }
+      }
     }
   }
   /** Capture before either a reused route updates its DOM or the tab unloads.

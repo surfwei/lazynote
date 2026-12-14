@@ -3,9 +3,9 @@
  */
 const isPublic = Boolean(globalThis.document?.querySelector('meta[name="lazynote-public"][content="1"]'))
 
-/** Home list route for the active shell.
- * @type {'blogs'|'links'}
+/** The brand always reaches the local overview, even with a different startup page.
+ * @type {'blogs'|'home'}
  */
-const homeRoute = isPublic ? 'blogs' : 'links'
+const homeRoute = isPublic ? 'blogs' : 'home'
 
 export { homeRoute, isPublic }
