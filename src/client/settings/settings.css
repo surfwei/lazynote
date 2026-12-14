@@ -30,7 +30,6 @@ pre { max-inline-size: 100%; overflow: auto; }
 p { font-size: .9375rem; color: var(--muted); }
 [role=alert] { color: var(--danger); }
 [role=status] { color: var(--accent); }
-.setting-switcher { display: none; }
 @media (width <= 48rem) {
   .setting-shell { display: block; }
   .setting-bar button { display: block; }

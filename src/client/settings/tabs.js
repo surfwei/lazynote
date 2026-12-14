@@ -9,6 +9,9 @@ import PublishSettings from './PublishSettings.vue'
 const tabs = [
   { path: '/', name: '常规', component: GeneralSettings },
   { path: '/appearance', name: '外观', component: AppearanceSettings },
+  { path: '/taxonomy', name: '分类与词典', component: TaxonomySettings },
+  { path: '/models', name: '模型和偏好', component: ModelsSettings },
+  { path: '/publish', name: '发布与 SEO', component: PublishSettings },
 ]
 
 export { tabs }
