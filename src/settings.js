@@ -26,13 +26,14 @@ export function defaultSettings(timeZone = Intl.DateTimeFormat().resolvedOptions
 
 /** Parse proposed or disk settings without forwarding arbitrary YAML keys or parser diagnostics.
  * @param {string|null} raw UTF-8 settings file or null for a missing file.
+ * @param {string} [timeZone] Calendar retained by a pre-settings index.
  * @returns {Settings} Validated preferences with omitted fields defaulted.
  * @throws {Error} Rejects malformed documents and unsupported preference values.
  */
-export function parseSettings(raw) {
+export function parseSettings(raw, timeZone) {
   /** Explicit allowlist, including for workspaces with extra private options.
    * @type {Settings} */
-  const settings = defaultSettings()
+  const settings = defaultSettings(timeZone)
   if (raw === null)
     return settings
   /** Inspect scalars directly rather than expanding potentially recursive aliases.

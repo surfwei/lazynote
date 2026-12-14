@@ -8,6 +8,7 @@ import lockfile from 'proper-lockfile'
 import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
 import { modelConfigPath, readModelConfig } from './config.js'
+import { parseSettings } from './settings.js'
 import { workspaceTemplates } from './templates.js'
 import { normalizeLink, relocateReferences } from './workflow.js'
 
@@ -490,9 +491,14 @@ export class Workspace {
     /** Per-template initialization outcomes without overwriting existing bytes.
      * @type {{created: string[]; existing: string[]}} */
     const report = { created: [], existing: [] }
+    /** Preserve the calendar of an existing index when adding its first settings file.
+     * @type {string} */
+    const initialZone = await this.read('config/settings.yml') === null
+      ? (await this.state()).timeZone
+      : dayjs.tz.guess()
     for (/** User-project entry or configuration created only when absent.
      * @type {[string,string]} */
-      const [file, content] of Object.entries(workspaceTemplates(dayjs.tz.guess(), options.template))) {
+      const [file, content] of Object.entries(workspaceTemplates(initialZone, options.template))) {
       /** Reject linked paths before attempting exclusive creation.
        * @type {string} */
       const path = await this.safePath(file)
@@ -649,13 +655,13 @@ export class Workspace {
  * @throws {Error} Reports corrupt JSON or unsupported persisted index structure as HTTP 500.
  */
   async state() {
-    /** Persisted index JSON before parsing; absent content starts a new workspace index.
- * @type {string | null} */
-    const raw = await this.read('.lazynote/state.json')
+    /** Independent index and editing preferences, neither of which is required on first read.
+     * @type {[string|null,string|null]} */
+    const [raw, settings] = await Promise.all([this.read('.lazynote/state.json'), this.read('config/settings.yml')])
     if (!raw) {
       return {
         version: 2,
-        timeZone: dayjs.tz.guess(),
+        timeZone: parseSettings(settings).timeZone,
         records: {},
       }
     }
@@ -670,6 +676,8 @@ export class Workspace {
     }
     if (!state || state.version !== 2 || !state.records || !state.timeZone)
       throw new WorkspaceError('不支持的本地索引格式', 500)
+    if (settings !== null)
+      state.timeZone = parseSettings(settings, state.timeZone).timeZone
     return state
   }
 
