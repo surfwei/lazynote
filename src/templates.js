@@ -101,6 +101,12 @@ OPENAI_MODEL=
 OPENAI_API_KEY=
 `
 
+/** Shared by initialization, preference reset and workspaces predating the prompt file.
+ * @type {string} */
+const defaultTaxonomyPrompt = '根据内容选择已有主分类，优先复用规范标签。普通主题用自然中文，技术名保留标准写法。\n'
+
+export { defaultTaxonomyPrompt }
+
 /** Produce editable, credential-free defaults for missing workspace files.
  * @param {string} timeZone Workspace IANA time zone.
  * @param {boolean} [template] Seed starter categories without imposing any tags.
@@ -124,6 +130,6 @@ export function workspaceTemplates(timeZone, template = false) {
     'config/models.yml': 'models: []\n',
     'config/seo.yml': '{}\n',
     'config/publish.yml': '# 未排除的笔记可能公开，请在导出前核对。\nexclude: []\n',
-    'config/prompts/taxonomy.md': '根据内容选择已有主分类，优先复用规范标签。普通主题用自然中文，技术名保留标准写法。\n',
+    'config/prompts/taxonomy.md': defaultTaxonomyPrompt,
   }
 }

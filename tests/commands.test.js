@@ -72,7 +72,7 @@ test('指定文章打标签幂等，博客成功移走原稿，归档刷新不�
       /** Tagged drafts must be visible without being archived.
      * @type {import('../src/shared.js').NoteRecord} */
       const [draft] = (await new Workspace(root).snapshot()).records
-      expect(draft.tags).toEqual(['阅读', '个人记录'])
+      expect(draft.tags).toEqual(['阅读'])
       expect(draft.archivePath).toBeNull()
       await run(['blog', '我的文章.md'])
       await expect(readFile(join(root, '我的文章.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
@@ -84,7 +84,8 @@ test('指定文章打标签幂等，博客成功移走原稿，归档刷新不�
      * @type {string} */
       const archived = await readFile(join(root, article.archivePath), 'utf8')
       expect(archived).toContain('正文保持原样。')
-      expect(archived).toContain('个人记录')
+      expect(archived).toContain('阅读')
+      expect(archived).not.toContain('个人记录')
       await writeFile(join(root, '另一个草稿.md'), '# 尚未完成\n\n不得批量收录。\n')
       await run(['archive'], {
         ...env,

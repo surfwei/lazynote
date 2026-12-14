@@ -50,46 +50,42 @@ function clipboardText() {
   return result.stdout
 }
 
-/** Load integrations while reporting invalid model settings at the per-input failure boundary.
- * @param {'tag'|'link'} command Selected operation and its configuration strictness.
- * @returns {Promise<import('./shared.js').Services>} Classifier and guarded public resource collector.
- * @throws {Error} Rejects invalid model settings only for the strict tag command.
+/** Resolve model settings only when an eligible file or resource needs generation.
+ * @param {'tag'|'link'} command Whether public collection is also permitted.
+ * @param {string} [root] Resolved sync root when invoked from a nested directory.
+ * @returns {Promise<import('./shared.js').Services>} Lazy provider, plus the collector for intake only.
  */
-async function tagServices(command) {
-  /** Read model configuration only for explicit enrichment operations.
-   * @type {typeof import('./config.js')} */
-  const { readModelConfig, modelConfigPath } = await import('./config.js')
-  /** These adapters remain unloaded for informational and local-only commands.
-   * @type {[typeof import('./ai.js'), typeof import('./collector.js')]} */
-  const [{ createTagger }, { collectPublicResource }] = await Promise.all([import('./ai.js'), import('./collector.js')])
-  /** Classifier is required for new bookmarks; existing successful tags remain reusable.
-   * @type {import('./shared.js').Tagger|undefined} */
-  let tagger
-  try {
-    /** Both configuration parsing and adapter initialization may reject an invalid endpoint.
+async function tagServices(command, root) {
+  /** Bind the provider to this command's workspace without touching unrelated content.
+   * @type {[typeof import('./workspace.js'),typeof import('./config.js')]} */
+  const [{ Workspace }, { workspaceRoot }] = await Promise.all([import('./workspace.js'), import('./config.js')])
+  /** Resolve once, so a failed provider cannot silently change during a batch.
+   * @type {Promise<import('./shared.js').Tagger>|undefined} */
+  let selected
+  /** Only an actual classification loads the provider adapter.
+   * @returns {Promise<import('./shared.js').Tagger>} One configured classifier.
+   */
+  async function select() {
+    /** Private credentials never appear in model diagnostics.
+     * @type {[typeof import('./models.js'),typeof import('./ai.js')]} */
+    const [{ readModelConfig }, { createTagger }] = await Promise.all([import('./models.js'), import('./ai.js')])
+    /** Configuration is always relative to the workspace, not the CLI installation.
      * @type {import('./shared.js').ModelConfig|null} */
-    const model = readModelConfig()
-    if (model)
-      tagger = createTagger(model)
-  }
-  catch (failure) {
-    if (command === 'tag')
-      throw failure
-    /** Report the user-project configuration without exposing its secret values.
-     * @returns {Promise<never>} Rejects tagging before any new bookmark is published.
-     */
-    tagger = async () => {
-      /** Safe diagnostic text without configuration values.
-       * @type {string} */
-      const reason = failure instanceof Error
-        ? failure.message
-        : '配置不可用'
-      throw new Error(`模型配置无效，请检查 ${modelConfigPath()}：${reason}`)
-    }
+    const config = await readModelConfig(new Workspace(root ?? workspaceRoot()))
+    if (!config)
+      throw new Error('模型 API 未配置，请检查工作区 config/models.yml 和 .env 中的密钥与模型名称')
+    return createTagger(config)
   }
   return {
-    tagger,
-    collector: collectPublicResource,
+    tagger: /** Forward only the selected text and its classification policy.
+     * @param {import('./shared.js').TagInput} input Selected source.
+     * @param {import('./shared.js').ClassificationOptions} [options] Dictionary and protections.
+     * @returns {ReturnType<import('./shared.js').Tagger>} Validated result.
+     */ async (input, options) => {
+        selected ??= select()
+        return (await selected)(input, options)
+      },
+    collector: command === 'link' ? (await import('./collector.js')).collectPublicResource : undefined,
   }
 }
 

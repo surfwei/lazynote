@@ -7,9 +7,9 @@ import utc from 'dayjs/plugin/utc.js'
 import lockfile from 'proper-lockfile'
 import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
-import { modelConfigPath, readModelConfig } from './config.js'
+import { readModelConfig } from './models.js'
 import { parseSettings } from './settings.js'
-import { readTaxonomy, taxonomyFields } from './taxonomy.js'
+import { readTaxonomy, taxonomyFields, taxonomyIndex, termKey } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
 import { normalizeLink, relocateReferences } from './workflow.js'
 
@@ -161,6 +161,7 @@ function archiveProjection(record) {
     title: record.title,
     date: record.date,
     body: record.content,
+    category: record.category,
     tags: [...record.tags],
     url: record.url,
     collectedContent: record.collectedContent,
@@ -246,7 +247,7 @@ function toPublic(record) {
   /** Public projection omitting private index fields and obsolete completion metadata.
    * @type {import('./shared.js').NoteRecord} */
   const {
-    hash: _hash, taggedHash: _taggedHash, archived: _archived,
+    hash: _hash, taggedHash: _taggedHash, generatedTags: _generatedTags, archived: _archived,
     resourceTypeOverride: _resourceTypeOverride, pendingArchiveRevision: _pendingArchiveRevision,
     done: _done, due: _due, completedAt: _completedAt, completionKnown: _completionKnown,
     ...dto
@@ -829,6 +830,7 @@ export class Workspace {
       archivedAt: previous?.archivedAt || null,
       hash: contentHash,
       taggedHash: previous?.taggedHash || null,
+      ...(previous?.generatedTags ? { generatedTags: previous.generatedTags } : {}),
       archived: previous?.archived || null,
       tagStatus: changed ? 'pending' : previous.tagStatus,
       tagError: changed ? null : previous.tagError,
@@ -1014,13 +1016,16 @@ export class Workspace {
     const body = archived.kind === 'link' && archived.resourceType === 'article'
       ? archived.collectedContent || archived.body
       : archived.body
+    /** Preserve protected author spellings rather than rendering their normalized search labels.
+     * @type {Record<string,unknown>} */
+    const metadata = { ...articleMetadata(body), ...articleMetadata(existing) }
     return `---\n${yaml({
       title: archived.title,
-      ...articleMetadata(body),
-      ...articleMetadata(existing),
+      ...metadata,
       lazynote_generated: true,
       lazynote_id: record.id,
-      tags: archived.tags,
+      ...(!record.categoryLocked && (archived.category || metadata.category !== undefined) ? { category: archived.category } : {}),
+      ...(!record.tagsLocked ? { tags: archived.tags } : {}),
       date: archived.date,
       source: archived.kind === 'article' ? basename(archived.source) : archived.source,
       ...(archived.url
@@ -1277,7 +1282,7 @@ export class Workspace {
  */
     let modelConfigured = false
     try {
-      modelConfigured = readModelConfig() !== null
+      modelConfigured = await readModelConfig(this) !== null
     }
     catch { /* Explicit operations expose configuration errors. */ }
     records.sort(/** Handle the selected workflow values.
@@ -1435,12 +1440,10 @@ export class Workspace {
     if (candidate.tagStatus !== 'tagged') {
       if (!content)
         throw new WorkspaceError('公开信息不足，请补充描述或正文后重试')
-      if (!this.services.tagger)
-        throw new WorkspaceError(`模型 API 未配置，请编辑 ${modelConfigPath()}，填写 OPENAI_API_KEY 和 OPENAI_MODEL；未收藏，请配置后重试`)
-      candidate.tags = XEUtils.uniq([
-        ...candidate.tags,
-        ...await this.services.tagger({ title: candidate.collectedTitle || candidate.url || url, content }),
-      ])
+      if (!(candidate.tagsLocked && candidate.categoryLocked))
+        await this.generateClassification(candidate, content, {}, await readTaxonomy(this))
+      if (!candidate.tags.length)
+        throw new WorkspaceError('收藏需要有效主题标签，请检查文件头和锁定设置')
       candidate.tagStatus = 'tagged'
       candidate.tagError = null
       candidate.taggedHash = digest
@@ -1782,57 +1785,123 @@ export class Workspace {
       })
   }
 
-  /** Prepare the same portable metadata for an in-place tag or a new blog without writing either.
-   * @param {import('./shared.js').StoredRecord} record Current material at selection.
-   * @param {string} raw Complete source revision, including existing metadata.
-   * @param {string} timeZone Workspace calendar.
-   * @returns {Promise<{next:string,tags:string[],fresh:boolean}>} New Markdown and topics.
-   * @throws {Error} Propagates configuration, classification and invalid metadata failures.
+  /** Apply one classification to a private candidate, retaining authored terms from the current file only.
+   * @param {import('./shared.js').StoredRecord} record Staged record, never an indexed object.
+   * @param {string} content Current article prose or public resource material.
+   * @param {Record<string,unknown>} metadata Current outer header, never historical tags.
+   * @param {import('./taxonomy.js').Taxonomy} taxonomy Validated vocabulary for the whole classification.
+   * @returns {Promise<void>} Updates only unlocked taxonomy fields and generated-topic ownership.
+   * @throws {WorkspaceError} No usable source or classifier.
    */
-  async classify(record, raw, timeZone) {
-    /** Only this record's readable material crosses the model boundary.
+  async generateClassification(record, content, metadata, taxonomy) {
+    if (!this.services.tagger)
+      throw new WorkspaceError('模型 API 未配置，请检查工作区 config/models.yml 和 .env')
+    /** Normalize current manual spellings against the same vocabulary as this generation.
+     * @type {import('./taxonomy.js').TaxonomyIndex} */
+    const index = taxonomyIndex(taxonomy)
+    /** A missing file uses the same preference as a new workspace.
+     * @type {string|undefined} */
+    const prompt = await this.read('config/prompts/taxonomy.md') ?? undefined
+    /** Only a human or collected title is evidence, never a fallback path or URL.
+     * @type {string} */
+    const title = record.kind === 'link' ? record.collectedTitle ?? '' : typeof metadata.title === 'string' ? metadata.title : ''
+    /** Ignore leading YAML even when the article was archived with its original header inside the body.
+     * @type {string} */
+    const prose = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+    if (!prose.trim())
+      throw new WorkspaceError('请先补充正文或公开简介，再运行 tag')
+    /** The model sees no path, previous terms, identity, or custom metadata.
+     * @type {import('./shared.js').Classification|string[]} */
+    const result = await this.services.tagger({ title, content: prose }, {
+      taxonomy, prompt, categoryLocked: record.categoryLocked, tagsLocked: record.tagsLocked,
+    })
+    if (!record.categoryLocked && !Array.isArray(result))
+      record.category = result.category ? index.categories.get(termKey(result.category))?.name ?? null : null
+    if (record.tagsLocked)
+      return
+    /** Generated spellings are replaceable, unlike terms authored in the same header.
+     * @type {Set<string>} */
+    const previous = new Set(record.generatedTags?.map(/** A later alias assignment need not turn an old suggestion into a manual topic.
+     * @param {string} value Spelling at the last successful generation.
+     * @returns {string} Current canonical lookup key.
+     */ value => termKey(index.tags.get(termKey(value))?.name ?? value)))
+    /** Manual tags are never truncated or restored from an old record.
+     * @type {Map<string,string>} */
+    const manual = new Map()
+    for (/** Current term, including previously generated ones still present.
+     * @type {string} */ const tag of record.tags) {
+      /** Canonicalize an explicit alias even on first classification.
+       * @type {string} */
+      const name = index.tags.get(termKey(tag))?.name ?? tag
+      if (!previous.has(termKey(name)))
+        manual.set(termKey(name), name)
+    }
+    /** Remove only model-owned topics when the next revision is tagged.
+     * @type {Map<string,string>} */
+    const merged = new Map()
+    record.generatedTags = []
+    for (/** Validated model topic, in order of relevance.
+     * @type {string} */ const tag of Array.isArray(result) ? result : result.tags) {
+      /** Only confirmed aliases are equivalent.
+       * @type {string} */
+      const name = index.tags.get(termKey(tag))?.name ?? tag.trim()
+      /** Preserve a manual spelling when the provider repeats the same topic.
+       * @type {string} */
+      const key = termKey(name)
+      if (!key || merged.has(key))
+        continue
+      merged.set(key, manual.get(key) ?? name)
+      if (!manual.has(key))
+        record.generatedTags.push(name)
+      if (merged.size === 5)
+        break
+    }
+    if (!merged.size)
+      throw new WorkspaceError('模型未返回有效标签')
+    for (/** Remaining manual terms keep their relative order.
+     * @type {[string,string]} */ const [key, name] of manual)
+      merged.set(key, name)
+    record.tags = [...merged.values()]
+  }
+
+  /** Prepare portable metadata on a private candidate; commit only after checking its source.
+   * @param {import('./shared.js').StoredRecord} record Staged article, note or bookmark.
+   * @param {string} raw Complete current Markdown.
+   * @param {string} timeZone Workspace calendar.
+   * @param {import('./taxonomy.js').Taxonomy} taxonomy Same vocabulary used to resolve manual terms.
+   * @returns {Promise<{next:string,fresh:boolean}>} Proposed Markdown and reuse status.
+   */
+  async classify(record, raw, timeZone, taxonomy) {
+    /** Only the selected material contributes to classifier freshness.
      * @type {string} */
     const content = record.kind === 'link' ? resourceTagText(record) : record.content
-    /** Unchanged tagged prose already has a reusable classification.
+    /** A full header can be reused without contacting any provider.
      * @type {boolean} */
     const fresh = record.tagStatus === 'tagged' && record.taggedHash === tagDigest(content, null)
-    /** Existing topics survive unchanged when a successful classification can be reused.
-     * @type {string[]} */
-    let tags = record.tags
-    if (!fresh) {
-      if (record.kind === 'link' && !content)
-        throw new WorkspaceError('公开信息不足，请先在收藏文件中补充 description 或正文，再运行 tag')
-      if (!this.services.tagger)
-        throw new WorkspaceError(`模型 API 未配置，请编辑 ${modelConfigPath()}，填写 OPENAI_API_KEY 和 OPENAI_MODEL；配置属于当前笔记项目，不是 CLI 安装目录`)
-      tags = await this.services.tagger({ title: record.title, content })
-      if (!tags.length)
-        throw new WorkspaceError('模型未返回有效标签')
-    }
-    /** Authored topics are not subject to the generated topic limit.
-     * @type {unknown} */
-    const manual = articleMetadata(record.kind === 'link' ? raw : content).tags
-    if (Array.isArray(manual)) {
-      tags = XEUtils.uniq([...tags, ...manual.filter(/** Do not reintroduce generated bookmark topics.
-       * @param {unknown} value Authored tag candidate.
-       * @returns {boolean} Whether it is a topic to retain.
-       */ value => typeof value === 'string' && (record.kind !== 'link' || !record.archived?.tags.includes(value)))])
-    }
-    /** Existing user-authored metadata must not be replaced by inferred values.
+      && (record.tagsLocked || record.tags.length > 0)
+    /** Validate metadata before sharing any prose; a broken header might conceal locks or private values.
      * @type {Record<string,unknown>} */
     const metadata = articleMetadata(raw)
+    if (/^---\r?\n/.test(raw) && !Object.keys(metadata).length)
+      withArticleMetadata(raw, {})
+    if (!fresh)
+      await this.generateClassification(record, content, metadata, taxonomy)
     /** Calendar date of the successful update.
      * @type {string} */
     const today = localDate(this.now(), timeZone)
-    /** Only the leading metadata changes; body and identity stay in place.
+    /** Locked fields are not even reserialized from the normalized index values.
      * @type {string} */
     const next = withArticleMetadata(raw, {
       title: record.kind === 'link' ? record.collectedTitle : metadata.title ?? record.title,
       created: metadata.created ?? localDate(record.createdAt, timeZone),
       updated: fresh ? metadata.updated ?? today : today,
-      tags,
+      ...(!record.categoryLocked && !fresh && (record.category || metadata.category !== undefined) ? { category: record.category } : {}),
+      ...(!record.tagsLocked && (!fresh || metadata.tags === undefined) ? { tags: record.tags } : {}),
       ...(record.kind === 'link' ? { tag_status: 'tagged', tag_error: null } : {}),
     })
-    return { next, tags, fresh }
+    record.tagStatus = 'tagged'
+    record.tagError = null
+    return { next, fresh }
   }
 
   /** Classify exactly one authored file; never crawl its embedded URLs or write archives.
@@ -1846,125 +1915,70 @@ export class Workspace {
     /** Stable selection for both tagging phases.
      * @type {Awaited<ReturnType<Workspace['selected']>>} */
     const selected = await this.selected(file, initial, 'tag')
-    return this.lock('tag', /** Handle the selected workflow values.
- * @returns {Promise<import('./shared.js').OperationReport>} Operation result.
- */
-      async () => {
-      /** Current report value.
- * @type {import('./shared.js').OperationReport}
- */
+    return this.lock('tag', /** Do not alter the original, even its identity marker, before success.
+     * @returns {Promise<import('./shared.js').OperationReport>} One selected outcome.
+     */ async () => {
+        /** Per-file report also used for a fully locked skip.
+         * @type {import('./shared.js').OperationReport} */
         const report = this.report()
-        /** Current input value.
- * @type {{ record: import('./shared.js').StoredRecord; source: string; raw: string; id: string; archived: boolean; timeZone: string }}
- */
-        const input = await this.lock('write', /** Handle the selected workflow values.
- * @returns {Promise<{ record: import('./shared.js').StoredRecord; source: string; raw: string; id: string; archived: boolean; timeZone: string }>} Operation result.
- */
-          async () => {
-            /** Current state value.
- * @type {import('./shared.js').State}
- */
-            const state = await this.state()
-            if (!XEUtils.isEqual(state.records[selected.id], initial.records[selected.id]) || await this.read(selected.source) !== selected.raw)
-              throw new WorkspaceError('打标签前来源发生变化，请重新运行', 409)
-            /** Current body value.
- * @type {string}
- */
-            const body = selected.archived
-              ? this.archiveBody(state.records[selected.id], selected.raw)
-              : selected.raw
-            /** Owned collections retain their URL, category and original source.
-             * @type {import('./shared.js').StoredRecord | undefined} */
-            const owner = state.records[selected.id]
-            /** Reconcile authored prose without treating a collected article as a blog.
-             * @type {import('./shared.js').StoredRecord} */
-            const record = selected.archived && owner?.kind === 'link'
-              ? this.bookmarkMaterial(owner, selected.raw)
-              : this.record(state, selected.id, selected.source.startsWith('notes/') ? 'note' : 'article', selected.source, body)
-            if (selected.archived) {
-              record.source = state.records[selected.id].source
-            }
-            else if (!markerPattern.test(selected.raw)) {
-              /** Current marked value.
- * @type {string}
- */
-              const marked = withMarker(selected.raw, selected.id)
-              await this.replaceSource(selected.source, selected.raw, marked)
-              selected.raw = marked
-            }
-            record.revision = hash(selected.raw)
-            await this.preserve(record.id, selected.archived ? body : record.content)
-            state.records[record.id] = record
-            await this.saveState(state)
-            return { ...selected, record, timeZone: state.timeZone }
-          })
-        /** Whether both classification and file metadata were already current.
-         * @type {boolean} */
-        let unchanged = false
-        /** Only commit a complete, validated classification.
-         * @type {Awaited<ReturnType<Workspace['classify']>>|undefined} */
-        let result
-        /** Retain successful tags when the model or configuration fails.
-         * @type {unknown} */
-        let failure = null
-        try {
-          result = await this.classify(input.record, input.raw, input.timeZone)
+        /** The current outer archive header takes precedence over the original embedded one.
+         * @type {import('./shared.js').StoredRecord|undefined} */
+        const owner = initial.records[selected.id]
+        /** Resolve even locked spellings for the index, never for rewriting protected fields.
+         * @type {import('./taxonomy.js').Taxonomy} */
+        const taxonomy = await readTaxonomy(this)
+        /** Work on an independent candidate outside the short write lock.
+         * @type {import('./shared.js').StoredRecord} */
+        const record = !selected.archived
+          ? this.record(initial, selected.id, selected.source.startsWith('notes/') ? 'note' : 'article', selected.source, selected.raw, undefined, taxonomy)
+          : owner.kind === 'link'
+            ? this.bookmarkMaterial(owner, selected.raw, taxonomy)
+            : this.articleMaterial(owner, selected.raw, taxonomy)
+        if (record.categoryLocked && record.tagsLocked) {
+          report.skipped++
+          return report
         }
-        catch (error) { failure = error }
         try {
-          await this.lock('write', /** Handle the selected workflow values.
- * @returns {Promise<void>} Operation result.
- */
-            async () => {
-              if (await this.read(input.source) !== input.raw)
-                throw new WorkspaceError('打标签期间源文件发生变化，本次结果未覆盖新内容', 409)
-              /** Current state value.
- * @type {import('./shared.js').State}
- */
+          if (await this.read(selected.source) !== selected.raw)
+            throw new WorkspaceError('打标签前来源发生变化，请重新运行', 409)
+          /** Identity comments are necessary only for legacy, unscanned root drafts.
+           * @type {string} */
+          const raw = !selected.source.includes('/') && !markerPattern.test(selected.raw)
+            ? withMarker(selected.raw, selected.id) : selected.raw
+          /** Only a complete classification may change the file and index.
+           * @type {{next:string,fresh:boolean}} */
+          const { next, fresh } = await this.classify(record, raw, initial.timeZone, taxonomy)
+          await this.lock('write', /** Reject any intervening editor or index change.
+           * @returns {Promise<void>} Publishes the checked revision and metadata.
+           */ async () => {
+              /** Preserve independent operations that finished during generation.
+               * @type {import('./shared.js').State} */
               const state = await this.state()
-              /** Current record value.
- * @type {import('./shared.js').StoredRecord}
- */
-              const record = state.records[input.id]
-              if (!record || record.hash !== input.record.hash)
-                throw new WorkspaceError('打标签期间索引发生变化', 409)
-              if (result) {
-                /** Metadata can be published only after rechecking the source and index.
-                 * @type {string} */
-                const next = result.next
-                record.tags = result.tags
-                unchanged = result.fresh && next === input.raw
-                if (next !== input.raw) {
-                  await this.replaceSource(input.source, input.raw, next)
-                  record.revision = hash(next)
-                  record.updatedAt = this.now().toISOString()
-                  if (!input.archived) {
-                    record.content = stripMarker(next)
-                    record.hash = hash(record.content)
-                  }
+              if (!XEUtils.isEqual(state.records[record.id], owner) || await this.read(selected.source) !== selected.raw)
+                throw new WorkspaceError('打标签期间来源或索引发生变化，本次结果未覆盖新内容', 409)
+              if (fresh && next === selected.raw) {
+                report.skipped++
+                return
+              }
+              if (next !== selected.raw) {
+                await this.preserve(record.id, selected.raw)
+                await this.replaceSource(selected.source, selected.raw, next)
+                record.revision = hash(next)
+                record.updatedAt = this.now().toISOString()
+                if (!selected.archived) {
+                  record.content = stripMarker(next)
+                  record.hash = hash(record.content)
                 }
-                record.taggedHash = tagDigest(record.kind === 'link'
-                  ? resourceTagText(record)
-                  : record.content, null)
-                record.tagStatus = 'tagged'
-                record.tagError = null
-                if (record.archivePath && !unchanged)
-                  record.archiveStatus = 'pending'
               }
-              else {
-                record.tagStatus = 'error'
-                record.tagError = message(failure)
-              }
+              record.taggedHash = tagDigest(record.kind === 'link' ? resourceTagText(record) : record.content, null)
+              if (record.archivePath)
+                record.archiveStatus = 'pending'
+              state.records[record.id] = record
               await this.saveState(state)
+              report.processed++
             })
-          if (failure)
-            this.failure(report, input.id, input.record.title, failure)
-          else if (unchanged)
-            report.skipped++
-          else
-            report.processed++
         }
-        catch (error) { this.failure(report, input.id, input.record.title, error) }
+        catch (error) { this.failure(report, record.id, record.title, error) }
         return report
       })
   }
@@ -1994,16 +2008,17 @@ export class Workspace {
      * @type {string} */
     const original = record.content
     try {
-      if (tag) {
+      if (tag && !(record.categoryLocked && record.tagsLocked)) {
+        /** Use the same local alias resolution as in-place classification.
+         * @type {import('./taxonomy.js').Taxonomy} */
+        const taxonomy = await readTaxonomy(this)
+        Object.assign(record, taxonomyFields(articleMetadata(original), taxonomy))
         /** Stage metadata in memory so failure cannot edit a draft or the retained note.
          * @type {Awaited<ReturnType<Workspace['classify']>>} */
         const result = await this.lock('tag', /** Reuse the single-file classifier without writing its input.
          * @returns {ReturnType<Workspace['classify']>} Portable article metadata.
-         */ () => this.classify(record, original, initial.timeZone))
+         */ () => this.classify(record, original, initial.timeZone, taxonomy))
         record.content = result.next
-        record.tags = result.tags
-        record.tagStatus = 'tagged'
-        record.tagError = null
       }
       record.kind = 'article'
       await this.lock('write', /** Publish after validating the selected source, index and archive destination.
