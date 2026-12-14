@@ -1180,7 +1180,7 @@ export class Workspace {
         /** Reuse the same one-to-one move and duplicate-marker rules as local reading.
          * @type {import('./shared.js').State} */
         const view = { ...state, records: { ...state.records } }
-        await reconcileDocuments(this, view)
+        await reconcileDocuments(this, view, await readTaxonomy(this))
         /** Accept only this exact revision.
          * @type {import('./shared.js').StoredRecord|undefined} */
         const found = Object.values(view.records).find(/** Select the live identity.
