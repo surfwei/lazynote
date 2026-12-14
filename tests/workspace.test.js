@@ -148,7 +148,7 @@ test('link rejects failed metadata without publishing a bookmark or removing its
     expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
     expect(await text(root, 'links.md')).toBe(original)
     expect((await store.snapshot()).records).toEqual([])
-    expect(await readdir(root)).not.toContain('links')
+    expect(await readdir(join(root, 'links'))).toEqual([])
   })
 
 test('link mixed batches publish only complete bookmarks and preserve failed source lines', /** Sequential processing isolates failed required stages from successful siblings.
@@ -369,7 +369,7 @@ test('tag writes portable frontmatter while preserving authored prose and custom
     })
     expect(written.slice(written.indexOf('\n---\n') + 5)).toBe(`\n# 原稿\n\nhttps://example.com/do-not-fetch\n  原样缩进\n\n<!-- lazynote:${record.id} -->`)
     expect(await text(root, `.lazynote/history/${record.id}/${digest(original)}.md`)).toBe(original)
-    expect(await readdir(root)).not.toContain('blogs')
+    expect(await readdir(join(root, 'blogs'))).toEqual([])
     expect(await store.tag('原稿.md')).toMatchObject({ skipped: 1, failed: 0 })
     expect(await text(root, '原稿.md')).toBe(written)
     expect(tagger).toHaveBeenCalledTimes(1)
@@ -1164,6 +1164,7 @@ test('blocked archive directory keeps intake pending and a fresh run archives on
     /** No durable or cached new item exists before publication.
      * @type {import('../src/shared.js').State} */
     const index = await store.state()
+    await rm(join(root, 'links'), { recursive: true })
     await writeFile(join(root, 'links'), '已有文件，不可覆盖')
     await writeFile(join(root, 'links.md'), 'https://example.org/recover\n')
     expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
