@@ -4,7 +4,6 @@
   margin: 18px 0;
   overflow: hidden;
   border: 1px solid var(--rule);
-  border-radius: 4px;
 }
 
 .markdown .code-heading {
@@ -18,7 +17,7 @@
 .markdown .code-language {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 14px;
+  font-size: .875rem;
   line-height: 1.5;
 }
 
@@ -37,13 +36,13 @@
 
 .markdown code .hljs-comment,
 .markdown code .hljs-quote {
-  color: #6b7569;
+  color: var(--muted);
 }
 
 .markdown code .hljs-keyword,
 .markdown code .hljs-selector-tag,
 .markdown code .hljs-deletion {
-  color: #974731;
+  color: var(--danger);
 }
 
 .markdown code .hljs-string,
@@ -51,7 +50,7 @@
 .markdown code .hljs-addition,
 .markdown code .hljs-template-tag,
 .markdown code .hljs-template-variable {
-  color: #3f6b43;
+  color: var(--code-string);
 }
 
 .markdown code .hljs-title,
@@ -60,7 +59,7 @@
 .markdown code .hljs-built_in,
 .markdown code .hljs-selector-id,
 .markdown code .hljs-selector-class {
-  color: #345f87;
+  color: var(--accent);
 }
 
 .markdown code .hljs-attr,
@@ -69,21 +68,21 @@
 .markdown code .hljs-variable,
 .markdown code .hljs-symbol,
 .markdown code .hljs-bullet {
-  color: #78553a;
+  color: var(--code-type);
 }
 
 .markdown code .hljs-tag,
 .markdown code .hljs-name,
 .markdown code .hljs-meta,
 .markdown code .hljs-selector-pseudo {
-  color: #74537b;
+  color: var(--code-type);
 }
 
 .markdown code .hljs-subst,
 .markdown code .hljs-operator,
 .markdown code .hljs-punctuation,
 .markdown code .hljs-params {
-  color: #354036;
+  color: var(--ink);
 }
 
 .markdown code .hljs-section,

@@ -1,0 +1,122 @@
+import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseHTML } from 'linkedom'
+import { expect, test, vi } from 'vitest'
+import { createApplication } from '../src/api.js'
+import { createSettingApplication } from '../src/setting-api.js'
+import { client } from '../src/client/api/client.js'
+import { loadPreferences, preferences } from '../src/client/preferences.js'
+import { Workspace } from '../src/workspace.js'
+
+test('本机阅读入口把工作区外观应用到文档，重开时跟随更新后的系统设置', /** Exercise the actual reader projection and the document contract consumed by Carbon.
+ * @returns {Promise<void>} Checks that prior overrides do not survive a new preference load.
+ */ async () => {
+  /** Never use the caller’s preferences or port.
+   * @type {string} */
+  const root = await mkdtemp(join(tmpdir(), 'lazynote-appearance-'))
+  /** One live read-only workspace, as on a directly opened article route.
+   * @type {Workspace} */
+  const workspace = new Workspace(root)
+  await workspace.initialize()
+  /** Serve real local preferences without building the browser bundle.
+   * @type {import('node:http').Server} */
+  const server = createApplication(workspace).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  /** Restore the shared transport after this isolated exercise.
+   * @type {string|undefined} */
+  const base = client.defaults.baseURL
+  /** The reader receives no setting capability or browser credentials.
+   * @type {Document} */
+  const { document } = parseHTML('<html><body></body></html>')
+  vi.stubGlobal('document', document)
+  vi.stubGlobal('sessionStorage', { getItem: vi.fn().mockReturnValue(null) })
+  try {
+    client.defaults.baseURL = `http://127.0.0.1:${(/** @type {import('node:net').AddressInfo} */ (server.address())).port}/api`
+    /** User-editable settings, not a copy of the application defaults.
+     * @type {string} */
+    const file = join(root, 'config/settings.yml')
+    await writeFile(file, 'theme: dark\ndensity: compact\nfontSize: 24\nlineWidth: 980\n')
+    await loadPreferences()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.dataset.density).toBe('compact')
+    expect(document.documentElement.style.getPropertyValue('--reading-size')).toBe('1.5rem')
+    expect(document.documentElement.style.getPropertyValue('--reading-width')).toBe('980px')
+    await writeFile(file, 'theme: light\ndensity: comfortable\nfontSize: 16\nlineWidth: 420\n')
+    await loadPreferences()
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.dataset.density).toBe('comfortable')
+    expect(document.documentElement.style.getPropertyValue('--reading-size')).toBe('1rem')
+    expect(document.documentElement.style.getPropertyValue('--reading-width')).toBe('420px')
+    await writeFile(file, 'theme: system\n')
+    await loadPreferences()
+    expect(document.documentElement.dataset.theme).toBe('system')
+  }
+  finally {
+    client.defaults.baseURL = base
+    preferences.value = null
+    vi.unstubAllGlobals()
+    server.close()
+    server.closeAllConnections()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('设置中心只采用已读取或已保存的外观，无效输入与过期修订不会覆盖配置', /** Use a real protected settings endpoint in place of a browser origin.
+ * @returns {Promise<void>} Covers first load, validation, conflict and reopening.
+ */ async () => {
+  /** Isolate the file, server and authorization.
+   * @type {string} */
+  const root = await mkdtemp(join(tmpdir(), 'lazynote-appearance-setting-'))
+  /** Workspace independent of the reader test.
+   * @type {Workspace} */
+  const workspace = new Workspace(root)
+  await workspace.initialize()
+  /** Bind a temporary capability to this test only.
+   * @type {string} */
+  const token = crypto.randomUUID()
+  /** Loopback management origin.
+   * @type {import('node:http').Server} */
+  const server = createSettingApplication(workspace, token).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  /** Resolve same-origin calls as in a browser while still using the real transport.
+   * @type {URL} */
+  const address = new URL(`http://127.0.0.1:${(/** @type {import('node:net').AddressInfo} */ (server.address())).port}/#token=${token}`)
+  /** Keep the original network boundary for requests using relative URLs.
+   * @type {typeof fetch} */
+  const send = fetch
+  vi.stubGlobal('location', address)
+  vi.stubGlobal('history', { replaceState: vi.fn() })
+  vi.stubGlobal('fetch', /** Resolve a browser-relative request on this isolated origin.
+   * @param {string} path Local API path.
+   * @param {RequestInit} options Headers and form payload.
+   * @returns {Promise<Response>} Actual response.
+   */ (path, options) => send(new URL(path, address), options))
+  try {
+    /** Load after the listener capability is available.
+     * @type {typeof import('../src/client/api/modules/setting.api.js')} */
+    const { settingApi, savedSettings } = await import('../src/client/api/modules/setting.api.js')
+    await writeFile(join(root, 'config/settings.yml'), 'theme: light\nhome: blogs\n')
+    /** Use the same revision for invalid writes, valid submission and a stale resubmission.
+     * @type {{revision:string}} */
+    const { revision } = await settingApi('GET', 'settings')
+    expect(savedSettings.value.theme).toBe('light')
+    for (/** Each field must be rejected independently.
+     * @type {object} */ const settings of [{ theme: 'automatic' }, { fontSize: 11 }, { lineWidth: 1601 }, { density: 'small' }])
+      await expect(settingApi('PUT', 'settings', { revision, settings })).rejects.toMatchObject({ status: 400 })
+    /** The appearance tab cannot replace settings owned by another tab.
+     * @type {import('../src/client/appearance.js').Appearance} */
+    const settings = { theme: 'dark', density: 'compact', fontSize: 32, lineWidth: 320 }
+    await settingApi('PUT', 'settings', { revision, settings })
+    await expect(settingApi('PUT', 'settings', { revision, settings: { theme: 'system' } })).rejects.toMatchObject({ status: 409 })
+    expect(savedSettings.value).toMatchObject(settings)
+    expect((await settingApi('GET', 'settings')).settings).toMatchObject({ ...settings, home: 'blogs' })
+  }
+  finally {
+    vi.unstubAllGlobals()
+    server.close()
+    server.closeAllConnections()
+    await rm(root, { recursive: true, force: true })
+  }
+})

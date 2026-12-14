@@ -286,19 +286,18 @@ input { flex: 1; min-inline-size: 0; min-block-size: 48px; }
 input:focus-visible { outline: none; }
 input::placeholder { color: var(--muted); }
 .search-pane { min-block-size: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
-.summary, p, .kind, .excerpt { color: var(--muted); font-size: 15px; }
+.summary, p, .kind, .excerpt { color: var(--muted); font-size: .9375rem; }
 p { padding: 16px; }
 [role='alert'] { color: var(--danger); }
-.choice, .more { display: flex; inline-size: 100%; gap: 16px; padding: 12px 16px; text-align: start; border-block-start: 1px solid var(--rule); }
+.choice, .more { display: flex; inline-size: 100%; gap: var(--space); padding: calc(.75 * var(--space)) 1rem; text-align: start; border-block-start: 1px solid var(--rule); }
 .choice:hover, .choice:focus-visible { background: var(--canvas); }
 .choice:focus-visible, .more:focus-visible { outline-offset: -2px; }
 .kind { flex: none; line-height: 27px; }
 .excerpt { display: grid; min-inline-size: 0; gap: 4px; line-height: 1.6; }
-strong, .matched-title { font-size: 18px; line-height: 1.5; }
+strong, .matched-title { font-size: 1.125rem; line-height: 1.5; }
 mark { background: var(--accent-wash); color: var(--accent); font-weight: 600; text-decoration: underline; }
 @media (width < 480px) {
   .workspace-search { margin-block-start: 12px; inline-size: calc(100% - 24px); max-block-size: calc(100dvh - 24px); }
   .choice { gap: 10px; }
-  input { font-size: 16px; }
 }
 </style>

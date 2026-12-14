@@ -1,5 +1,6 @@
 import { shallowRef } from 'vue'
 import { readPreferences } from './api/modules/preferences.api.js'
+import { applyAppearance } from './appearance.js'
 import { isPublic } from './public-mode.js'
 
 /** @typedef {{workspaceId:string,home:string,language:string,theme:string,fontSize:number,lineWidth:number,density:string}} ReaderPreferences */
@@ -22,5 +23,7 @@ export async function loadPreferences() {
     // The shared transport already reports the error. Reading remains available without local history.
     preferences.value = null
   }
+  if (preferences.value)
+    applyAppearance(preferences.value)
   return preferences.value
 }

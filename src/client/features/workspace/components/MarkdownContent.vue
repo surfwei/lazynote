@@ -119,15 +119,17 @@ watch(html, enhance, { immediate: true, flush: 'post' })
 <style scoped>
 :deep(.code-heading) { justify-content: space-between; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
 :deep(.reference-problem) { color: var(--danger); overflow-wrap: anywhere; }
-:deep(.mermaid-block) { min-width: 0; max-width: 100%; margin: 20px 0; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
-:deep(.mermaid-block .code-heading) { justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); }
-:deep(.mermaid-status) { font-size: 14px; text-align: right; overflow-wrap: anywhere; }
-:deep(.mermaid-diagram) { max-width: 100%; overflow-x: auto; padding: 20px; background: #fff; }
+:deep(.mermaid-block) { min-width: 0; max-width: 100%; margin: 20px 0; border: 1px solid var(--rule); overflow: hidden; }
+:deep(.mermaid-block .code-heading) { gap: 12px; font-size: .875rem; color: var(--muted); }
+:deep(.mermaid-status) { text-align: right; overflow-wrap: anywhere; }
+/* Mermaid embeds a light palette in its SVG, including text and line colors. */
+:deep(.mermaid-diagram) { max-width: 100%; overflow-x: auto; padding: 20px; color-scheme: light; color: #161616; background: #fff; }
+:deep(.mermaid-diagram:focus-visible) { outline-color: var(--primary); }
 :deep(.mermaid-diagram:empty) { display: none; }
 :deep(.mermaid-diagram svg) { display: block; width: auto; max-width: none !important; height: auto; margin: 0 auto; }
 :deep(.mermaid-source) { border-top: 1px solid var(--rule); }
-:deep(.mermaid-source summary) { padding: 8px 16px; cursor: pointer; font-size: 14px; color: var(--muted); }
-:deep(.mermaid-source pre) { margin: 0; font-size: 14px; }
+:deep(.mermaid-source summary) { padding: 8px 16px; cursor: pointer; font-size: .875rem; color: var(--muted); }
+:deep(.mermaid-source pre) { margin: 0; }
 :deep(.mermaid-source code) { font-size: inherit; white-space: pre; overflow-wrap: normal; }
-:deep(.mermaid-block[data-state="error"] .mermaid-status) { color: #a84e43; }
+:deep(.mermaid-block[data-state="error"] .mermaid-status) { color: var(--danger); }
 </style>
