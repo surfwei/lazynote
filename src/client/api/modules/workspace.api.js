@@ -1,3 +1,4 @@
+import { preferences } from '../../preferences.js'
 import { client } from '../client.js'
 /**
  * Share the single GET workspace request across concurrent API consumers.
@@ -32,7 +33,9 @@ async function request(signal) {
      * Consume the standard success envelope already validated by the API client.
      * @type {import('axios').AxiosResponse<import('../../types.js').ApiEnvelope<import('../../../shared.js').WorkspaceSnapshot>>}
      */
-    const response = await client.get('/workspace', { signal })
+    const response = await client.get('/workspace', {
+      signal, headers: { 'X-LazyNote-Workspace': preferences.value?.workspaceId },
+    })
     return response.data.data
   }
   finally {

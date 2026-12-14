@@ -1,8 +1,8 @@
 <script setup>
-import dayjs from 'dayjs'
 import XEUtils from 'xe-utils'
 import { computed, nextTick, ref, shallowRef } from 'vue'
 import { settingApi } from '../api/modules/setting.api.js'
+import { historyTimestamp } from '../locale.js'
 
 /** @typedef {import('../../health.js').Health} Health */
 /** @typedef {import('../../health.js').Issue} Issue */
@@ -194,7 +194,7 @@ inspect('check')
       <div v-for="entry in matches.slice(0, limit)" :key="entry.id + entry.digest" class="revision">
         <button type="button" :aria-expanded="selected?.entry === entry" :disabled="busy || loadingHistory" @click="loadHistory(entry)">
           <code>{{ entry.path }}</code>
-          <span><time :datetime="entry.modified">{{ dayjs(entry.modified).format('YYYY-MM-DD HH:mm:ss') }}</time> · {{ entry.digest.slice(0, 10) }}</span>
+          <span><time :datetime="entry.modified">{{ historyTimestamp(entry.modified) }}</time> · {{ entry.digest.slice(0, 10) }}</span>
         </button>
         <pre v-if="selected?.entry === entry">{{ selected.content }}</pre>
       </div>
