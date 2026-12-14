@@ -37,24 +37,27 @@ export function relativeHref(current, target) {
  * @returns {Promise<void>} Browser-ready assets relative to the static root.
  */
 async function writeStyles(site) {
-  /** Bun embeds these files in the binary's virtual root; npm keeps the source hierarchy.
+  /** Bun embeds each compile.assets entry under its basename beside the executable.
+   * @type {boolean} */
+  const compiled = import.meta.url.startsWith('file:///$bunfs/')
+  /** npm retains the source hierarchy; embedded fonts and carbon.css share a virtual root.
    * @type {URL} */
-  const root = new URL(import.meta.url.startsWith('file:///$bunfs/') ? './' : '../', import.meta.url)
+  const client = new URL(compiled ? './' : './client/', import.meta.url)
   /** Share the reader's exact palette, typography and system-theme rules.
    * @type {string} */
-  const carbon = await readFile(new URL('src/client/carbon.css', root), 'utf8')
-  await writeFile(join(site, 'site.css'), carbon + '\n' + await readFile(new URL('src/publication.css', root), 'utf8'))
+  const carbon = await readFile(new URL('carbon.css', client), 'utf8')
+  await writeFile(join(site, 'site.css'), carbon + '\n' + await readFile(new URL('./publication.css', import.meta.url), 'utf8'))
   await mkdir(join(site, 'fonts'))
   for (/** Latin subsets shipped with the reader.
    * @type {string} */ const face of ['sans-latin-400', 'sans-latin-600', 'mono-latin-400']) {
     /** Same filename as the stylesheet's relative reference.
      * @type {string} */
     const path = `fonts/ibm-plex-${face}-normal.woff2`
-    await writeFile(join(site, path), await readFile(new URL(`src/client/${path}`, root)))
+    await writeFile(join(site, path), await readFile(new URL(path, client)))
   }
   for (/** Preserve the SIL Open Font License for each family.
    * @type {string} */ const license of ['IBM-Plex-LICENSE.txt', 'IBM-Plex-Mono-LICENSE.txt'])
-    await writeFile(join(site, license), await readFile(new URL(`public/${license}`, root)))
+    await writeFile(join(site, license), await readFile(new URL(compiled ? license : `../public/${license}`, import.meta.url)))
 }
 
 /** Readers and crawlers receive the same standalone HTML.
