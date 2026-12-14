@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
 import { stringify } from 'yaml'
 import { previewClassifier, testModel, validateTaxonomyPrompt } from './ai.js'
 import { parseModels, validateModels } from './models.js'
+import { revision } from './setting-revision.js'
 import { defaultTaxonomyPrompt } from './templates.js'
 import { WorkspaceError } from './workspace.js'
 
@@ -13,14 +13,6 @@ const modelsFile = 'config/models.yml'
 /** The prompt is independently editable without touching model definitions.
  * @type {string} */
 const promptFile = 'config/prompts/taxonomy.md'
-
-/** Distinguish absent files from existing empty files.
- * @param {string|null} raw Exact current text.
- * @returns {string} Opaque file revision.
- */
-function revision(raw) {
-  return createHash('sha256').update(JSON.stringify(raw)).digest('hex')
-}
 
 /** Serialize one form write with all other workspace writers.
  * @param {Workspace} workspace Current workspace.
@@ -34,9 +26,12 @@ async function save(workspace, file, expected, text) {
   return workspace.lock('write', /** Check the file inside the write lock.
    * @returns {Promise<string>} Committed revision.
    */ async () => {
-    if (revision(await workspace.read(file)) !== expected)
+    /** Keep the approved bytes for the final comparison after staging.
+     * @type {string|null} */
+    const raw = await workspace.read(file)
+    if (revision(raw) !== expected)
       throw new WorkspaceError(`${file} 已被修改。请保留输入，重新载入后再核对。`, 409)
-    await workspace.atomic(file, text)
+    await workspace.atomic(file, text, raw)
     return revision(text)
   })
 }
@@ -114,20 +109,20 @@ async function savePrompt(workspace, body) {
 
 /** Pin each explicit action to the exact saved service the user reviewed. A second file
  * read could redirect a private sample to a different provider with the same profile ID.
+ * @param {'test'|'preview'} action Explicit operation bound by the route.
  * @param {Workspace} workspace Selected workspace.
  * @param {object} body Explicit profile and optional sample.
- * @param {boolean} preview True only for the dedicated sample endpoint.
  * @returns {Promise<object>} Validated classification or connection status, never a raw completion.
  * @throws {WorkspaceError} Changed configuration, rejected sample or unavailable provider.
  */
-async function runModel(workspace, body, preview) {
+async function runModel(action, workspace, body) {
   /** Only server-owned file contents can determine the endpoint or key reference.
    * @type {string|null} */
   const saved = await workspace.read(modelsFile)
   if (revision(saved) !== body?.revision)
     throw new WorkspaceError('模型配置已变化。请重新载入并核对服务地址后再试。', 409)
   try {
-    if (preview) {
+    if (action === 'preview') {
       return await previewClassifier(workspace, {
         id: body.id, title: body.title, content: body.content, prompt: preference(body.prompt),
       }, saved)
@@ -142,24 +137,6 @@ async function runModel(workspace, body, preview) {
   }
 }
 
-/** Send only the classifier's fixed connection probe.
- * @param {Workspace} workspace Selected workspace.
- * @param {object} body Selection and revision.
- * @returns {Promise<object>} Successful connection status.
- */
-function connect(workspace, body) {
-  return runModel(workspace, body, false)
-}
-
-/** Preview only the submitted sample and preference draft.
- * @param {Workspace} workspace Selected workspace.
- * @param {object} body Selection and sample.
- * @returns {Promise<object>} Validated preview.
- */
-function preview(workspace, body) {
-  return runModel(workspace, body, true)
-}
-
 /** Capability-protected model operations only.
  * @type {Record<string,(workspace:Workspace,body:object)=>Promise<object>>} */
 const modelRoutes = {
@@ -167,8 +144,8 @@ const modelRoutes = {
   'PUT models': saveProfiles,
   'GET models/prompt': getPrompt,
   'PUT models/prompt': savePrompt,
-  'POST models/test': connect,
-  'POST models/preview': preview,
+  'POST models/test': runModel.bind(null, 'test'),
+  'POST models/preview': runModel.bind(null, 'preview'),
 }
 
 export { modelRoutes }

@@ -3,10 +3,11 @@ import { link, lstat, mkdir, readdir, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { parse as parseEnv } from 'dotenv'
 import { parse, stringify } from 'yaml'
+import { sourceMarker } from './documents.js'
+import { frontMatter } from './front-matter.js'
 import { readTaxonomy, taxonomyIndex, termKey } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
 import { relocateReferences } from './workflow.js'
-import { sourceMarker } from './workspace.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
 /** @typedef {import('./shared.js').StoredRecord} RecordEntry */
@@ -35,7 +36,7 @@ const reserved = new Set([
 function diagnose(lines, review, path, raw, indexed = []) {
   /** Markdown headers take precedence over cached tags.
    * @type {string|undefined} */
-  const header = raw?.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1]
+  const header = raw?.match(frontMatter)?.[1]
   /** Non-array and non-text terms need manual review too.
    * @type {unknown} */
   let tags = indexed

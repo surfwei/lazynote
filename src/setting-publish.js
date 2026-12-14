@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument } from 'yaml'
@@ -6,6 +5,7 @@ import { checkedFile, previewPublication, publicationAllowlist } from './publica
 import { validateTaxonomy } from './taxonomy.js'
 import { publicationExclusions, publicationMapping } from './publication-rules.js'
 import { parseSeo, validateSeo } from './seo.js'
+import { revision } from './setting-revision.js'
 import { WorkspaceError } from './workspace.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
@@ -43,7 +43,7 @@ async function snapshot(workspace) {
    * @param {string} path Fixed filename.
    * @returns {Promise<string|null>} Unmodified source.
    */ path => read(workspace, path)))
-  return { raw, revision: createHash('sha256').update(JSON.stringify(raw)).digest('hex') }
+  return { raw, revision: revision(raw) }
 }
 
 /** Never preview or apply a stale form.
@@ -161,7 +161,7 @@ async function save(workspace, body) {
       for (/** Each replacement is preceded by its own final byte check.
        * @type {number} */ let i = 0; i < next.length; i++) {
         if (next[i] !== raw[i]) {
-          await workspace.replaceSource(files[i], raw[i], next[i])
+          await workspace.atomic(files[i], next[i], raw[i])
           installed.push(i)
         }
       }
@@ -173,10 +173,20 @@ async function save(workspace, body) {
       return project(saved)
     }
     catch (error) {
+      /** A second editor may own one destination, not the rest of the rollback.
+       * @type {unknown} */
+      let failure = error
       for (/** Restore in reverse order, only if our own bytes are still in place.
-       * @type {number} */ const i of installed.reverse())
-        await workspace.replaceSource(files[i], next[i], raw[i])
-      throw error
+       * @type {number} */ const i of installed.reverse()) {
+        try {
+          await workspace.atomic(files[i], raw[i], next[i])
+        }
+        catch (restoreError) {
+          if (!(restoreError instanceof WorkspaceError && restoreError.status === 409))
+            failure = restoreError
+        }
+      }
+      throw failure
     }
   })
 }

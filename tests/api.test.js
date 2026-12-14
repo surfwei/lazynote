@@ -131,6 +131,12 @@ test('网页只读当前工作区的阅读设置，不泄露其他配置或路�
          * @type {{data:{workspaceId:string}}} */
         const initial = await (await fetch(url)).json()
         expect(initial.data.workspaceId).toMatch(/^[a-f0-9]{64}$/)
+        /** An open reader may be pointing at a restarted port owned by a different directory.
+         * @type {Response} */
+        const changed = await fetch(`${address}/api/workspace`, { headers: { 'X-LazyNote-Workspace': '0'.repeat(64) } })
+        expect(changed.status).toBe(409)
+        expect(await changed.json()).toMatchObject({ data: null, message: expect.stringContaining('重新加载') })
+        expect((await fetch(`${address}/api/workspace`, { headers: { 'X-LazyNote-Workspace': initial.data.workspaceId } })).status).toBe(200)
         /** Unknown YAML fields can contain credentials and are never public settings.
          * @type {string} */
         const raw = 'theme: dark\nwebPort: 5891\nhome: notes\nsecret: private-value\n'

@@ -8,6 +8,7 @@ import { createApplication } from '../src/api.js'
 import { createSettingApplication } from '../src/setting-api.js'
 import { client } from '../src/client/api/client.js'
 import { loadPreferences, preferences } from '../src/client/preferences.js'
+import { displayDate } from '../src/client/stores/workspace.js'
 import { Workspace } from '../src/workspace.js'
 
 test('本机阅读入口把工作区外观应用到文档，重开时跟随更新后的系统设置', /** Exercise the actual reader projection and the document contract consumed by Carbon.
@@ -37,8 +38,11 @@ test('本机阅读入口把工作区外观应用到文档，重开时跟随更�
     /** User-editable settings, not a copy of the application defaults.
      * @type {string} */
     const file = join(root, 'config/settings.yml')
-    await writeFile(file, 'theme: dark\ndensity: compact\nfontSize: 24\nlineWidth: 980\n')
+    await writeFile(file, 'theme: dark\ndensity: compact\nfontSize: 24\nlineWidth: 980\nlanguage: en-US\n')
     await loadPreferences()
+    expect(document.documentElement.lang).toBe('en-US')
+    expect(displayDate('2026-12-28', 'Pacific/Honolulu')).toBe('12/28/2026')
+    expect(displayDate('2026-12-28T01:00:00Z', 'Pacific/Honolulu')).toBe('12/27/2026')
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(document.documentElement.dataset.density).toBe('compact')
     expect(document.documentElement.style.getPropertyValue('--reading-size')).toBe('1.5rem')
@@ -46,6 +50,8 @@ test('本机阅读入口把工作区外观应用到文档，重开时跟随更�
     await writeFile(file, 'theme: light\ndensity: comfortable\nfontSize: 16\nlineWidth: 420\n')
     await loadPreferences()
     expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.lang).toBe('zh-CN')
+    expect(displayDate('2026-12-28', 'Pacific/Honolulu')).toBe('2026.12.28')
     expect(document.documentElement.dataset.density).toBe('comfortable')
     expect(document.documentElement.style.getPropertyValue('--reading-size')).toBe('1rem')
     expect(document.documentElement.style.getPropertyValue('--reading-width')).toBe('420px')

@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it'
 import { articleBody, referenceLinks } from '../references.js'
 import { highlightCode } from './highlight.js'
 import { icons } from './icons.js'
+import { displayDate } from './stores/workspace.js'
 import './syntax.css'
 
 /** Record labels and icons contain no layout instructions or promotional descriptions.
@@ -182,20 +183,7 @@ export function recordMetadata(record, zone) {
   function date(value) {
     if (!value)
       return ''
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value))
-      return value.replaceAll('-', '.')
-    /** Parsed retained instant; invalid values remain visibly unknown.
-     * @type {Date}
-     */
-    const instant = new Date(value)
-    return Number.isFinite(instant.getTime())
-      ? new Intl.DateTimeFormat('zh-CN', {
-          timeZone: zone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(instant)
-      : '日期未知'
+    return displayDate(value, zone)
   }
   if (record.kind === 'link') {
     /** Source hostname shown without URL credentials or paths.

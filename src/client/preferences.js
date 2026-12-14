@@ -1,8 +1,9 @@
 import { shallowRef } from 'vue'
 import { readPreferences } from './api/modules/preferences.api.js'
 import { applyAppearance } from './appearance.js'
+import { applyLocale } from './locale.js'
 
-/** @typedef {{workspaceId:string,home:string,language:string,theme:string,fontSize:number,lineWidth:number,density:string}} ReaderPreferences */
+/** @typedef {import('../settings.js').Settings & {workspaceId:string}} ReaderPreferences */
 
 /** Never use an unscoped history when the workspace could not be identified.
  * @type {import('vue').ShallowRef<ReaderPreferences|null>} */
@@ -20,7 +21,9 @@ export async function loadPreferences() {
     // The shared transport already reports the error. Reading remains available without local history.
     preferences.value = null
   }
-  if (preferences.value)
+  if (preferences.value) {
+    applyLocale(preferences.value)
     applyAppearance(preferences.value)
+  }
   return preferences.value
 }

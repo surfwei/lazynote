@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import { isScalar, parseDocument } from 'yaml'
+import { frontMatter, startsFrontMatter } from './front-matter.js'
 
 /** Markdown structure is used only to locate code and verify relocated references.
  * @type {InstanceType<typeof MarkdownIt>}
@@ -92,7 +93,9 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
   /** Current front value.
  * @type {RegExpMatchArray | null}
  */
-  const front = text.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)
+  const front = text.match(frontMatter)
+  if (!front && startsFrontMatter.test(text))
+    throw new Error('文章 YAML 头部未闭合，无法安全重定位附件')
   if (front)
     protectedRanges.push({ start: 0, end: front[0].length })
   for (/** Current token value.
@@ -118,10 +121,10 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
   if (front) {
     /** Only the cover scalar is relocated; leave comments, dates and custom metadata alone.
      * @type {number} */
-    const offset = text.indexOf('\n') + 1
+    const offset = text.indexOf('\n', text.indexOf('---')) + 1
     /** Parse exactly the YAML, with ranges relative to its first line.
      * @type {import('yaml').Document} */
-    const metadata = parseDocument(front[0].slice(offset).replace(/---(?:\r?\n)?$/, ''))
+    const metadata = parseDocument(front[1])
     if (metadata.errors.length)
       throw new Error('文章 YAML 头部无效，无法安全重定位附件')
     /** Alias or composite covers cannot be changed without potentially changing other fields.

@@ -6,9 +6,11 @@ import BaseIcon from '../../components/base/BaseIcon.vue'
 import { kinds } from '../../presentation.js'
 import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
+import CardGridSkeleton from './components/CardGridSkeleton.vue'
 import RecordCard from './components/RecordCard.vue'
 import TopicLinks from './components/TopicLinks.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
+import WorkspaceReadStatus from './components/WorkspaceReadStatus.vue'
 
 /** Vue Router decodes tag names, including reserved characters, exactly once.
  * @type {Readonly<{tag:string}>} */
@@ -103,22 +105,9 @@ onBeforeUnmount(store.cancel)
         @change="changePage"
       />
     </header>
-    <div v-if="store.error" class="notice notice-error" role="alert">
-      <span>{{ store.snapshot ? '刷新失败，保留上次内容。' : '读取失败。' }}{{ store.error }}</span>
-      <button class="text-button" @click="store.retry">重试</button>
-    </div>
-    <div v-else-if="store.loading && (!store.snapshot || store.elapsed >= 3)" class="notice" role="status">
-      <span>正在读取本地文件…</span>
-      <template v-if="store.elapsed >= 8">
-        <button class="text-button" @click="store.cancel">取消读取</button>
-        <button class="text-button" @click="store.retry">重试</button>
-      </template>
-    </div>
-    <section v-else-if="!store.snapshot" class="results-empty">
-      <h2>读取已取消</h2>
-      <button class="button" @click="store.refresh">重新读取</button>
-    </section>
-    <template v-if="store.snapshot">
+    <WorkspaceReadStatus />
+    <CardGridSkeleton v-if="store.loading && !store.snapshot" />
+    <template v-else-if="store.snapshot">
       <TopicLinks heading="相近主题" :tags="archive.related.slice(0, 6)" />
       <section v-if="!results.total" class="results-empty">
         <h2>这个主题下还没有记录</h2>
