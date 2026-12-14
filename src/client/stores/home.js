@@ -1,51 +1,28 @@
-/** Keep each home section short and independent of list pagination.
+/** Bound the browser's private history to one page, independent of the shorter home preview.
  * @type {number} */
-const limit = 6
-
-/** Keep at most six references in snapshot order for ties, without sorting or copying the full collection.
- * @param {import('../../shared.js').NoteRecord[]} group A single activity section.
- * @param {import('../../shared.js').NoteRecord} record Candidate from the current snapshot.
- * @param {'updatedAt'|'archivedAt'} field ISO timestamp defining this section.
- * @returns {void}
- */
-function insertRecent(group, record, field) {
-  /** Older archives may only have their original calendar day.
-   * @type {string} */
-  const date = record[field] || record.date
-  /** Look back only as far as this item can move.
-   * @type {number} */
-  let index = group.length
-  while (index > 0 && (group[index - 1][field] || group[index - 1].date) < date)
-    index--
-  if (index < limit) {
-    if (group.length === limit)
-      group.pop()
-    group.splice(index, 0, record)
-  }
-}
-
-/** Keep first collection distinct from later edits, independent of the last list's filters.
- * @param {import('../../shared.js').NoteRecord[]} records Complete workspace snapshot.
- * @returns {{modified:import('../../shared.js').NoteRecord[],bookmarks:import('../../shared.js').NoteRecord[]}} Newest records in each section.
- */
-export function recentActivity(records) {
-  /** Changes across every local record type.
-   * @type {import('../../shared.js').NoteRecord[]} */
-  const modified = []
-  /** Collected resources only, by first successful archive time.
-   * @type {import('../../shared.js').NoteRecord[]} */
-  const bookmarks = []
-  for (/** Current visible record.
-   * @type {import('../../shared.js').NoteRecord} */ const record of records) {
-    insertRecent(modified, record, 'updatedAt')
-    if (record.kind === 'link')
-      insertRecent(bookmarks, record, 'archivedAt')
-  }
-  return { modified, bookmarks }
-}
+const limit = 24
 
 /** @typedef {{id:string,day:string}} Visit */
-/** @typedef {{record:import('../../shared.js').NoteRecord,day:string}} RecentRead */
+/** @typedef {{record:import('../../shared.js').NoteRecord,day:string,progress?:number|null}} RecentRead */
+
+/** The snapshot is already newest first by initial collection. Editing a document or
+ * archiving a draft later must not move it up the home list or change its displayed date.
+ * @param {import('../../shared.js').NoteRecord[]} records Complete unfiltered snapshot.
+ * @returns {RecentRead[]} First-seen dates and records in the server's stable order.
+ */
+export function recentActivity(records) {
+  /** Keep the overview small without copying bodies or sorting the collection.
+   * @type {RecentRead[]} */
+  const rows = []
+  for (/** Only the first screenful of additions.
+   * @type {number} */ let index = 0; index < 8 && index < records.length; index++) {
+    /** Use the same instant for ordering and display, including archived blogs.
+     * @type {import('../../shared.js').NoteRecord} */
+    const record = records[index]
+    rows.push({ record, day: record.createdAt })
+  }
+  return rows
+}
 
 /** Retain only recent identities and calendar days, never titles, paths, queries or content.
  * @param {string|null} workspaceId Opaque local identity, unavailable for public or unidentified workspaces.
@@ -96,14 +73,37 @@ export function readingHistory(workspaceId) {
    * @throws {DOMException} The browser may deny access to storage.
    */
   function recent(records) {
-    /** At most six visits, independently ordered from the snapshot.
+    /** History order remains independent of the server's first-seen order.
+     * @type {Visit[]} */
+    const visits = read()
+    if (!visits.length)
+      return []
+    /** Allocate only for the bounded history, not the complete workspace.
+     * @type {Map<string,import('../../shared.js').NoteRecord|null>} */
+    const matches = new Map()
+    for (/** Current or deleted identity.
+     * @type {Visit} */ const { id } of visits)
+      matches.set(id, null)
+    /** Stop scanning once every recorded visit is accounted for.
+     * @type {number} */
+    let remaining = visits.length
+    for (/** The live title and path follow renames.
+     * @type {import('../../shared.js').NoteRecord} */ const record of records) {
+      if (matches.get(record.id) === null) {
+        matches.set(record.id, record)
+        remaining--
+        if (!remaining)
+          break
+      }
+    }
+    /** Discard missing documents rather than linking to unavailable content.
      * @type {RecentRead[]} */
     const results = []
-    for (/** Identity and local day of the last visit.
-     * @type {Visit} */ const { id, day } of read()) {
-      /** Stable IDs follow moved notes and drafts that have since been archived.
-       * @type {import('../../shared.js').NoteRecord|undefined} */
-      const record = records.find(item => item.id === id)
+    for (/** Current or deleted identity.
+     * @type {Visit} */ const { id, day } of visits) {
+      /** Current snapshot's title, URL and other metadata.
+       * @type {import('../../shared.js').NoteRecord|null} */
+      const record = matches.get(id)
       if (record)
         results.push({ record, day })
     }

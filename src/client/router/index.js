@@ -24,6 +24,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: defaultEntry },
     { path: '/home', name: 'home', component: HomePage, meta: { home: true } },
+    { path: '/recent', name: 'recent', component: HomePage, meta: { home: true } },
     { path: '/notes', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
     { path: '/categories', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
     { path: '/tags', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
@@ -72,8 +73,8 @@ function restoreScroll(to, from, saved) {
     // Local records resume once the title and body have actually mounted, including on direct visits.
     if (to.name !== 'record')
       document.querySelector('[data-scroll-root]')?.scrollTo({ top })
-    if (saved && from.meta.topic && typeof from.params.tag === 'string')
-      document.getElementById(`topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
+    if (saved && from.meta.topic && to.name !== 'record' && typeof from.params.tag === 'string')
+      document.getElementById(position?.focusId ?? `topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
     if (saved && (to.meta.category || to.meta.topic || to.meta.home) && typeof from.params.id === 'string') {
       /** Wait one additional frame for the restored list layout.
        * @returns {void} Restores keyboard context when the original card is still present.
@@ -102,9 +103,11 @@ function saveScroll(to, from) {
     return true
   /** A record can occur in more than one home section. Restore the actual link, even after advancing in the reader.
    * @type {string|undefined} */
-  const focusId = from.meta.home
-    ? document.activeElement?.closest('[data-home-entry]')?.id
-    : (from.meta.category || from.meta.topic) && typeof to.params.id === 'string' ? `record-${to.params.id}` : undefined
+  const focusId = to.meta.topic
+    ? document.activeElement?.id || undefined
+    : from.meta.home
+      ? document.activeElement?.closest('[data-home-entry]')?.id
+      : (from.meta.category || from.meta.topic) && typeof to.params.id === 'string' ? `record-${to.params.id}` : undefined
   positions.set(from.fullPath, {
     top: document.querySelector('[data-scroll-root]')?.scrollTop || 0,
     focusId,

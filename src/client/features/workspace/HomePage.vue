@@ -1,44 +1,82 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useEventListener } from 'vue-hooks-plus'
+import { useRoute } from 'vue-router'
+import { frequentTopics } from '../../../topics.js'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { preferences } from '../../preferences.js'
-import { categoryRoutes, kinds, titleOf } from '../../presentation.js'
 import { readingHistory, recentActivity } from '../../stores/home.js'
-import { useReading } from '../../stores/reading.js'
-import { displayDate, useWorkspace } from '../../stores/workspace.js'
+import { readingPosition } from '../../stores/reading.js'
+import { useWorkspace } from '../../stores/workspace.js'
+import ActivityEntries from './components/ActivityEntries.vue'
 import WorkspaceReadStatus from './components/WorkspaceReadStatus.vue'
 
 /** Use the unfiltered snapshot without disturbing any list's page or filters.
  * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
-/** Each activity group starts its own continuous reading sequence.
- * @type {ReturnType<typeof useReading>} */
-const reading = useReading()
-/** Loaded by the local shell before the router starts.
- * @type {ReturnType<typeof readingHistory>} */
-const history = readingHistory(preferences.value?.workspaceId ?? null)
-/** Failing to read browser history must not prevent browsing the actual workspace.
- * @type {import('vue').Ref<string>} */
-const historyError = ref('')
-/** Only the mounted workspace can supply display titles.
- * @type {import('vue').ShallowRef<import('../../stores/home.js').RecentRead[]>} */
-const visits = shallowRef([])
-/** Focus target when returning to the overview or clearing recent reading.
+/** Vue Router reuses this page when switching between home and all recent visits.
+ * @type {ReturnType<typeof useRoute>} */
+const route = useRoute()
+/** Only the full history view offers clearing and its own empty state.
+ * @type {import('vue').ComputedRef<boolean>} */
+const isRecent = computed(/** Distinguish shared home routes without matching URL strings.
+ * @returns {boolean} Whether to display all local visits.
+ */ () => route.name === 'recent')
+/** Focus target on both direct and in-place route changes.
  * @type {import('vue').TemplateRef<HTMLHeadingElement>} */
 const heading = useTemplateRef('heading')
-/** Reuse the shell dialog and its search history without putting queries into URLs.
- * @type {(query:string)=>void} */
-const openSearch = inject('openSearch')
-/** A starting query is not a filter on the recent sections.
+/** Identity is loaded before the local router starts; never use a shared fallback key.
+ * @type {string|null} */
+const workspaceId = preferences.value?.workspaceId ?? null
+/** Reading dates are independent of scroll offsets and workspace file timestamps.
+ * @type {ReturnType<typeof readingHistory>} */
+const history = readingHistory(workspaceId)
+/** Storage failures must not prevent browsing the workspace.
  * @type {import('vue').Ref<string>} */
-const query = ref('')
-/** Keep the overview up to date after other tabs open a record.
+const historyError = ref('')
+/** Only live records can supply a title and a destination.
+ * @type {import('vue').ShallowRef<import('../../stores/home.js').RecentRead[]>} */
+const visits = shallowRef([])
+/** Completed articles stay available in recent history without crowding out ongoing reads.
+ * @type {import('vue').ComputedRef<import('../../stores/home.js').RecentRead[]>} */
+const continuing = computed(/** Only offer to resume when there is a position to restore.
+ * @returns {import('../../stores/home.js').RecentRead[]} Most recent incomplete visits.
+ */ () => {
+  /** Only allocate rows for the overview preview.
+   * @type {import('../../stores/home.js').RecentRead[]} */
+  const rows = []
+  for (/** The latest visit comes first even when dates tie.
+   * @type {import('../../stores/home.js').RecentRead} */ const row of visits.value) {
+    if (row.progress != null && row.progress < 100)
+      rows.push(row)
+    if (rows.length === 3)
+      break
+  }
+  return rows
+})
+/** The most recently collected records need not be the most recently edited.
+ * @type {import('vue').ComputedRef<ReturnType<typeof recentActivity>>} */
+const additions = computed(/** Keep the server's first-seen order.
+ * @returns {ReturnType<typeof recentActivity>} Newest additions.
+ */ () => recentActivity(store.records))
+/** Count distinct records across the workspace, not just the visible additions.
+ * @type {import('vue').ComputedRef<ReturnType<typeof frequentTopics>>} */
+const topics = computed(/** Leave the complete directory to the tags page.
+ * @returns {ReturnType<typeof frequentTopics>} Frequently used topic names and counts.
+ */ () => frequentTopics(store.records).slice(0, 8))
+
+/** Read progress only for visits whose destinations are still present.
  * @returns {void}
  */
 function loadVisits() {
   try {
-    visits.value = history.recent(store.records)
+    /** Read browser data anew after another tab opens or clears an article.
+     * @type {import('../../stores/home.js').RecentRead[]} */
+    const rows = history.recent(store.records)
+    for (/** A short article may have no measurable scroll range.
+     * @type {import('../../stores/home.js').RecentRead} */ const row of rows)
+      row.progress = readingPosition(workspaceId, row.record.id).progress()
+    visits.value = rows
     historyError.value = ''
   }
   catch (error) {
@@ -64,131 +102,105 @@ function clearVisits() {
     historyError.value = '无法清空最近阅读，请检查浏览器的存储权限。'
   }
 }
-/** The same record may have different dates in each section.
- * @type {import('vue').ComputedRef<ReturnType<typeof recentActivity>>} */
-const activity = computed(() => recentActivity(store.records))
-/** Apply the correct event date to each visible row, not the source's first-seen date.
- * @type {import('vue').ComputedRef<Array<{key:string,title:string,empty:string,rows:import('../../stores/home.js').RecentRead[]}>>} */
-const sections = computed(() => [
-  {
-    key: 'reading', title: '最近阅读', rows: visits.value,
-    empty: preferences.value?.workspaceId ? '打开一篇内容后，可在此继续阅读。记录只保存在当前浏览器。' : '未能识别工作区，已暂停记录最近阅读。请刷新网页重试。',
-  },
-  {
-    key: 'modified', title: '最近修改', empty: '还没有修改记录。',
-    rows: activity.value.modified.map(record => ({ record, day: record.updatedAt || record.date })),
-  },
-  {
-    key: 'bookmarks', title: '最近收藏', empty: '将网址写入 links.md，再运行 lazynote sync 整理收藏。',
-    rows: activity.value.bookmarks.map(record => ({ record, day: record.archivedAt || record.date })),
-  },
-])
-/** Capture order before entering the reader, not after reading changes the first section.
- * @param {import('../../stores/home.js').RecentRead[]} rows Visible rows of the selected group.
+/** Announce the new destination before router-level return focus restoration.
  * @returns {void}
  */
-function startReading(rows) {
-  reading.start(rows.map(row => row.record.id))
-}
-/** Load direct visits and refresh retained content on return from the reader.
- * @returns {void}
- */
-function mount() {
-  document.title = '工作台 · 懒记'
+function enterPage() {
+  document.title = `${heading.value.textContent} · 懒记`
   heading.value.focus({ preventScroll: true })
-  void store.refresh()
 }
-watch(() => store.records, loadVisits, { immediate: true })
+watch(isRecent, enterPage, { flush: 'post' })
+watch(/** Reconcile stored visits against every successful refresh.
+ * @returns {import('../../../shared.js').NoteRecord[]} Live workspace records.
+ */ () => store.records, loadVisits, { immediate: true })
 useEventListener('storage', loadVisits, { target: window })
-onMounted(mount)
+onMounted(enterPage)
+onMounted(store.refresh)
 onBeforeUnmount(store.cancel)
 </script>
 
 <template>
   <div class="home-page">
     <header class="collection-intro">
-      <h1 ref="heading" tabindex="-1">工作台</h1>
-      <form class="filter-toolbar" role="search" @submit.prevent="openSearch(query)">
-        <label class="search-field">
-          <BaseIcon name="search" />
-          <span class="sr-only">搜索全部笔记、博客和收藏</span>
-          <input v-model="query" type="search" placeholder="搜索标题、正文、标签或网址" autocomplete="off" maxlength="256" aria-keyshortcuts="/">
-        </label>
-        <button type="submit" aria-haspopup="dialog">搜索</button>
-      </form>
+      <h1 ref="heading" tabindex="-1">{{ isRecent ? '最近阅读' : '工作台' }}</h1>
+      <button v-if="isRecent && visits.length" type="button" class="text-button" @click="clearVisits">清空最近阅读</button>
     </header>
-    <nav class="content-tabs" aria-label="内容浏览">
-      <RouterLink :to="{ name: categoryRoutes.note }">笔记</RouterLink>
-      <RouterLink :to="{ name: categoryRoutes.article }">博客</RouterLink>
-      <RouterLink :to="{ name: categoryRoutes.link }">收藏</RouterLink>
-      <RouterLink :to="{ name: categoryRoutes.categories }">分类</RouterLink>
-      <RouterLink :to="{ name: categoryRoutes.tags }">标签</RouterLink>
-      <RouterLink :to="{ name: categoryRoutes.archives }">时间归档</RouterLink>
-    </nav>
     <WorkspaceReadStatus />
+    <p v-if="historyError" role="alert">{{ historyError }}</p>
     <section v-if="store.snapshot && !store.records.length" class="results-empty">
       <h2>工作区还没有内容</h2>
       <p>把 Markdown 文件放进 <code>notes/</code> 或 <code>drafts/</code>，再刷新文件。</p>
       <button class="text-button" :disabled="store.loading" @click="store.refresh">刷新文件</button>
     </section>
-    <div v-else-if="store.snapshot" class="activity" :aria-busy="store.loading">
-      <section v-for="section in sections" :key="section.key" :aria-label="section.title">
-        <header>
-          <h2>{{ section.title }}</h2>
-          <button v-if="section.key === 'reading' && visits.length" class="text-button" aria-label="清空最近阅读" @click="clearVisits">清空</button>
-          <RouterLink v-if="section.key === 'bookmarks'" class="text-button" :to="{ name: categoryRoutes.link }">全部收藏</RouterLink>
-        </header>
-        <p v-if="section.key === 'reading' && historyError" role="alert">{{ historyError }}</p>
-        <p v-else-if="!section.rows.length">{{ section.empty }}</p>
-        <ol v-if="section.rows.length">
-          <li v-for="{ record, day } in section.rows" :key="record.id">
-            <RouterLink
-              :id="`home-${section.key}-${record.id}`"
-              data-home-entry
-              :to="{ name: 'record', params: { id: record.id } }"
-              @click.left.exact="startReading(section.rows)"
-            >
-              <span>{{ titleOf(record) }}</span>
-              <span class="activity-meta">
-                <span>{{ record.kind === 'article' && !record.archivePath ? '博客草稿' : kinds[record.kind].label }}</span>
-                <time :datetime="day">{{ displayDate(day, store.zone) }}</time>
-              </span>
-            </RouterLink>
-          </li>
-        </ol>
+    <template v-else-if="store.snapshot && isRecent">
+      <p v-if="!workspaceId" role="status">未能识别工作区，已暂停记录最近阅读。请刷新网页重试。</p>
+      <div v-else-if="visits.length" :aria-busy="store.loading">
+        <p class="history-note">仅保存在此浏览器。清空记录不会删除阅读进度。</p>
+        <ActivityEntries section="recent" :rows="visits" />
+      </div>
+      <section v-else-if="!historyError" class="results-empty">
+        <h2>还没有阅读记录</h2>
+        <p>打开的内容会显示在这里，记录仅保存在此浏览器。</p>
+        <RouterLink class="text-button" :to="{ name: 'home' }">浏览最近收录</RouterLink>
       </section>
+    </template>
+    <div v-else-if="store.snapshot" class="overview" :aria-busy="store.loading">
+      <section v-if="continuing.length" aria-labelledby="continue-heading">
+        <header>
+          <h2 id="continue-heading">继续阅读</h2>
+          <RouterLink class="text-button" :to="{ name: 'recent' }">最近阅读<BaseIcon name="next" /></RouterLink>
+        </header>
+        <ActivityEntries section="reading" :rows="continuing" />
+      </section>
+      <div class="browse" :class="{ 'with-topics': topics.length }">
+        <section aria-labelledby="added-heading">
+          <header><h2 id="added-heading">最近收录</h2></header>
+          <ActivityEntries section="added" :rows="additions" />
+        </section>
+        <section v-if="topics.length" aria-labelledby="frequent-heading">
+          <header>
+            <h2 id="frequent-heading">常用主题</h2>
+            <RouterLink class="text-button" :to="{ name: 'tags' }">全部标签<BaseIcon name="next" /></RouterLink>
+          </header>
+          <ul class="topics">
+            <li v-for="topic in topics" :key="topic.name">
+              <RouterLink :id="`topic-${encodeURIComponent(topic.name)}`" :to="{ name: 'topic', params: { tag: topic.name } }">
+                <span>{{ topic.name }}</span>
+                <span class="count">{{ topic.count }}<span class="sr-only"> 条内容</span></span>
+              </RouterLink>
+            </li>
+          </ul>
+        </section>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.home-page { container-type: inline-size; max-inline-size: 76rem; margin: 1.5rem auto 3rem; padding-inline: var(--gutter); overflow-wrap: anywhere; }
-header, .activity-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
-.filter-toolbar { display: flex; flex: 0 1 32rem; min-inline-size: 0; }
-.search-field { padding-inline: 0.75rem; background: var(--paper); border-color: var(--muted); }
-.search-field:focus-within { outline: 2px solid var(--accent-rule); outline-offset: -2px; }
-.search-field input::placeholder { color: var(--muted); }
-.filter-toolbar button { padding-inline: 1rem; min-block-size: 48px; background: var(--primary); color: var(--on-primary); font-size: 16px; }
-.filter-toolbar button:hover { background: var(--accent-hover); color: var(--paper); }
-.content-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; margin-block: 1.25rem; }
-.content-tabs a { min-block-size: 44px; justify-content: center; padding-inline: 4px; white-space: normal; text-align: center; border: 0; border-radius: 0; color: var(--accent); background: var(--paper); }
-.content-tabs a:hover, li a:hover { background: var(--accent-wash); }
-.activity { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
-.activity header { min-block-size: 48px; border-block-end: 1px solid var(--rule); }
-.activity h2 { font-size: 1.1rem; font-weight: 600; }
-.text-button { display: inline-flex; align-items: center; min-block-size: 44px; }
-.activity p { padding-block: 1rem; color: var(--muted); font-size: 0.9rem; }
-.activity [role='alert'] { color: var(--danger); }
-li a { display: grid; gap: 0.5rem; padding: 0.75rem 1rem; background: var(--paper); border-block-end: 1px solid var(--rule); }
-li a:focus-visible { outline-offset: -2px; }
-li a:hover > :first-child { color: var(--accent); text-decoration: underline; }
-.activity-meta { font-size: 14px; color: var(--muted); }
-time { font-family: var(--mono); }
-@container (inline-size < 50rem) {
-  .activity { grid-template-columns: minmax(0, 1fr); }
+.home-page {
+  container: workbench / inline-size;
+  padding: 1.5rem clamp(1rem, 2vw, 2rem) 3rem;
+  overflow-wrap: anywhere;
 }
-@container (inline-size < 35rem) {
-  .content-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .filter-toolbar { flex-basis: 100%; }
+header, .topics a { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1rem; }
+header { min-block-size: 44px; margin-block-end: .5rem; }
+header h2 { font-size: 1.125rem; font-weight: 600; }
+.text-button { display: inline-flex; align-items: center; gap: .25rem; min-block-size: 44px; font-size: .875rem; }
+.history-note, [role='alert'] { margin-block-end: var(--space); color: var(--muted); font-size: .875rem; }
+[role='alert'] { color: var(--danger); }
+.overview, .browse { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(1.5 * var(--space)) var(--space); }
+.topics li + li { border-block-start: 1px solid var(--rule); }
+.topics a {
+  flex-wrap: nowrap;
+  color: var(--accent);
+  background: var(--paper);
+  min-block-size: calc(2.5rem + var(--space));
+  padding: calc(.625 * var(--space)) 1rem;
+}
+.topics a:is(:hover, :focus-visible) { background: var(--accent-wash); outline-offset: -2px; }
+.topics a:is(:hover, :focus-visible) > :first-child { text-decoration: underline; }
+.count { color: var(--muted); font: .875rem var(--mono); flex: none; }
+@container workbench (inline-size >= 51rem) {
+  .with-topics { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 }
 </style>

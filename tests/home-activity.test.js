@@ -30,31 +30,36 @@ test('reading and syncing do not advance the modification date of a new or edite
       await writeFile(join(root, path), text)
       await utimes(join(root, path), time, time)
     }
-    /** Inspect the same order the home page presents, across the entire live snapshot.
-     * @returns {Promise<import('../src/shared.js').NoteRecord[]>} Most recently edited first.
+    /** The home page must keep the import day separate from the editor's timestamp.
+     * @param {string} draftTime Expected last modification of the draft.
+     * @returns {Promise<void>} Checks both live record types, independent of tied import order.
      */
-    async function activity() {
-      return recentActivity((await store.snapshot()).records).modified
+    async function checkActivity(draftTime) {
+      /** Both files were first seen in the same snapshot.
+       * @type {ReturnType<typeof recentActivity>} */
+      const activity = recentActivity((await store.snapshot()).records)
+      expect(activity).toHaveLength(2)
+      expect(activity).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          day: '2026-04-01T00:00:00.000Z',
+          record: expect.objectContaining({ kind: 'note', updatedAt: '2026-03-05T08:00:00.000Z', createdAt: '2026-04-01T00:00:00.000Z' }),
+        }),
+        expect.objectContaining({
+          day: '2026-04-01T00:00:00.000Z',
+          record: expect.objectContaining({ kind: 'article', updatedAt: draftTime, createdAt: '2026-04-01T00:00:00.000Z' }),
+        }),
+      ]))
     }
     await mkdir(join(root, 'notes'))
     await mkdir(join(root, 'drafts'))
     await edit('notes/a.md', '原文', '2026-03-05')
     await edit('drafts/b.md', '草稿', '2026-03-02')
-    expect(await activity()).toMatchObject([
-      { kind: 'note', updatedAt: '2026-03-05T08:00:00.000Z', createdAt: '2026-04-01T00:00:00.000Z' },
-      { kind: 'article', updatedAt: '2026-03-02T08:00:00.000Z' },
-    ])
+    await checkActivity('2026-03-02T08:00:00.000Z')
     await store.syncDocuments()
     await edit('drafts/b.md', '第二稿', '2026-03-10')
-    /** Changes belong to the editor, not the time at which sync noticed them.
-     * @type {Partial<import('../src/shared.js').NoteRecord>[]} */
-    const expected = [
-      { kind: 'article', updatedAt: '2026-03-10T08:00:00.000Z', createdAt: '2026-04-01T00:00:00.000Z' },
-      { kind: 'note', updatedAt: '2026-03-05T08:00:00.000Z' },
-    ]
-    expect(await activity()).toMatchObject(expected)
+    await checkActivity('2026-03-10T08:00:00.000Z')
     await store.syncDocuments()
-    expect(await activity()).toMatchObject(expected)
+    await checkActivity('2026-03-10T08:00:00.000Z')
   }
   finally {
     await rm(root, { recursive: true, force: true })
