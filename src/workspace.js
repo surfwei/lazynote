@@ -9,8 +9,7 @@ import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
 import { modelConfigPath, readModelConfig } from './config.js'
 import { workspaceEnv, workspaceReadme } from './templates.js'
-import { reconcileTodos } from './todo-sync.js'
-import { normalizeLink, parseTodos, relocateReferences, taskIdentities, taskMaterial } from './workflow.js'
+import { normalizeLink, relocateReferences } from './workflow.js'
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -67,13 +66,12 @@ export function localDate(instant, timeZone) {
   return dayjs(instant).tz(timeZone).format('YYYY-MM-DD')
 }
 
-/** Remove identity markers and their separator padding without changing task prose.
- * @param {string} text Source segment that may contain LazyNote identity markers.
- * @returns {string} Marker-free content, retaining authored prose and line endings.
+/** Remove article identity comments without changing authored prose.
+ * @param {string} text Source Markdown that may contain a LazyNote identity comment.
+ * @returns {string} Marker-free Markdown.
  */
 function stripMarker(text) {
-  return text.replace(/(\r?\n)(?:[ \t]*\r?\n)*\[ln:[a-f0-9-]{36}\]: #(?:\r?\n[ \t]*)*$/, '$1').replace(/^\[ln:[a-f0-9-]{36}\]: #\r?$(?:\n)?/gm, '')
-    .replace(/\n<!-- lazynote:[a-f0-9-]{36} -->(?:\r?\n)?$/, '').replace(/<!-- lazynote:[a-f0-9-]{36} -->/g, '')
+  return text.replace(/\n<!-- lazynote:[a-f0-9-]{36} -->(?:\r?\n)?$/, '').replace(/<!-- lazynote:[a-f0-9-]{36} -->/g, '')
 }
 
 /** Append a stable identity marker to source content.
@@ -83,16 +81,6 @@ function stripMarker(text) {
  */
 function withMarker(content, id) {
   return `${content}\n<!-- lazynote:${id} -->`
-}
-
-/** Separate the task identity from prose so Markdown treats it as a definition.
- * @param {string} content Task Markdown without an identity marker.
- * @param {string} id Existing or newly assigned task UUID.
- * @param {string} newline Source file's line ending.
- * @returns {string} Task with a hidden Markdown reference definition.
- */
-function withTaskMarker(content, id, newline) {
-  return `${content.replace(/[\r\n][\r\n \t]*$/, '')}${newline}${newline}[ln:${id}]: #`
 }
 
 /** Read optional YAML front matter without accepting non-object metadata.
@@ -146,26 +134,6 @@ function withArticleMetadata(raw, values) {
     : raw}`
 }
 
-/** Derive a display title without rewriting source content.
- * @param {string} content Marker-free source Markdown.
- * @param {import('./shared.js').RecordKind} kind Record category controlling filename-versus-first-line title selection.
- * @param {string} source Workspace-relative source path used for standalone article titles.
- * @returns {string} Source-derived title, capped at 90 characters for non-articles.
- */
-function titleOf(content, kind, source) {
-  if (kind === 'article')
-    return basename(source, '.md')
-  return (content.split('\n').find(/** Select the first nonblank content line that is not an HTML identity comment.
- * @param {string} line Candidate source line.
- * @returns {boolean | ""} Truthy match for a visible title line, otherwise false or an empty string.
- */
-    line => line.trim() && !line.startsWith('<!--'),
-  ) || '未命名记录')
-    .replace(/\r$/, '')
-    .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+\[[ x]\]\s+)/i, '')
-    .slice(0, 90)
-}
-
 /** Freeze every locally available value that contributes to generated archive bytes.
  * @param {import('./shared.js').NoteRecord} record Current record whose explicit archive material is needed.
  * @returns {import('./shared.js').ArchivedProjection} Independent archive material, including a copied tag list.
@@ -194,14 +162,6 @@ function archiveProjection(record) {
           collectionStatus: record.collectionStatus,
           tagStatus: record.tagStatus,
           tagError: record.tagError,
-        }
-      : {}),
-    ...(record.kind === 'task'
-      ? {
-          createdAt: record.createdAt,
-          due: record.due,
-          completedAt: record.completedAt || null,
-          completionKnown: record.completionKnown ?? false,
         }
       : {}),
   }
@@ -266,13 +226,14 @@ function tagDigest(content, collectedContent) {
  * @returns {import('./shared.js').NoteRecord} Readonly public record without private stage bookkeeping.
  */
 function toPublic(record) {
-  /** Public record projection omitting source digests and the frozen last-archive material.
- * @type {import('./shared.js').StoredRecord} */
-  const { hash: _hash, taggedHash: _taggedHash, archived: _archived, resourceTypeOverride: _resourceTypeOverride, pendingArchiveRevision: _pendingArchiveRevision, ...dto } = record
-  if (dto.kind === 'task') {
-    dto.content = taskMaterial(dto.content).content
-    dto.title = titleOf(dto.content, dto.kind, dto.source)
-  }
+  /** Public projection omitting private index fields and obsolete completion metadata.
+   * @type {import('./shared.js').NoteRecord} */
+  const {
+    hash: _hash, taggedHash: _taggedHash, archived: _archived,
+    resourceTypeOverride: _resourceTypeOverride, pendingArchiveRevision: _pendingArchiveRevision,
+    done: _done, due: _due, completedAt: _completedAt, completionKnown: _completionKnown,
+    ...dto
+  } = record
   return dto
 }
 
@@ -318,12 +279,7 @@ export class Workspace {
     const report = { created: [], existing: [] }
     for (/** User-project entry or configuration created only when absent.
  * @type {string} */
-      const file of [
-        'todos.md',
-        'links.md',
-        'README.md',
-        '.env',
-      ]) {
+      const file of ['links.md', 'README.md', '.env']) {
       try {
         /** Exclusively created entry-file handle whose close completes initialization.
  * @type {import('node:fs/promises').FileHandle} */
@@ -332,9 +288,7 @@ export class Workspace {
           ? workspaceReadme
           : file === '.env'
             ? workspaceEnv
-            : file === 'todos.md'
-              ? '## 待安排\n'
-              : '')
+            : '')
         await handle.close()
         report.created.push(file)
       }
@@ -599,11 +553,10 @@ export class Workspace {
    * @param {string} id Stable identity.
    * @param {import('./shared.js').RecordKind} kind Category.
    * @param {string} source Source path.
-   * @param {string} raw Exact file or task span.
-   * @param {string | null} [due] Task group.
+   * @param {string} raw Exact source Markdown.
    * @returns {import('./shared.js').StoredRecord} Current material.
    */
-  record(state, id, kind, source, raw, due = null) {
+  record(state, id, kind, source, raw) {
     /** Current previous value.
  * @type {import('./shared.js').StoredRecord}
  */
@@ -616,45 +569,32 @@ export class Workspace {
  * @type {string}
  */
     const now = this.now().toISOString()
-    /** Current changed value.
- * @type {boolean}
- */
-    const changed = previous?.hash !== hash(content)
-    /** Current done value.
- * @type {boolean}
- */
-    const done = kind === 'task' && /^- \[x\]/i.test(content)
-    /** Current task's label-free display material and exact manual categories.
-     * @type {{content:string;tags:string[]}|null} */
-    const task = kind === 'task'
-      ? taskMaterial(content)
-      : null
-    /** Current manual value.
- * @type {unknown}
- */
+    /** Marker-free source digest used for freshness and persistence.
+     * @type {string} */
+    const contentHash = hash(content)
+    /** Whether the authored content differs from the previous revision.
+     * @type {boolean} */
+    const changed = previous?.hash !== contentHash
+    /** Authored tags from the current file header.
+     * @type {unknown} */
     const manual = articleMetadata(content).tags
-    /** Current tags value.
- * @type {string[]}
- */
-    const tags = task
-      ? task.tags
-      : XEUtils.uniq([
-          ...(previous?.tags || []),
-          ...(Array.isArray(manual)
-            ? manual.filter(/** Handle the selected workflow values.
- * @param {any} value Selected value value.
- * @returns {boolean} Operation result.
- */
-                value => typeof value === 'string',
-              )
-            : []),
-        ])
+    /** Keep existing tags and include valid authored tags without duplicates.
+     * @type {string[]} */
+    const tags = XEUtils.uniq([
+      ...(previous?.tags || []),
+      ...(Array.isArray(manual)
+        ? manual.filter(/** Only string entries describe topics.
+         * @param {unknown} value Authored metadata entry.
+         * @returns {value is string} Whether the entry can be used as a tag.
+         */ value => typeof value === 'string')
+        : []),
+    ])
     return {
       id,
       kind,
       source,
       content,
-      title: titleOf(task?.content ?? content, kind, source),
+      title: kind === 'article' ? basename(source, '.md') : '',
       revision: hash(raw),
       sourceAvailable: true,
       createdAt: previous?.createdAt || now,
@@ -662,18 +602,8 @@ export class Workspace {
         ? now
         : previous.updatedAt,
       date: previous?.date || localDate(now, state.timeZone),
-      due,
-      done,
-      completedAt: done
-        ? previous?.completedAt || now
-        : null,
-      completionKnown: done
-        ? previous?.done
-          ? previous.completionKnown ?? false
-          : Boolean(previous)
-        : true,
       archivedAt: previous?.archivedAt || null,
-      hash: hash(content),
+      hash: contentHash,
       taggedHash: previous?.taggedHash || null,
       archived: previous?.archived || null,
       tags,
@@ -932,14 +862,7 @@ export class Workspace {
  */
       record => ['article', 'link'].includes(record.kind) && record.archivePath === source,
     )
-    /** Current fixed value.
- * @type {Set<string>}
- */
-    const fixed = new Set([
-      'todos.md',
-      'links.md',
-    ])
-    if (source.startsWith('.') || fixed.has(source.toLowerCase()) || (source.includes('/') && (!owned || rootOnly)))
+    if (source.startsWith('.') || source.toLowerCase() === 'links.md' || (source.includes('/') && (!owned || rootOnly)))
       throw new WorkspaceError('不支持此来源；请指定根目录 Markdown 原稿')
     /** Current raw value.
  * @type {string | null}
@@ -978,79 +901,26 @@ export class Workspace {
     }
   }
 
-  /** Read current todo source and tracked archives without intake, writes or marker insertion.
+  /** Read indexed content without consuming intake files or changing the workspace.
    * @returns {Promise<import('./shared.js').WorkspaceSnapshot>} Readonly view.
    */
   async snapshot() {
-    /** Current state value.
- * @type {import('./shared.js').State}
- */
+    /** Persisted index may contain entries from older versions that are not supported for browsing.
+     * @type {import('./shared.js').State} */
     const state = await this.state()
-    /** Current sources value.
- * @type {{ path: string; label: string; content: string; revision: string; }[]}
- */
-    const sources = await Promise.all(['todos.md', 'links.md'].map(/** Handle the selected workflow values.
- * @param {string} path Selected path value.
- * @returns {Promise<{ path: string; label: string; content: string; revision: string; }>} Operation result.
- */
-      async (path) => {
-      /** Current content value.
- * @type {string}
- */
-        const content = await this.read(path) || ''
-        return {
-          path,
-          label: path === 'todos.md'
-            ? '待办'
-            : '链接',
-          content,
-          revision: hash(content),
-        }
-      },
-    ))
-    /** Source validation also guards temporary task identities against malformed or duplicate markers.
-     * @type {ReturnType<typeof parseTodos>} */
-    const parsedTasks = parseTodos(sources[0].content)
-    /** Current tasks value.
- * @type {(import('./shared.js').Segment & { due: string | null; line: number; })[]}
- */
-    const tasks = parsedTasks.items
     /** Eligible tracked records, refreshed only in memory.
      * @type {import('./shared.js').NoteRecord[]} */
     const records = []
-    /** Tracked source spans already projected with their persisted identity.
-     * @type {Set<(typeof tasks)[number]>} */
-    const displayedTasks = new Set()
-    for (/** Current stored value.
- * @type {import('./shared.js').StoredRecord}
- */
+    for (/** Indexed record; unsupported kinds remain untouched on disk.
+     * @type {import('./shared.js').StoredRecord} */
       const stored of Object.values(state.records)) {
+      if (stored.kind !== 'article' && stored.kind !== 'link')
+        continue
       /** Current tracked material; this copy is never persisted by GET.
        * @type {import('./shared.js').StoredRecord}
        */
       let current = { ...stored, sourceAvailable: false }
-      if (stored.kind === 'task' && stored.source === 'todos.md') {
-        /** Current item value.
- * @type {(import('./shared.js').Segment & { due: string | null; line: number; }) | undefined}
- */
-        const item = tasks.find(/** Handle the selected workflow values.
- * @param {import('./shared.js').Segment & { due: string | null; line: number; }} item Selected item value.
- * @returns {boolean} Operation result.
- */
-          item => taskIdentities(item.raw)[0] === stored.id,
-        )
-        if (item) {
-          displayedTasks.add(item)
-          current = this.record(state, stored.id, 'task', stored.source, item.raw, item.due)
-          current.completedAt = stored.done && current.done
-            ? stored.completedAt || null
-            : null
-          current.completionKnown = stored.done && current.done
-            ? stored.completionKnown ?? false
-            : false
-        }
-      }
-      else if (stored.archivePath && ['article', 'link'].includes(stored.kind)) {
+      if (stored.archivePath) {
         /** Only this already-owned archive is read; no root discovery.
          * @type {string | null}
          */
@@ -1072,7 +942,7 @@ export class Workspace {
           }
         }
       }
-      else if (stored.kind === 'article' && !stored.archivePath && !stored.source.includes('/')) {
+      else if (stored.kind === 'article' && !stored.source.includes('/')) {
         /** Current raw value.
  * @type {string | null}
  */
@@ -1080,39 +950,8 @@ export class Workspace {
         if (raw !== null && raw.match(markerPattern)?.[1] === stored.id)
           current = this.record(state, stored.id, 'article', stored.source, raw)
       }
-      if (current.archivePath || (current.sourceAvailable && (current.kind === 'task' || current.tagStatus === 'tagged' || Boolean(stored.taggedHash) || stored.tags.length > 0)))
+      if (current.archivePath || (current.sourceAvailable && (current.tagStatus === 'tagged' || Boolean(stored.taggedHash) || stored.tags.length > 0)))
         records.push(toPublic(current))
-    }
-    if (!parsedTasks.errors.length) {
-      /** Keep identical unindexed tasks distinct without depending on their line numbers.
-       * @type {Map<string, number>} */
-      const occurrences = new Map()
-      for (/** Source-only tasks are visible without becoming persisted records.
-       * @type {(typeof tasks)[number]} */ const item of tasks) {
-        if (displayedTasks.has(item))
-          continue
-        /** Deterministic material identity survives repeated reads and unrelated insertions.
-         * @type {string} */
-        const fingerprint = hash(`${item.due || ''}\0${stripMarker(item.raw)}`)
-        /** Duplicate prose remains separate rather than sharing a Vue key or reader address.
-         * @type {number} */
-        const occurrence = occurrences.get(fingerprint) || 0
-        occurrences.set(fingerprint, occurrence + 1)
-        /** An orphaned persisted marker can retain its identity, but cannot claim another record.
-         * @type {string|undefined} */
-        const marker = taskIdentities(item.raw)[0]
-        /** Temporary identities are never inserted into the Markdown or the index.
-         * @type {string} */
-        const id = marker && !state.records[marker]
-          ? marker
-          : `task-preview-${fingerprint}-${occurrence}`
-        /** Construct display material in memory only; a checked box is not a recorded completion.
-         * @type {import('./shared.js').StoredRecord} */
-        const current = this.record(state, id, 'task', 'todos.md', item.raw, item.due)
-        current.completedAt = null
-        current.completionKnown = false
-        records.push(toPublic(current))
-      }
     }
     /** Current model configured value.
  * @type {boolean}
@@ -1127,15 +966,10 @@ export class Workspace {
  * @param {import('./shared.js').NoteRecord} b Selected b value.
  * @returns {number} Operation result.
  */
-      (a, b) => (b.done
-        ? b.completedAt || b.createdAt
-        : b.createdAt).localeCompare(a.done
-        ? a.completedAt || a.createdAt
-        : a.createdAt),
+      (a, b) => b.createdAt.localeCompare(a.createdAt),
     )
     return {
       records,
-      sources,
       tags: XEUtils.uniq(records.flatMap(/** Handle the selected workflow values.
  * @param {import('./shared.js').NoteRecord} record Selected record value.
  * @returns {string[]} Operation result.
@@ -1151,366 +985,6 @@ export class Workspace {
       timeZone: state.timeZone,
       modelConfigured,
     }
-  }
-
-  /** Render each completed task from its own frozen timestamps and deadline.
-   * @param {string} id Archived task identity.
-   * @param {import('./shared.js').ArchivedProjection | null} archived Last successful task projection.
-   * @returns {string} Complete daily-file section.
-   */
-  taskSection(id, archived) {
-    if (!archived)
-      throw new WorkspaceError('缺少已完成任务归档材料')
-    return `## ${archived.title}\n\n[ln:${id}]: #\n\n<!-- lazynote:task ${JSON.stringify({
-      createdAt: archived.createdAt || null,
-      date: archived.date,
-      due: archived.due || null,
-      tags: archived.tags,
-      completedAt: archived.completedAt || null,
-      completionKnown: archived.completionKnown ?? false,
-    })} -->\n\n首次收录：${archived.createdAt || '未知'}\n截止日期：${archived.due || '待安排'}\n完成记录：${archived.completedAt || '未知'}${archived.completionKnown ? '' : '（实际完成时间未知）'}\n\n${archived.body}`
-  }
-
-  /** Format a daily archive from its owned projections.
-   * @param {string} day Completion recording day.
-   * @param {{id:string,archived:import('./shared.js').ArchivedProjection|null}[]} projections Ordered owners.
-   * @returns {string} Exact generated Markdown.
-   */
-  #todoArchive(day, projections) {
-    return `---\n${yaml({
-      lazynote_generated: true,
-      date: day,
-      tags: XEUtils.uniq(projections.flatMap(/** Collect the current owners' tags.
-       * @param {typeof projections[number]} item Archive owner.
-       * @returns {string[]} Tags.
-       */ item => item.archived?.tags || [])),
-    })}---\n\n${projections.map(/** Render one owner.
-     * @param {typeof projections[number]} item Archive owner.
-     * @returns {string} Task section.
-     */ item => this.taskSection(item.id, item.archived)).join('\n\n---\n\n')}\n`
-  }
-
-  /** Withdraw an explicitly reopened task, without overwriting edited archive content.
-   * @param {import('./shared.js').State} state Current index under its lock.
-   * @param {import('./shared.js').StoredRecord} record Existing completion.
-   * @returns {Promise<void>} Removes only this task's generated section and clears its completion metadata.
-   */
-  async #retractTodoArchive(state, record) {
-    /** Archive path from the stored completion.
-     * @type {string}
-     */
-    const path = record.archivePath
-    /** Persisted completion day in the generated path.
-     * @type {string}
-     */
-    const day = path.slice('dones/'.length, -3).replaceAll('/', '-')
-    /** Other records in their known order. The file's marker order determines generated byte order.
-     * @type {Map<string,{id:string,archived:import('./shared.js').ArchivedProjection|null}>}
-     */
-    const owners = new Map()
-    for (/** Indexed owner.
-     * @type {import('./shared.js').StoredRecord}
-     */ const task of Object.values(state.records)) {
-      if (task.archivePath === path && task.archived)
-        owners.set(task.id, { id: task.id, archived: task.archived })
-    }
-    /** Original daily file, if the user has kept it.
-     * @type {string|null}
-     */
-    const previous = await this.read(path)
-    if (previous !== null) {
-      /** Preserve the file's existing section order.
-       * @type {string[]}
-       */
-      const ids = taskIdentities(previous)
-      /** Expected owners after retracting the old completion.
-       * @type {{id:string,archived:import('./shared.js').ArchivedProjection|null}[]}
-       */
-      const remaining = []
-      /** Expected owners before the retraction if it has not been written yet.
-       * @type {typeof remaining}
-       */
-      const original = []
-      for (/** Archive identity.
-       * @type {string}
-       */ const id of ids) {
-        /** Known owner or an unrecognized edit.
-         * @type {typeof remaining[number]|undefined}
-         */
-        const owner = owners.get(id)
-        if (!owner)
-          throw new WorkspaceError('撤销完成遇到无主归档内容，未覆盖', 409)
-        original.push(owner)
-        if (id !== record.id)
-          remaining.push(owner)
-      }
-      /** Deterministic output also identifies a previous completed retraction after a crash.
-       * @type {string}
-       */
-      const next = this.#todoArchive(day, remaining)
-      if (new Set(ids).size !== ids.length || remaining.length !== owners.size - 1
-        || (previous !== next && (!ids.includes(record.id) || previous !== this.#todoArchive(day, original))))
-        throw new WorkspaceError('完成归档已被编辑，撤销时未覆盖，请保留备份并检查归档', 409)
-      await this.replaceSource(path, previous, next)
-    }
-    record.archivePath = null
-    record.archived = null
-    record.archivedAt = null
-    record.completedAt = null
-    record.archiveStatus = 'pending'
-    record.archiveError = null
-    await this.saveState(state)
-  }
-
-  /** Reconcile personal Habitica To-Dos, then use the same local completion archiver as `todo`.
-   * @param {import('./habitica.js').HabiticaClient} habitica Authenticated account interface.
-   * @param {import('./todo-sync.js').Resolution} [resolution] User-selected winner for one conflicting task.
-   * @returns {Promise<import('./shared.js').OperationReport>} Sync results with local archival errors.
-   */
-  async syncTodos(habitica, resolution) {
-    return this.lock('write', /** Keep reconciliation and local processing under the same lease.
-     * @returns {Promise<import('./shared.js').OperationReport>} Combined report.
-     */ async () => {
-      /** Checked Markdown and any tasks that must remain untouched.
-       * @type {Awaited<ReturnType<typeof reconcileTodos>>}
-       */
-      const { report, processLocal, blocked } = await reconcileTodos(this, habitica, resolution, /** Use the normal identity spelling and whitespace.
-       * @param {string} raw Task span.
-       * @param {string} id Stable local identity.
-       * @param {string} eol File newline.
-       * @returns {string} Marked task.
-       */ (raw, id, eol) => withTaskMarker(stripMarker(raw), id, eol))
-      if (processLocal) {
-        /** Actual local archive results, not separate sync successes.
-         * @type {import('./shared.js').OperationReport}
-         */
-        const archived = await this.#todoPass(blocked)
-        report.failed += archived.failed
-        report.errors.push(...archived.errors)
-      }
-      return report
-    })
-  }
-
-  /** Validate and index grouped todos, archiving only successfully persisted completions.
-   * @returns {Promise<import('./shared.js').OperationReport>} Task outcomes.
-   */
-  async todo() {
-    return this.lock('write', /** Serialize local writes.
-     * @returns {Promise<import('./shared.js').OperationReport>} Todo outcomes.
-     */ () => this.#todoPass())
-  }
-
-  /** Process source tasks under the caller's existing write lock.
-   * @param {Set<string>} [blocked] Failed synced identities that must not be archived now.
-   * @returns {Promise<import('./shared.js').OperationReport>} Local processing outcomes.
-   */
-  async #todoPass(blocked) {
-      /** Current report value.
- * @type {import('./shared.js').OperationReport}
- */
-        const report = this.report()
-        /** Current original value.
- * @type {string}
- */
-        const original = await this.read('todos.md') || ''
-        /** Current parsed value.
- * @type {{ items: (import('./shared.js').Segment & { due: string | null; line: number; })[]; errors: { line: number; message: string; }[]; }}
- */
-        const parsed = parseTodos(original)
-        if (parsed.errors.length) {
-          for (/** Current error value.
- * @type {{ line: number; message: string; }}
- */
-            const error of parsed.errors)
-            this.failure(report, `line:${error.line}`, `todos.md:${error.line}`, new Error(error.message))
-          return report
-        }
-        /** Current state value.
- * @type {import('./shared.js').State}
- */
-        const state = await this.state()
-        /** Current identified value.
- * @type {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }[]}
- */
-        const identified = parsed.items.map(/** Handle the selected workflow values.
- * @param {import('./shared.js').Segment & { due: string | null; line: number; }} item Selected item value.
- * @returns {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }} Operation result.
- */
-          item => ({ ...item, id: taskIdentities(item.raw)[0] || randomUUID() }),
-        )
-        for (/** Current item value.
- * @type {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }}
- */
-          const item of identified) {
-        /** Current owner value.
- * @type {import('./shared.js').StoredRecord}
- */
-          const owner = state.records[item.id]
-          if (owner && (owner.kind !== 'task' || owner.source !== 'todos.md'))
-            throw new WorkspaceError('任务标识已被其他来源使用', 409)
-        }
-        /** Current marked value.
- * @type {string}
- */
-        let marked = original
-        /** Keep authored line endings while normalizing only task boundary spacing.
-         * @type {string} */
-        const newline = original.includes('\r\n') ? '\r\n' : '\n'
-        for (/** Current item value.
- * @type {{ id: any; start: number; end: number; raw: string; due: string | null; line: number; }}
- */
-          const item of [...identified].reverse()) {
-          marked = `${marked.slice(0, item.start) + withTaskMarker(stripMarker(item.raw), item.id, newline)}${newline}${item.end < original.length ? newline : ''}${marked.slice(item.end)}`
-        }
-        await this.replaceSource('todos.md', original, marked)
-        /** Current items value.
- * @type {(import('./shared.js').Segment & { due: string | null; line: number; })[]}
- */
-        const items = parseTodos(marked).items
-        /** Current successful value.
- * @type {Set<any>}
- */
-        const successful = new Set()
-        for (/** Current item value.
- * @type {import('./shared.js').Segment & { due: string | null; line: number; }}
- */
-          const item of items) {
-        /** Current id value.
- * @type {string | undefined}
- */
-          const id = taskIdentities(item.raw)[0]
-          if (!id)
-            throw new WorkspaceError('任务缺少标识')
-          if (blocked?.has(id))
-            continue
-          /** The old completion is withdrawn only after its task is safely back in the source.
-           * @type {import('./shared.js').StoredRecord|undefined}
-           */
-          const previousRecord = state.records[id]
-          if (blocked && previousRecord?.archivePath && !/^- \[x\]/i.test(item.raw)) {
-            try {
-              await this.#retractTodoArchive(state, previousRecord)
-            }
-            catch (error) {
-              this.failure(report, id, previousRecord.title, error)
-              continue
-            }
-          }
-          /** Current record value.
- * @type {import('./shared.js').StoredRecord}
- */
-          const record = this.record(state, id, 'task', 'todos.md', item.raw, item.due)
-          record.revision = hash(marked)
-          await this.preserve(id, record.content)
-          state.records[id] = record
-          if (!record.done) {
-            report.processed++
-            continue
-          }
-          try {
-            if (await this.read('todos.md') !== marked)
-              throw new WorkspaceError('待办源文件发生变化，未删除任何新内容', 409)
-            /** Current day value.
- * @type {string}
- */
-            const day = localDate(record.completedAt || this.now(), state.timeZone)
-            /** Current destination value.
- * @type {string}
- */
-            const destination = record.archivePath || `dones/${day.replaceAll('-', '/')}.md`
-            /** Current previous value.
- * @type {string | null}
- */
-            const previous = await this.read(destination)
-            if (previous !== null && !previous.startsWith('---\nlazynote_generated: true\n'))
-              throw new WorkspaceError(`目标已有非生成文件，未覆盖：${destination}`, 409)
-            /** Current frozen value.
- * @type {import('./shared.js').ArchivedProjection}
- */
-            const frozen = archiveProjection(record)
-            /** Current members value.
- * @type {import('./shared.js').StoredRecord[]}
- */
-            const members = Object.values(state.records).filter(/** Handle the selected workflow values.
- * @param {import('./shared.js').StoredRecord} other Selected other value.
- * @returns {boolean | null} Operation result.
- */
-              other => other.archivePath === destination && other.archived && other.id !== id,
-            )
-            /** Current projections value.
- * @type {{ id: string; archived: import('./shared.js').ArchivedProjection | null; }[]}
- */
-            const projections = [
-              ...members.map(/** Handle the selected workflow values.
- * @param {import('./shared.js').StoredRecord} other Selected other value.
- * @returns {{ id: string; archived: import('./shared.js').ArchivedProjection | null; }} Operation result.
- */
-                other => ({ id: other.id, archived: other.archived }),
-              ),
-              { id, archived: frozen },
-            ]
-            if (previous !== null) {
-            /** Verify every existing daily-file member before shared replacement.
-             * @type {string[]}
-             */
-              const identities = taskIdentities(previous)
-              if ((!identities.length && previous !== this.#todoArchive(day, [])) || identities.some(/** Unknown members must never be discarded.
-             * @param {string} identity Existing section identity.
-             * @returns {boolean} Whether another owner would be overwritten.
-             */ identity => identity !== id && state.records[identity]?.archivePath !== destination,
-              )) {
-                throw new WorkspaceError('完成归档包含无主内容，未覆盖', 409)
-              }
-            }
-            /** Current output value.
- * @type {string}
- */
-            const output = this.#todoArchive(day, projections)
-            if (await this.read(destination) !== previous)
-              throw new WorkspaceError('完成归档发生变化，未覆盖', 409)
-            if (previous === null)
-              await this.exclusive(destination, output)
-            else
-              await this.atomic(destination, output)
-            record.archived = frozen
-            record.archivePath = destination
-            record.archivedAt ||= this.now().toISOString()
-            record.archiveStatus = 'archived'
-            record.archiveError = null
-            await this.saveState(state)
-            successful.add(id)
-            report.processed++
-          }
-          catch (error) {
-            record.archiveStatus = 'error'
-            record.archiveError = message(error)
-            this.failure(report, id, record.title, error)
-          }
-        }
-        await this.saveState(state)
-        /** Current remaining value.
- * @type {string}
- */
-        let remaining = marked
-        for (/** Current item value.
- * @type {import('./shared.js').Segment & { due: string | null; line: number; }}
- */
-          const item of [...items].reverse()) {
-          if (successful.has(taskIdentities(item.raw)[0]))
-            remaining = remaining.slice(0, item.start) + remaining.slice(item.end)
-        }
-        try {
-          await this.replaceSource('todos.md', marked, remaining)
-          for (/** Current id value.
- * @type {any}
- */
-            const id of successful)
-            state.records[id].sourceAvailable = false
-          await this.saveState(state)
-        }
-        catch (error) { this.failure(report, 'todos.md', 'todos.md', error) }
-        return report
   }
 
   /** Prepare every required stage before publishing one bookmark; retries retain existing successful material.
@@ -2219,7 +1693,9 @@ export class Workspace {
  * @type {import('./shared.js').StoredRecord}
  */
           const stored of Object.values(state.records)) {
-          if (!stored.archivePath || !['article', 'link'].includes(stored.kind)) {
+          if (stored.kind !== 'article' && stored.kind !== 'link')
+            continue
+          if (!stored.archivePath) {
             report.skipped++
             continue
           }

@@ -114,7 +114,7 @@ export async function start() {
   const address = /** @type {import('node:net').AddressInfo} */ (server.address())
   console.log(`懒记已启动：http://127.0.0.1:${address.port}`)
   console.log(`内容目录：${workspace.root}`)
-  console.log('按需另开终端执行：lazynote todo、lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
+  console.log('按需另开终端执行：lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
   /** Close the listener and active loopback connections without leaving background resources.
    * @type {() => void}
    */

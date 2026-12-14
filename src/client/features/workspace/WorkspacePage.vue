@@ -10,7 +10,6 @@ import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
-import TaskRow from './components/TaskRow.vue'
 import ArticleFilters from './components/ArticleFilters.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
 
@@ -26,7 +25,7 @@ watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
 /** The side index shows only categories available in the active workspace.
  * @type {import('../../types.js').Navigation[]}
  */
-const navigation = isPublic ? ['article', 'link'] : ['task', 'link', 'article']
+const navigation = isPublic ? ['article', 'link'] : ['link', 'article']
 /** Attach to App's shared list and reader scroll element.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
@@ -60,7 +59,7 @@ watch(filterContext, revealFilteredResults, { flush: 'post' })
  * @returns {string[]} Active category and its article-filter signature.
  */
 function filterContext() {
-  return [store.nav, store.query, JSON.stringify(store.selectedTags), store.dateStart, store.dateEnd, store.resourceFilter, store.blogFilter, store.source]
+  return [store.nav, store.query, JSON.stringify(store.selectedTags), store.dateStart, store.dateEnd, store.resourceFilter, store.blogFilter]
 }
 /** Reveal the first result without stealing filter focus or changing sidebar scroll.
  * @param {string[]} current New active constraints.
@@ -68,7 +67,7 @@ function filterContext() {
  * @returns {void}
  */
 function revealFilteredResults(current, previous) {
-  if (current[0] === 'task' || current[0] !== previous[0] || !root.value || !heading.value)
+  if (current[0] !== previous[0] || !root.value || !heading.value)
     return
   /** Heading location in the shared scroll coordinate space.
    * @type {number} */
@@ -90,7 +89,7 @@ function routeCategory() {
  * @returns {void}
  */
 function selectCategory(category) {
-  if (category === 'task' || category === 'link' || category === 'article') {
+  if (category === 'link' || category === 'article') {
     store.nav = category
     document.title = `${kinds[category].label} · 懒记`
   }
@@ -188,28 +187,7 @@ onBeforeRouteUpdate(store.cancel)
           {{ kinds[key].label }}
         </RouterLink>
       </nav>
-      <section v-if="store.nav === 'task'" class="workspace-task-filters" aria-label="待办筛选">
-        <h2 class="workspace-side-title">
-          筛选
-        </h2>
-        <div class="search-toolbar">
-          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" placeholder="搜索待办…"></label>
-          <FilterSelect :model-value="store.selectedTags[0] || ''" label="主题" :options="[{ value: '', label: '全部标签' }, ...store.tags.map(tag => ({ value: tag, label: `#${tag}` }))]" @update:model-value="store.applyTag" />
-        </div>
-        <div class="date-filters">
-          <span>{{ store.taskFilter === 'open' ? '截止日期' : store.taskFilter === 'done' ? '完成日期' : '截止 / 完成日期' }}</span>
-          <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-        </div>
-        <fieldset class="task-filters">
-          <legend class="sr-only">
-            待办完成状态筛选
-          </legend>
-          <label :class="{ active: store.taskFilter === 'open' }"><input v-model="store.taskFilter" type="radio" name="task-filter" value="open">未完成</label>
-          <label :class="{ active: store.taskFilter === 'done' }"><input v-model="store.taskFilter" type="radio" name="task-filter" value="done">已完成</label>
-          <label :class="{ active: store.taskFilter === 'all' }"><input v-model="store.taskFilter" type="radio" name="task-filter" value="all">全部</label>
-        </fieldset>
-      </section>
-      <ArticleFilters v-else :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
+      <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
         <template #search>
           <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="store.nav === 'link' ? '搜索收藏…' : '搜索文章…'"></label>
         </template>
@@ -219,7 +197,7 @@ onBeforeRouteUpdate(store.cancel)
             <span v-if="!isPublic && store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
           </div>
           <FilterSelect v-if="!isPublic && store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
-          <fieldset v-if="!isPublic && store.nav === 'article'" class="task-filters">
+          <fieldset v-if="!isPublic && store.nav === 'article'" class="archive-filters">
             <legend class="sr-only">博客归档状态</legend>
             <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
             <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
@@ -234,10 +212,7 @@ onBeforeRouteUpdate(store.cancel)
           <h1>{{ kinds[store.nav].label }}</h1>
           <span v-if="store.snapshot" role="status">{{ store.filtered.length }} 条 · 每页 24 条</span>
           <p v-if="!isPublic" class="workflow-note">
-            <template v-if="store.nav === 'task'">
-              在 <code>todos.md</code> 记录或勾选待办。整理与归档：<code>lazynote todo</code>
-            </template>
-            <template v-else-if="store.nav === 'link'">
+            <template v-if="store.nav === 'link'">
               在 <code>links.md</code> 每行写一个网址。收藏：<code>lazynote link</code>
             </template>
             <template v-else>
@@ -247,7 +222,7 @@ onBeforeRouteUpdate(store.cancel)
         </div>
         <div class="collection-actions">
           <button
-            v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.source || store.dateStart || store.dateEnd"
+            v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.dateStart || store.dateEnd"
             class="text-button"
             @click="store.clearFilters"
           >
@@ -284,7 +259,6 @@ onBeforeRouteUpdate(store.cancel)
     <section
       v-if="!store.snapshot && store.loading"
       class="skeleton-grid"
-      :class="{ 'task-skeleton': store.nav === 'task' }"
       role="status"
       :aria-label="isPublic ? '正在读取公开内容' : '正在读取本地文件'"
     >
@@ -309,25 +283,13 @@ onBeforeRouteUpdate(store.cancel)
       <h2>没有匹配内容</h2>
       <button class="text-button" @click="store.clearFilters">
         清除筛选
-      </button><button v-if="store.nav === 'task'" class="text-button" @click="store.taskFilter = 'all'">
-        查看全部状态
       </button>
       <button v-if="!isPublic && store.nav === 'article'" class="text-button" @click="store.blogFilter = 'all'">
         查看全部归档状态
       </button>
     </section>
-    <section v-else class="card-browser" :aria-label="store.nav === 'task' ? '待办清单' : '内容卡片'" :aria-busy="store.loading">
-      <section v-for="group in store.pagedGroups" :key="group.name" class="record-group">
-        <h2 v-if="group.name" class="group-heading">
-          {{ group.name }}
-        </h2>
-        <div v-if="store.nav === 'task'" class="task-list">
-          <TaskRow v-for="record in group.records" :key="record.id" :record="record" />
-        </div>
-        <div v-else class="card-grid">
-          <RecordCard v-for="record in group.records" :key="record.id" :record="record" />
-        </div>
-      </section>
+    <section v-else class="card-browser card-grid" aria-label="内容卡片" :aria-busy="store.loading">
+      <RecordCard v-for="record in store.pagedRecords" :key="record.id" :record="record" />
     </section>
     <WorkspacePagination
       v-if="store.snapshot && store.pageCount > 1"

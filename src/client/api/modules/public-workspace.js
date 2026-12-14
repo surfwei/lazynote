@@ -26,7 +26,7 @@ export async function readPublicWorkspace(signal) {
    * @param {string} path Workspace-relative month index path.
    * @returns {Promise<import('../../../shared.js').NoteRecord[]>} The month's projected records.
    */ path => readMonth(root, path, signal)))
-  return { records: months.flat(), sources: [], tags: [], timeZone: '', modelConfigured: false }
+  return { records: months.flat(), tags: [], timeZone: '', modelConfigured: false }
 }
 
 /** Exclude absolute paths, queries, escapes and any source other than an archive month index.
@@ -104,8 +104,6 @@ async function readMonth(root, path, signal) {
       collectedContent: null,
       collectionStatus: 'none',
       collectionError: null,
-      done: false,
-      due: null,
     }
   })
 }

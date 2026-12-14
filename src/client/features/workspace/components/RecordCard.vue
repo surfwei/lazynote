@@ -29,8 +29,8 @@ const store = useWorkspace()
         <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">{{ record.kind === 'link' ? '，查看收藏详情' : '，打开全文阅读' }}</span>
       </RouterLink>
     </h2>
-    <div class="record-task-meta">
-      <span v-for="label in recordMetadata(record, store.zone, store.today)" :key="label" :title="label">{{ label }}</span>
+    <div class="record-meta">
+      <span v-for="label in recordMetadata(record, store.zone)" :key="label" :title="label">{{ label }}</span>
     </div>
     <RecordTags
       class="record-tags"

@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -15,14 +15,12 @@ async function withApplication(action) {
   /** Temporary content directory isolated from all real user records for the HTTP fixture.
  * @type {string} */
   const root = await mkdtemp(join(tmpdir(), 'lazynote-api-'))
-  /** Initialized fixture workspace containing the fixed note and task source documents.
+  /** Initialized fixture workspace containing one archived blog.
  * @type {import('../src/workspace.js').Workspace} */
   const store = new Workspace(root)
   await store.initialize()
   await writeFile(join(root, '只读文章.md'), '保留在归档中的记录')
-  await writeFile(join(root, 'todos.md'), '## 待安排\n\n- [ ] 只在文件中完成的事项')
   await store.blog('只读文章.md')
-  await store.todo()
   /** Ephemeral loopback listener serving the protected readonly API during one test action.
  * @type {import('node:http').Server} */
   const server = createApplication(store).listen(0, '127.0.0.1')
@@ -50,7 +48,7 @@ async function withApplication(action) {
   }
 }
 
-test('同源网页也不能新建、编辑、勾选或删除内容，源文件保持不变', /** Verify browser mutation routes remain disabled even for same-origin callers.
+test('同源网页也不能新建、编辑或删除内容，归档保持不变', /** Verify browser mutation routes remain disabled even for same-origin callers.
  * @returns {Promise<void>} Resolves after asserting 405 envelopes and unchanged Markdown sources.
  */
   async () => {
@@ -60,11 +58,14 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
  * @returns {Promise<void>} Resolves after checking mutation rejection and the successful snapshot envelope.
  */
       async (address, root) => {
-        /** Complete todo source bytes must not change on mutation or GET.
+        /** The archived blog must remain byte-identical after all HTTP requests.
          * @type {string} */
-        const originalTasks = await readFile(join(root, 'todos.md'), 'utf8')
+        const archive = (await new Workspace(root).snapshot()).records[0].archivePath
+        /** User-authored archive before the denied requests.
+         * @type {string} */
+        const original = await readFile(join(root, archive), 'utf8')
         for (/** Forbidden browser method, mutation route, and request body exercised by the readonly policy test.
- * @type {["POST", "/api/records", { kind: "note"; content: "不得写入"; }] | ["PUT", "/api/records/record-id", { content: "不得修改"; revision: "old"; }] | ["PATCH", "/api/records/record-id", { done: true; revision: "old"; }] | ["DELETE", "/api/records/record-id", {}]} */
+ * @type {[string,string,Record<string,string>]} */
           const [method, path, body] of [
             [
               'POST',
@@ -79,7 +80,7 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
             [
               'PATCH',
               '/api/records/record-id',
-              { done: true, revision: 'old' },
+              { title: '不得修改标题' },
             ],
             ['DELETE', '/api/records/record-id', {}],
           ]) {
@@ -94,12 +95,11 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
           expect(response.headers.get('allow')).toBe('GET, HEAD')
           expect(await response.json()).toEqual({ code: 405, data: null, message: '网页仅支持只读访问' })
         }
-        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(originalTasks)
         /** Successful readonly snapshot response fetched after all mutation attempts have been rejected.
  * @type {Response} */
         const response = await fetch(`${address}/api/workspace`)
         expect(response.status).toBe(200)
-        /** Standard success envelope checked for unmodified source content and task completion state.
+        /** Standard success envelope checked for unmodified article content.
  * @type {import('../src/shared.js').ApiResponse<import('../src/shared.js').WorkspaceSnapshot>} */
         const snapshot = await response.json()
         expect(snapshot.code).toBe(0)
@@ -110,13 +110,7 @@ test('同源网页也不能新建、编辑、勾选或删除内容，源文件�
  */
           record => record.kind === 'article',
         ).content).toContain('保留在归档中的记录')
-        expect(snapshot.data.records.find(/** Locate the task returned by the readonly workspace endpoint.
- * @param {{ kind: string; }} record Public record from the response envelope.
- * @returns {boolean} Whether this is the source task.
- */
-          record => record.kind === 'task',
-        ).done).toBe(false)
-        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(originalTasks)
+        expect(await readFile(join(root, archive), 'utf8')).toBe(original)
       },
     )
   })
@@ -171,47 +165,50 @@ test('未知接口和索引读取失败均返回标准错误响应，HEAD 不返
     )
   })
 
-test('读取展示当前待办但不处理新草稿、不索引新任务也不归档完成项', /** Keep source-only todos visible while GET leaves source and index bytes unchanged.
- * @returns {Promise<void>} Completes readonly source revision and no-intake assertions.
+test('旧待办不会进入网页或归档刷新，原文件和索引条目保留', /** Exercise the cutover with both old files and an indexed completion.
+ * @returns {Promise<void>} Checks read isolation and archive preservation.
  */ async () => {
-    await withApplication(/** Edit tracked sources, then inspect the HTTP read without running a command.
-   * @param {string} address Fixture origin.
-   * @param {string} root Fixture root.
-   * @returns {Promise<void>} Completes readonly invariants.
-   */ async (address, root) => {
-        /** Exact source revision after the user manually checks the task.
-     * @type {string} */
-        const checked = `${(await readFile(join(root, 'todos.md'), 'utf8')).replace('- [ ]', '- [x]')}\n- [ ] 刚写入未整理的事项 #工作\n`
-        await writeFile(join(root, 'todos.md'), checked)
-        await writeFile(join(root, '未打标签的草稿.md'), '不应通过 GET 收录。')
-        /** Persisted index must not be changed by reading newly checked state.
-     * @type {string} */
-        const index = await readFile(join(root, '.lazynote/state.json'), 'utf8')
-        /** Response sees current source content, not a stale record object.
-     * @type {import('../src/shared.js').ApiResponse<import('../src/shared.js').WorkspaceSnapshot>} */
-        const response = await (await fetch(`${address}/api/workspace`)).json()
-        expect(response.data.records.find(/** Identify the tracked task.
-     * @param {import('../src/shared.js').NoteRecord} record Candidate.
-     * @returns {boolean} Whether task.
-     */ record => record.kind === 'task' && record.title === '只在文件中完成的事项',
-        ).done).toBe(true)
-        expect(response.data.records.find(/** Source-only tasks need no marker or explicit todo run to be readable.
-         * @param {import('../src/shared.js').NoteRecord} record Snapshot candidate.
-         * @returns {boolean} Whether this is the new source-only task.
-         */ record => record.title === '刚写入未整理的事项')).toMatchObject({
-          kind: 'task',
-          source: 'todos.md',
-          done: false,
-          tags: ['工作'],
-          archivePath: null,
-        })
-        expect(response.data.records.some(/** Reject implicit draft ingestion.
-     * @param {import('../src/shared.js').NoteRecord} record Candidate.
-     * @returns {boolean} Whether the new draft leaked.
-     */ record => record.source === '未打标签的草稿.md',
-        )).toBe(false)
-        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(checked)
-        expect(await readFile(join(root, '.lazynote/state.json'), 'utf8')).toBe(index)
+    await withApplication(/** Load an existing workspace with a completion archive from before removal.
+     * @param {string} address Fixture origin.
+     * @param {string} root Fixture root.
+     * @returns {Promise<void>} Verifies no legacy material is exposed or rewritten.
+     */ async (address, root) => {
+        /** Legacy pending source bytes.
+         * @type {string} */
+        const pending = '## 待安排\n- [ ] 私人事项\n'
+        /** Legacy archived completion bytes.
+         * @type {string} */
+        const archive = 'dones/2026/11/10.md'
+        /** Durable index entry belonging to the retired feature.
+         * @type {{id:string,kind:string,title:string,archivePath:string,tags:string[]}} */
+        const completion = { id: 'legacy', kind: 'task', title: '私人已办', archivePath: archive, tags: ['私人标签'] }
+        await mkdir(join(root, 'dones/2026/11'), { recursive: true })
+        await writeFile(join(root, archive), '私人已办\n')
+        await writeFile(join(root, 'todos.md'), pending)
+        /** Legacy entries coexist with currently supported records in the same index.
+         * @type {import('../src/shared.js').State} */
+        const state = JSON.parse(await readFile(join(root, '.lazynote/state.json'), 'utf8'))
+        await writeFile(join(root, '.lazynote/state.json'), JSON.stringify({
+          ...state,
+          records: { ...state.records, legacy: completion },
+        }))
+        /** Only the blog record is exposed; old source bytes cannot leak in the envelope.
+         * @type {Response} */
+        const response = await fetch(`${address}/api/workspace`)
+        expect(response.status).toBe(200)
+        /** Raw response detects accidental inclusion in any part of the snapshot.
+         * @type {string} */
+        const body = await response.text()
+        expect(body).toContain('保留在归档中的记录')
+        expect(body).not.toMatch(/私人事项|私人已办|私人标签/)
+        /** Update the blog to exercise an actual index write alongside the legacy entry.
+         * @type {string} */
+        const blog = Object.values(state.records)[0].archivePath
+        await writeFile(join(root, blog), (await readFile(join(root, blog), 'utf8')).replace('保留在归档中的记录', '更新过的博客正文'))
+        expect(await new Workspace(root).archive()).toMatchObject({ processed: 1, skipped: 0, failed: 0 })
+        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(pending)
+        expect(await readFile(join(root, archive), 'utf8')).toBe('私人已办\n')
+        expect(JSON.parse(await readFile(join(root, '.lazynote/state.json'), 'utf8')).records.legacy).toEqual(completion)
       },
     )
   })
@@ -253,7 +250,7 @@ test('GET exposes resource metadata and manual type overrides without fetching o
         })
         await writeFile(join(root, 'links.md'), 'https://example.org/course\n')
         await store.link()
-        /** Identify the safely persisted bookmark alongside existing article and task fixtures.
+        /** Identify the safely persisted bookmark alongside the blog fixture.
      * @type {import('../src/shared.js').NoteRecord} */
         const record = (await store.snapshot()).records.find(/** Select only the bookmark created by this test.
      * @param {import('../src/shared.js').NoteRecord} item Current record.

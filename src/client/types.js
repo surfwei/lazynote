@@ -1,12 +1,10 @@
-/** @typedef {'task' | 'link' | 'article'} Navigation */
-/** @typedef {'open' | 'done' | 'all'} TaskFilter */
+/** @typedef {import('../shared.js').RecordKind} Navigation */
 /** @typedef {'all' | 'draft' | 'archived'} BlogFilter */
 /** @typedef {'' | import('../shared.js').ResourceType} ResourceFilter */
-/** @typedef {{name: string, records: import('../shared.js').NoteRecord[]}} RecordGroup */
 /** @typedef {{expanded:boolean,query:string}} TagView */
 /** @typedef {{name:string,count:number}} TagOption */
 /** @typedef {{label: string, icon: string}} KindInfo */
-/** @typedef {'article'|'link'|'task'|'refresh'|'close'|'search'|'folder'|'arrow'|'check'|'circle'|'top'|'calendar'|'previous'|'next'} IconName */
+/** @typedef {'article'|'link'|'refresh'|'close'|'search'|'arrow'|'check'|'circle'|'top'|'calendar'|'previous'|'next'} IconName */
 /**
  * Reuse the backend envelope rather than maintaining a second response shape.
  * @template T
@@ -24,31 +22,26 @@
  * @property {import('vue').Ref<Navigation>} nav Active content type.
  * @property {import('vue').Ref<string>} query Case-insensitive full-text search.
  * @property {import('vue').ComputedRef<string[]>} selectedTags Exact topics combined with AND.
- * @property {import('vue').Ref<string>} source Exact source path filter.
- * @property {import('vue').Ref<TaskFilter>} taskFilter Task completion filter, never a content mutation.
  * @property {import('vue').Ref<BlogFilter>} blogFilter Blog publication status.
  * @property {import('vue').Ref<ResourceFilter>} resourceFilter Bookmark-only destination-kind filter; empty matches all kinds.
- * @property {import('vue').Ref<string>} dateStart Inclusive due, completion or archival start date.
- * @property {import('vue').Ref<string>} dateEnd Inclusive due, completion or archival end date.
+ * @property {import('vue').Ref<string>} dateStart Inclusive start date.
+ * @property {import('vue').Ref<string>} dateEnd Inclusive end date.
  * @property {import('vue').Ref<string>} selectedId Record currently open for reading.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} records All available file-backed records.
  * @property {import('vue').ComputedRef<string>} zone Persistent workspace time zone.
  * @property {import('vue').ComputedRef<string>} today Current calendar date in the workspace zone.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord|undefined>} selected Current readable record.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} filtered Matching records, newest first.
- * @property {import('vue').ComputedRef<RecordGroup[]>} groups Task-aware card groups.
- * @property {import('vue').ComputedRef<RecordGroup[]>} pagedGroups Current-page card groups, preserving task order and headings.
+ * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} pagedRecords Current-page records in result order.
  * @property {import('vue').WritableComputedRef<number>} page One-based category-local page number.
  * @property {import('vue').ComputedRef<number>} pageCount Number of matching pages, at least one.
- * @property {import('vue').ComputedRef<string[]>} sources Sorted available source paths.
- * @property {import('vue').ComputedRef<string[]>} tags Sorted available topics in the active category, independent of other filters.
  * @property {import('vue').ComputedRef<TagView>} tagView Category-local narrow-screen disclosure and tag-name search.
  * @property {import('vue').ComputedRef<TagOption[]>} tagOptions Name-matched unselected topics ordered by prospective AND result count and name.
  * @property {import('vue').ComputedRef<number>} tagCandidateCount Viable unselected topics before the independent name search.
  * @property {()=>Promise<void>} refresh Deduplicated file refresh preserving existing context.
  * @property {()=>void} cancel Abort silently and immediately release the current request.
  * @property {()=>Promise<void>} retry Cancel then start a fresh read.
- * @property {()=>void} clearFilters Reset text, topic, source, date and active bookmark-kind filters.
+ * @property {()=>void} clearFilters Reset text, topic, date and active bookmark-kind filters.
  * @property {(value:string)=>void} applyTag Replace topic selection with one exact topic without mutating content.
  * @property {(value:string)=>void} toggleTag Add or remove a topic without changing other filters.
  * @property {()=>void} clearTags Clear only the current category's topic selection.

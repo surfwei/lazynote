@@ -156,9 +156,7 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
       const workspace = new Workspace(root)
       await workspace.initialize()
       await writeFile(join(root, '只读文章.md'), '只读命令夹具：来自当前内容目录。')
-      await writeFile(join(root, 'todos.md'), '## 待安排\n\n- [ ] 只能在源文件完成的事项')
       await workspace.blog('只读文章.md')
-      await workspace.todo()
       await writeFile(join(root, 'index.html'), '<title>内容目录不是前端根目录</title>')
       /** The command chooses its own port and reports its actual HTTP address.
        * @type {ReturnType<typeof startWeb>}
@@ -182,7 +180,7 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
         const snapshot = await response.json()
         expect(snapshot.code).toBe(0)
         expect(snapshot.message).toBe('')
-        expect(snapshot.data.records).toEqual(expect.arrayContaining([
+        expect(snapshot.data.records).toEqual([
           expect.objectContaining({
             kind: 'article',
             content: expect.stringContaining('只读命令夹具：来自当前内容目录。'),
@@ -190,18 +188,14 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
             tagStatus: 'pending',
             archiveStatus: 'archived',
           }),
-          expect.objectContaining({
-            kind: 'task',
-            source: 'todos.md',
-            done: false,
-            tagStatus: 'pending',
-            archiveStatus: 'pending',
-          }),
-        ]))
-        /** First synchronization may add identity markers; forbidden browser writes must preserve these exact bytes.
+        ])
+        /** Archived article location from the real workspace response.
+         * @type {string} */
+        const archive = snapshot.data.records[0].archivePath
+        /** Forbidden browser writes must preserve these exact archive bytes.
        * @type {string}
        */
-        const original = await readFile(join(root, 'todos.md'), 'utf8')
+        const original = await readFile(join(root, archive), 'utf8')
         /** Actual browser-style mutation is rejected even with the correct local Origin.
        * @type {Response}
        */
@@ -214,7 +208,7 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
         expect(mutation.status).toBe(405)
         expect(mutation.headers.get('allow')).toBe('GET, HEAD')
         expect(await mutation.json()).toEqual({ code: 405, data: null, message: '网页仅支持只读访问' })
-        expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(original)
+        expect(await readFile(join(root, archive), 'utf8')).toBe(original)
         /** HTML must come from the installed build, not the decoy in the content directory.
        * @type {Response}
        */

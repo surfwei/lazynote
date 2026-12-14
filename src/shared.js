@@ -1,7 +1,7 @@
 /**
  * Frozen material last explicitly written to an archive, independent of live source and tag results.
  * @typedef {object} ArchivedProjection
- * @property {RecordKind} kind Archived category determining standalone versus shared rendering.
+ * @property {RecordKind} kind Archived category.
  * @property {string} source Source path recorded at the last archive.
  * @property {string} title Display title recorded at the last archive.
  * @property {string} date Calendar date recorded in archive metadata.
@@ -21,10 +21,6 @@
  * @property {CollectionStatus} [collectionStatus] Frozen article-body availability.
  * @property {TagStatus} [tagStatus] Frozen topic-classification outcome.
  * @property {string|null} [tagError] Frozen classification diagnostic, independent of collection errors.
- * @property {string} [createdAt] Task's original first-intake instant.
- * @property {string | null} [due] Task deadline retained independently of completion date.
- * @property {string | null} [completedAt] Task completion-observation instant.
- * @property {boolean} [completionKnown] Whether completion was observed after intake.
  */
 
 /**
@@ -38,14 +34,6 @@
  * @property {2} version Supported on-disk index version.
  * @property {string} timeZone IANA time zone captured when the workspace index is first created.
  * @property {Record<string, StoredRecord>} records Records keyed by their stable marker UUIDs.
- */
-
-/**
- * Source span retained without trimming or rewriting Markdown.
- * @typedef {object} Segment
- * @property {number} start Inclusive UTF-16 string offset in the original document.
- * @property {number} end Exclusive UTF-16 string offset in the original document.
- * @property {string} raw Exact source substring between the two offsets.
  */
 
 /**
@@ -73,7 +61,7 @@
  */
 
 /** Explicit workflow categories.
- * @typedef {'task' | 'article' | 'link'} RecordKind
+ * @typedef {'article' | 'link'} RecordKind
  */
 
 /** Classification lifecycle for the current source and collected-body revision.
@@ -97,14 +85,14 @@
  * @typedef {object} NoteRecord
  * @property {string} id Stable UUID persisted in a LazyNote source marker.
  * @property {RecordKind} kind Source-derived record category controlling display and archive placement.
- * @property {string} title Article filename or the first visible source line after heading or checkbox removal.
+ * @property {string} title Article filename or collected bookmark title.
  * @property {string} content Exact source Markdown with identity markers removed and other whitespace preserved.
  * @property {string} source Workspace-relative source Markdown path.
  * @property {string} revision SHA-256 digest of the complete current source file, including its persisted markers.
  * @property {boolean} sourceAvailable Whether this record was found during the latest source synchronization.
  * @property {string} createdAt ISO timestamp of first indexing, retained across edits and renames.
  * @property {string} updatedAt ISO timestamp of the latest content or source-path change.
- * @property {string} date First-seen task/draft date or first successful link/article archival date.
+ * @property {string} date First-seen draft date or first successful bookmark/blog archival date.
  * @property {string[]} tags Last successfully assigned topic tags; source edits do not erase prior tags.
  * @property {TagStatus} tagStatus Topic-classification outcome, independent of metadata and article-body collection.
  * @property {string | null} tagError Latest classification failure; never a metadata or article-body error.
@@ -123,27 +111,13 @@
  * @property {string|null} [resolvedUrl] Final validated public redirect URL.
  * @property {'saved'|'error'} [metadataStatus] Whether useful metadata was obtained.
  * @property {string|null} [metadataError] Why only the URL could be retained.
- * @property {boolean} done Whether a task source begins with a checked Markdown checkbox; false for other kinds.
- * @property {string | null} due Valid task heading date; null for unscheduled or non-task records.
- * @property {string | null} [completedAt] Completion observation instant, never a task's due date.
- * @property {boolean} [completionKnown] False when the task was already complete at first observation.
  * @property {string | null} [archivedAt] First successful archival instant.
- */
-
-/**
- * One fixed Markdown entry document included with the readonly workspace snapshot.
- * @typedef {object} SourceDocument
- * @property {string} path Workspace-relative fixed entry path, todos.md or links.md.
- * @property {string} label Human-readable entry label shown by the client.
- * @property {string} content Complete current source Markdown including persisted identity markers.
- * @property {string} revision SHA-256 digest of this complete document content.
  */
 
 /**
  * Consistent readonly workspace view; reading never performs workflow operations.
  * @typedef {object} WorkspaceSnapshot
  * @property {NoteRecord[]} records Public records ordered newest first by their first-seen timestamps.
- * @property {SourceDocument[]} sources Current todos and links entry documents in fixed order.
  * @property {string[]} tags Unique assigned topic tags sorted using Chinese locale collation.
  * @property {string} timeZone Persisted IANA time zone used for first-seen calendar dates.
  * @property {boolean} modelConfigured Whether complete valid model settings are available, without revealing credentials.

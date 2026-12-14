@@ -47,52 +47,25 @@ function createWorkspace() {
   /** Selected content category, independent of source-file contents.
    * @type {import('vue').Ref<import('../types.js').Navigation>}
    */
-  const nav = ref(isPublic ? 'article' : 'task')
+  const nav = ref(isPublic ? 'article' : 'link')
   /** Full-text keyword, retained across file refreshes.
    * @type {import('vue').Ref<string>}
    */
   const query = categoryFilter('query')
-  /** Exact topics combined with AND; task controls still select one topic.
+  /** Exact topics combined with AND.
    * @type {import('vue').ComputedRef<string[]>}
    */
   const selectedTags = computed(getSelectedTags)
-  /** Exact relative source path, empty for all files.
-   * @type {import('vue').Ref<string>}
-   */
-  const source = categoryFilter('source')
-  /** Readonly completion filter; it never toggles a task.
-   * @type {import('vue').Ref<import('../types.js').TaskFilter>}
-   */
-  const taskFilter = ref('open')
-  /** Bookmark-only destination kind; ignored by task and blog categories.
+  /** Bookmark-only destination kind; ignored by blogs.
    * @type {import('vue').Ref<import('../types.js').ResourceFilter>}
    */
   const resourceFilter = ref('')
   /** Category-local retrieval fields survive switching tabs.
-   * @type {import('vue').Ref<Record<import('../types.js').Navigation,{query:string,source:string,start:string,end:string,tags:string[]}>>}
+   * @type {import('vue').Ref<Record<import('../types.js').Navigation,{query:string,start:string,end:string,tags:string[]}>>}
    */
   const filters = ref({
-    task: {
-      query: '',
-      source: '',
-      start: '',
-      end: '',
-      tags: [],
-    },
-    link: {
-      query: '',
-      source: '',
-      start: '',
-      end: '',
-      tags: [],
-    },
-    article: {
-      query: '',
-      source: '',
-      start: '',
-      end: '',
-      tags: [],
-    },
+    link: { query: '', start: '', end: '', tags: [] },
+    article: { query: '', start: '', end: '', tags: [] },
   })
   /** Inclusive category-local calendar boundaries.
    * @type {import('vue').WritableComputedRef<string>}
@@ -109,7 +82,7 @@ function createWorkspace() {
   /** Remember page numbers independently without persisting private navigation.
    * @type {import('vue').Ref<Record<import('../types.js').Navigation,number>>}
    */
-  const pages = ref({ task: 1, link: 1, article: 1 })
+  const pages = ref({ link: 1, article: 1 })
   /** Bound rendered cards while leaving search and topic choices workspace-wide.
    * @type {number}
    */
@@ -165,7 +138,7 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<string>}
    */
   const zone = computed(getZone)
-  /** Live local calendar day for due-date comparisons.
+  /** Live local calendar day for the date picker.
    * @type {import('vue').ComputedRef<string>}
    */
   const today = computed(getToday)
@@ -173,31 +146,18 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<import('../../shared.js').NoteRecord|undefined>}
    */
   const selected = computed(getSelected)
-  /** Combined source, category, topic, completion and text retrieval.
+  /** Combined category, topic, date and text retrieval.
    * @type {import('vue').ComputedRef<import('../../shared.js').NoteRecord[]>}
    */
   const filtered = computed(filterRecords)
-  /** All semantic groups define task ordering before pagination.
-   * @type {import('vue').ComputedRef<import('../types.js').RecordGroup[]>}
+  /** Only the current page of the ordered result.
+   * @type {import('vue').ComputedRef<import('../../shared.js').NoteRecord[]>}
    */
-  const groups = computed(groupRecords)
-  /** Slice across group boundaries so no page exceeds the card limit.
-   * @type {import('vue').ComputedRef<import('../types.js').RecordGroup[]>}
-   */
-  const pagedGroups = computed(pageGroups)
-  /** Source choices remain discoverable independently of other active filters.
-   * @type {import('vue').ComputedRef<string[]>}
-   */
-  const sources = computed(getSources)
-  /** Topic choices stay local to the active category, independently of other filters.
-   * @type {import('vue').ComputedRef<string[]>}
-   */
-  const tags = computed(getTags)
+  const pagedRecords = computed(getPagedRecords)
   /** Narrow-screen filter disclosure and tag-name search are category-local, not result constraints.
    * @type {import('vue').Ref<Record<import('../types.js').Navigation,import('../types.js').TagView>>}
    */
   const tagViews = ref({
-    task: { expanded: false, query: '' },
     link: { expanded: false, query: '' },
     article: { expanded: false, query: '' },
   })
@@ -217,17 +177,10 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
    */
   const tagOptions = computed(searchTags)
-  watch(taskFilter, resetTaskPage, { flush: 'sync' })
   watch(blogFilter, resetBlogPage, { flush: 'sync' })
   watch(resourceFilter, resetLinkPage, { flush: 'sync' })
   watch(pageCount, clampPage, { flush: 'sync' })
 
-  /** Return changed task filters to their first result.
-   * @returns {void}
-   */
-  function resetTaskPage() {
-    pages.value.task = 1
-  }
   /** Return changed publication filters to their first result.
    * @returns {void}
    */
@@ -252,44 +205,19 @@ function createWorkspace() {
   function countPages() {
     return Math.max(1, Math.ceil(filtered.value.length / pageSize))
   }
-  /** Preserve semantic task order when one page crosses several headings.
-   * @returns {import('../types.js').RecordGroup[]} Nonempty groups on this page.
+  /** Keep the same record order across page boundaries.
+   * @returns {import('../../shared.js').NoteRecord[]} Records on the active page.
    */
-  function pageGroups() {
-    /** Remaining offset across the ordered groups.
+  function getPagedRecords() {
+    /** Zero-based offset into the ordered results.
      * @type {number}
      */
-    let skip = (page.value - 1) * pageSize
-    /** Remaining capacity is shared by every heading on this page.
-     * @type {number}
-     */
-    let remaining = pageSize
-    /** Only current-page cards are copied into the rendered groups.
-     * @type {import('../types.js').RecordGroup[]}
-     */
-    const result = []
-    for (/** One ordered due-date group or the unnamed article group.
-     * @type {import('../types.js').RecordGroup}
-     */ const group of groups.value) {
-      if (skip >= group.records.length) {
-        skip -= group.records.length
-        continue
-      }
-      /** Slice only the cards that fit on the current page.
-       * @type {import('../../shared.js').NoteRecord[]}
-       */
-      const records = group.records.slice(skip, skip + remaining)
-      result.push({ name: group.name, records })
-      remaining -= records.length
-      skip = 0
-      if (!remaining)
-        break
-    }
-    return result
+    const start = (page.value - 1) * pageSize
+    return filtered.value.length <= pageSize ? filtered.value : filtered.value.slice(start, start + pageSize)
   }
 
   /** Bind a retrieval field to its active category without leaking between tabs.
-   * @param {'query'|'source'|'start'|'end'} field Category-local field.
+   * @param {'query'|'start'|'end'} field Category-local field.
    * @returns {import('vue').WritableComputedRef<string>} Active filter binding.
    */
   function categoryFilter(field) {
@@ -386,73 +314,52 @@ function createWorkspace() {
    * @returns {import('../../shared.js').NoteRecord[]} Matching records, newest first.
    */
   function filterRecords() {
-    return XEUtils.orderBy(records.value.filter(matches), [
-      [
-        record => record.kind === 'task'
-          ? (record.done
-              ? record.completedAt || ''
-              : record.due || '')
-          : record.archivedAt || record.date,
-        'desc',
-      ],
+    /** Normalize the search once, not for every candidate.
+     * @type {string}
+     */
+    const keyword = query.value.trim().toLocaleLowerCase()
+    return XEUtils.orderBy(records.value.filter(/** Apply the active retrieval constraints.
+     * @param {import('../../shared.js').NoteRecord} record Candidate record.
+     * @returns {boolean} Whether every active filter matches.
+     */ record => matches(record, keyword)), [
+      [record => record.archivedAt || record.date, 'desc'],
       ['createdAt', 'desc'],
     ])
   }
-  /** Search source and collected text while keeping task completion readonly.
+  /** Match metadata before reading source and collected text.
    * @param {import('../../shared.js').NoteRecord} record Candidate record.
+   * @param {string} keyword Normalized keyword.
    * @returns {boolean} Whether every active filter matches.
    */
-  function matches(record) {
+  function matches(record, keyword) {
+    if (record.kind !== nav.value || !selectedTags.value.every(tag => record.tags.includes(tag)))
+      return false
+    if (record.kind === 'article' && blogFilter.value !== 'all' && blogFilter.value !== (record.archivePath ? 'archived' : 'draft'))
+      return false
+    if (record.kind === 'link' && resourceFilter.value && (record.resourceType || 'unknown') !== resourceFilter.value)
+      return false
+    if (dateStart.value || dateEnd.value) {
+      /** Local drafts and unarchived bookmarks have no archival date.
+       * @type {string}
+       */
+      const date = record.archivedAt || (isPublic || record.archivePath ? record.date : '')
+      if (!date)
+        return false
+      /** Inclusive comparisons share the same workspace-local calendar day.
+       * @type {string}
+       */
+      const day = localDay(date, zone.value)
+      if ((dateStart.value && day < dateStart.value) || (dateEnd.value && day > dateEnd.value))
+        return false
+    }
+    if (!keyword)
+      return true
     /** Searchable source text includes retained article content and topic tags.
      * @type {string}
      */
     const text
       = `${record.title}\n${record.content}\n${record.collectedTitle || ''}\n${record.collectedContent || ''}\n${record.description || ''}\n${record.siteName || ''}\n${record.author || ''}\n${record.url || ''}\n${record.resolvedUrl || ''}\n${record.tags.join(' ')}`.toLocaleLowerCase()
-    /** Filter tasks by due/completion day, never by their discovery date.
-     * @type {string}
-     */
-    const date = record.kind === 'task'
-      ? (record.done
-          ? record.completedAt || ''
-          : record.due || '')
-      : record.archivedAt || (isPublic || record.archivePath ? record.date : '')
-    /** Snapshot includes eligible drafts; later edits retain their previous successful tags.
-     * @type {boolean}
-     */
-    const draft = !record.archivePath
-    return (
-      inCategory(record)
-      && selectedTags.value.every(tag => record.tags.includes(tag))
-      && (nav.value !== 'article' || (blogFilter.value === 'all' || draft === (blogFilter.value === 'draft')))
-      && (nav.value !== 'link' || !resourceFilter.value || (record.resourceType || 'unknown') === resourceFilter.value)
-      && (!source.value || source.value === record.source)
-      && (!dateStart.value || (!!date && localDay(date, zone.value) >= dateStart.value))
-      && (!dateEnd.value || (!!date && localDay(date, zone.value) <= dateEnd.value))
-      && text.includes(query.value.trim().toLocaleLowerCase())
-      && (nav.value !== 'task'
-        || taskFilter.value === 'all'
-        || record.done === (taskFilter.value === 'done'))
-    )
-  }
-  /** Build available source choices without changing record order.
-   * @returns {string[]} Unique sorted relative paths.
-   */
-  function getSources() {
-    return XEUtils.uniq(records.value.filter(inCategory).map(recordSource)).sort()
-  }
-  /** Keep available topics discoverable across task states without mixing categories.
-   * @returns {string[]} Unique category topics sorted with workspace collation.
-   */
-  function getTags() {
-    return XEUtils.uniq(records.value.filter(inCategory).flatMap(recordTags))
-      .sort(compareTags)
-  }
-  /** Extract existing tags without changing the public record.
-   * @param {import('../../shared.js').NoteRecord} record File-backed record.
-   * @returns {string[]} Source or model-assigned topics.
-   */
-  function recordTags(record) {
-    return record.tags
+    return text.includes(keyword)
   }
   /** Match the snapshot's Chinese topic ordering.
    * @param {string} left First topic.
@@ -513,76 +420,6 @@ function createWorkspace() {
      * @param {import('../types.js').TagOption} option Counted topic.
      * @returns {boolean} Whether its name contains the search text.
      */ option => option.name.toLocaleLowerCase().includes(query))
-  }
-  /** Keep source choices local to the active content category.
-   * @param {import('../../shared.js').NoteRecord} record Candidate source record.
-   * @returns {boolean} Whether this record belongs to the active category.
-   */
-  function inCategory(record) {
-    return record.kind === nav.value
-  }
-  /** Extract a source path for deduplication.
-   * @param {import('../../shared.js').NoteRecord} record File-backed record.
-   * @returns {string} Relative source path.
-   */
-  function recordSource(record) {
-    return record.source
-  }
-  /** Partition tasks by actual calendar dates; normal browsing has one unnamed group.
-   * @returns {import('../types.js').RecordGroup[]} Nonempty card groups.
-   */
-  function groupRecords() {
-    if (nav.value !== 'task') {
-      return [
-        { name: '', records: filtered.value },
-      ]
-    }
-    /** Stable semantic task order, preserved across page boundaries.
-     * @type {import('../types.js').RecordGroup[]}
-     */
-    const result = ['已逾期', '今天', '接下来', '待安排', '已完成'].map(emptyGroup)
-    for (/** Candidate task assigned to exactly one due-date group.
-     * @type {import('../../shared.js').NoteRecord}
-     */ const record of filtered.value) {
-      /** Parse explicit dates in UTC so device-zone offsets cannot move a calendar day.
-       * @type {import('dayjs').Dayjs|null}
-       */
-      const due = record.due
-        ? dayjs.utc(`${record.due}T00:00:00Z`)
-        : null
-      /** Calendar reference in the same comparison zone, not an instant in the device zone.
-       * @type {import('dayjs').Dayjs}
-       */
-      const date = dayjs.utc(`${today.value}T00:00:00Z`)
-      /** Completed tasks take precedence over due-date grouping.
-       * @type {number}
-       */
-      const index = record.done
-        ? 4
-        : !due
-            ? 3
-            : due.isBefore(date, 'day')
-              ? 0
-              : due.isSame(date, 'day')
-                ? 1
-                : 2
-      result[index].records.push(record)
-    }
-    return result.filter(nonemptyGroup)
-  }
-  /** Create one named task bucket.
-   * @param {string} name Visible due-date grouping label.
-   * @returns {import('../types.js').RecordGroup} Empty task group.
-   */
-  function emptyGroup(name) {
-    return { name, records: [] }
-  }
-  /** Hide empty headings without hiding any records.
-   * @param {import('../types.js').RecordGroup} group Task bucket.
-   * @returns {boolean} Whether the group contains tasks.
-   */
-  function nonemptyGroup(group) {
-    return group.records.length > 0
   }
   /** Share the current read and preserve existing data while a replacement loads.
    * @returns {Promise<void>} Completion of this read or the already active read.
@@ -662,7 +499,6 @@ function createWorkspace() {
   function clearFilters() {
     query.value = ''
     clearTags()
-    source.value = ''
     dateStart.value = ''
     dateEnd.value = ''
     if (nav.value === 'link')
@@ -674,7 +510,6 @@ function createWorkspace() {
    */
   function applyTag(value) {
     setTags(value ? [value] : [])
-    selectedId.value = ''
   }
   return {
     snapshot,
@@ -686,8 +521,6 @@ function createWorkspace() {
     nav,
     query,
     selectedTags,
-    source,
-    taskFilter,
     blogFilter,
     resourceFilter,
     dateStart,
@@ -698,12 +531,9 @@ function createWorkspace() {
     today,
     selected,
     filtered,
-    groups,
-    pagedGroups,
+    pagedRecords,
     page,
     pageCount,
-    sources,
-    tags,
     tagView,
     tagOptions,
     tagCandidateCount,

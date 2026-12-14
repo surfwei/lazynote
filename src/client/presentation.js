@@ -12,13 +12,11 @@ import './syntax.css'
 const kinds = {
   article: { label: '博客', icon: icons.article },
   link: { label: '收藏', icon: icons.link },
-  task: { label: '待办', icon: icons.task },
 }
 /** Canonical list-page names shared by category navigation and reader return actions.
- * @type {Record<import('./types.js').Navigation,'todos'|'links'|'blogs'>}
+ * @type {Record<import('./types.js').Navigation,'links'|'blogs'>}
  */
 const categoryRoutes = {
-  task: 'todos',
   link: 'links',
   article: 'blogs',
 }
@@ -32,7 +30,7 @@ const resourceTypes = {
   video: '视频',
   unknown: '待识别',
 }
-/** Source HTML is inert; task states and links are rendered through constrained rules.
+/** Source HTML is inert; Markdown checklist markers and links use constrained markup.
  * @type {InstanceType<typeof MarkdownIt>}
  */
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true })
@@ -91,29 +89,27 @@ function renderImage(tokens, index) {
 function renderLink(tokens, index) {
   return `<a href="${markdown.utils.escapeHtml(safeUrl(tokens[index].attrGet('href') || ''))}" target="_blank" rel="noopener noreferrer">`
 }
-/** Escape source text before replacing task markers with inert Carbon states.
+/** Escape source text before replacing Markdown checklist markers.
  * @param {import('markdown-it/lib/token.mjs').default[]} tokens Inline source tokens.
  * @param {number} index Text-token index.
- * @returns {string} Escaped text with optional static task presentation.
+ * @returns {string} Escaped text with optional static checklist presentation.
  */
 function renderText(tokens, index) {
   return markdown.utils
     .escapeHtml(tokens[index].content)
-    .replace(/^\[([ x])\]\s+/i, renderTaskState)
+    .replace(/^\[([ x])\]\s+/i, renderCheckbox)
 }
-/** Render task state as accessible text and a decorative CSS icon, never an input.
+/** Render a Markdown checkbox as accessible text and a decorative icon, never a form control.
  * @param {string} match Matched Markdown checkbox prefix.
- * @param {string} state Space or completion marker from the original text.
- * @returns {string} Inert task-state markup.
+ * @param {string} state Space or check marker from the original text.
+ * @returns {string} Inert checkbox markup.
  */
-function renderTaskState(match, state) {
-  return `<span class="markdown-task-state"><i aria-hidden="true" class="task-state-icon ${
-    state.toLowerCase() === 'x'
-      ? icons.check
-      : icons.circle
-  }"></i>${state.toLowerCase() === 'x'
-    ? '已完成'
-    : '未完成'}</span> `
+function renderCheckbox(match, state) {
+  /** Whether the authored checkbox is marked.
+   * @type {boolean}
+   */
+  const checked = state.toLowerCase() === 'x'
+  return `<span class="markdown-checkbox"><i aria-hidden="true" class="${checked ? icons.check : icons.circle}"></i>${checked ? '已完成' : '未完成'}</span> `
 }
 /** Allow only explicit web and mail links, not script, file or data protocols.
  * @param {string} value Source URL.
@@ -187,13 +183,12 @@ export function titleOf(record) {
   )
 }
 
-/** Calendar/task lifecycle metadata shared by cards and the full reader.
+/** Calendar and archive metadata shared by cards and the full reader.
  * @param {import('../shared.js').NoteRecord} record File-backed record.
  * @param {string} zone Workspace time zone.
- * @param {string} today Current workspace-local calendar day, refreshed by the page clock.
  * @returns {string[]} Readonly lifecycle labels.
  */
-export function recordMetadata(record, zone, today) {
+export function recordMetadata(record, zone) {
   /** Format a retained date without shifting explicit calendar days.
    * @param {string|null|undefined} value Recorded calendar day or instant.
    * @returns {string} Local readable date or an explicit unknown label.
@@ -215,60 +210,6 @@ export function recordMetadata(record, zone, today) {
           day: '2-digit',
         }).format(instant)
       : '日期未知'
-  }
-  if (record.kind === 'task') {
-    /** Lifecycle labels for this static task card.
-     * @type {string[]}
-     */
-    const labels = [
-      record.done ? '已完成' : '未完成',
-      record.due
-        ? `截止 ${record.due}`
-        : '待安排',
-    ]
-    if (record.done) {
-      labels.push(record.completedAt
-        ? `完成 ${date(record.completedAt)}`
-        : '完成时间未知')
-      if (record.completionKnown === false) {
-        labels.push('首次发现时已完成 · 周期未知')
-      }
-      else if (record.completedAt && record.completionKnown === true) {
-        /** Recorded cycle duration, never actual work hours.
-         * @type {number}
-         */
-        const elapsed = new Date(record.completedAt).getTime() - new Date(record.createdAt).getTime()
-        if (Number.isFinite(elapsed) && elapsed >= 0) {
-          labels.push(elapsed < 86400000
-            ? '完成周期不足 1 天'
-            : `完成周期 ${Math.floor(elapsed / 86400000)} 天`)
-        }
-      }
-    }
-    else {
-      /** Earliest known intake instant, not file modification time.
-       * @type {Date}
-       */
-      const intake = new Date(record.createdAt)
-      if (Number.isFinite(intake.getTime())) {
-        /** Intake calendar day normalized to the workspace zone.
-         * @type {string}
-         */
-        const intakeDay = new Intl.DateTimeFormat('en-CA', {
-          timeZone: zone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(intake)
-        /** Calendar-day age, independent of daylight-saving offsets.
-         * @type {number}
-         */
-        const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${intakeDay}T00:00:00Z`)) / 86400000)
-        if (Number.isFinite(days) && days >= 0)
-          labels.push(`已收录 ${days} 天`)
-      }
-    }
-    return labels
   }
   if (record.kind === 'link') {
     /** Source hostname shown without URL credentials or paths.
@@ -330,8 +271,6 @@ function resourceBodyStatus(record) {
  * @returns {string} Shell-readable command hint.
  */
 export function archiveCommand(record) {
-  if (record.kind === 'task')
-    return 'lazynote todo'
   if (record.kind === 'link')
     return record.archivePath ? 'lazynote archive' : 'lazynote link'
   return record.archivePath

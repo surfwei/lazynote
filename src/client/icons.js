@@ -4,11 +4,9 @@
 const icons = {
   article: 'i-carbon-book',
   link: 'i-carbon-link',
-  task: 'i-carbon-task',
   refresh: 'i-carbon-renew',
   close: 'i-carbon-close',
   search: 'i-carbon-search',
-  folder: 'i-carbon-folder',
   arrow: 'i-carbon-arrow-up-right',
   check: 'i-carbon-checkmark-outline',
   circle: 'i-carbon-circle-outline',

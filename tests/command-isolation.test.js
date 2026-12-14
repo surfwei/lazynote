@@ -18,7 +18,7 @@ const execute = promisify(execFile)
  */
 const commandPath = fileURLToPath(new URL('../src/cli.js', import.meta.url))
 
-test('待办与博客归档不读取模型配置，archive 不收录新草稿', /** Exercise local commands with invalid model settings and untouched pending inputs.
+test('博客归档不读取模型配置，archive 不收录新草稿', /** Exercise local commands with invalid model settings and untouched pending inputs.
  * @returns {Promise<void>} Completes isolated filesystem and subprocess checks.
  */ async () => {
     /** Private workspace containing no user notes.
@@ -39,9 +39,7 @@ test('待办与博客归档不读取模型配置，archive 不收录新草稿', 
     }
     try {
       await execute(commandPath, ['init'], options)
-      await writeFile(join(root, 'todos.md'), '## 待安排\n\n- [x] 已完成的行动\n  补充说明也须归档。\n- [ ] 还没完成\n')
       await writeFile(join(root, '我的文章.md'), '# 无需模型的文章\n\n正文。\n')
-      await execute(commandPath, ['todo'], options)
       await execute(commandPath, ['blog', '我的文章.md'], options)
       await writeFile(join(root, '尚未完成.md'), '# 新草稿\n\n不能被 archive 移走。')
       await writeFile(join(root, 'links.md'), 'https://example.org/pending\n')
@@ -49,102 +47,16 @@ test('待办与博客归档不读取模型配置，archive 不收录新草稿', 
       /** Public results include only explicitly processed records.
        * @type {import('../src/shared.js').WorkspaceSnapshot} */
       const snapshot = await new Workspace(root).snapshot()
-      expect(snapshot.records.map(/** Expose visible categories.
-       * @param {import('../src/shared.js').NoteRecord} record Indexed result.
-       * @returns {string} Category.
-       */ record => record.kind,
-      ).sort()).toEqual(['article', 'task', 'task'])
-      expect(await readFile(join(root, 'todos.md'), 'utf8')).not.toContain('补充说明也须归档')
-      expect(await readFile(join(root, 'todos.md'), 'utf8')).toContain('还没完成')
+      expect(snapshot.records).toEqual([
+        expect.objectContaining({ kind: 'article', archiveStatus: 'archived' }),
+      ])
       expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('https://example.org/pending\n')
       expect(await readFile(join(root, '尚未完成.md'), 'utf8')).toContain('不能被 archive 移走')
-      /** Completed record remains readable after source removal.
-       * @type {import('../src/shared.js').NoteRecord} */
-      const done = snapshot.records.find(/** Find completed history.
-       * @param {import('../src/shared.js').NoteRecord} record Candidate.
-       * @returns {boolean} Whether it is completed.
-       */ record => record.kind === 'task' && record.done,
-      )
-      expect(done.archivePath).toMatch(/^dones\/\d{4}\/\d{2}\/\d{2}\.md$/)
-      expect(done.completionKnown).toBe(false)
-      expect(await readFile(join(root, done.archivePath), 'utf8')).toContain('补充说明也须归档')
     }
     finally {
       await rm(root, { recursive: true, force: true })
     }
   })
-
-test.each(['\n', '\r\n'])('todo 统一标识前后空行，保留任务身份与说明，重复执行不变（%j）', /** Exercise the executable and user-visible Markdown rather than private formatting helpers.
- * @param {string} newline Authored file line ending.
- * @returns {Promise<void>} Verifies existing, new, and legacy identities through the real CLI.
- */ async (newline) => {
-  /** Private content directory, never a user's workspace.
-   * @type {string} */
-  const root = await mkdtemp(join(tmpdir(), 'lazynote-todo-spacing-'))
-  /** Execute exactly the todo command with bounded runtime and no inherited content root.
-   * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
-  const options = {
-    cwd: root,
-    env: { ...process.env, LAZYNOTE_ROOT: '' },
-    encoding: 'utf8',
-    timeout: 5000,
-  }
-  try {
-    await writeFile(join(root, 'todos.md'), [
-      '## 待安排',
-      '',
-      '- [ ] 已有任务 #个人',
-      '  第一段说明。',
-      '',
-      '  第二段说明。',
-      '',
-      '',
-      '[ln:11111111-1111-4111-8111-111111111111]: #',
-      '- [ ] 新增任务 #工作',
-      '',
-      '',
-      '- [ ] 旧标识任务',
-      '<!-- lazynote:22222222-2222-4222-8222-222222222222 -->',
-      '',
-      '## 2026-12-01',
-      '',
-    ].join(newline))
-    await execute(commandPath, ['todo'], options)
-    /** Saved Markdown is the public artifact the user edits and previews.
-     * @type {string} */
-    const output = await readFile(join(root, 'todos.md'), 'utf8')
-    /** New task receives a stable UUID without assigning the preceding task's identity.
-     * @type {RegExpMatchArray|null} */
-    const generated = output.match(/- \[ \] 新增任务 #工作\r?\n\r?\n\[ln:([a-f0-9-]{36})\]: #/)
-    expect(generated).not.toBeNull()
-    expect(output).toBe([
-      '## 待安排',
-      '',
-      '- [ ] 已有任务 #个人',
-      '  第一段说明。',
-      '',
-      '  第二段说明。',
-      '',
-      '[ln:11111111-1111-4111-8111-111111111111]: #',
-      '',
-      '- [ ] 新增任务 #工作',
-      '',
-      `[ln:${generated[1]}]: #`,
-      '',
-      '- [ ] 旧标识任务',
-      '',
-      '[ln:22222222-2222-4222-8222-222222222222]: #',
-      '',
-      '## 2026-12-01',
-      '',
-    ].join(newline))
-    await execute(commandPath, ['todo'], options)
-    expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(output)
-  }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
-})
 
 test('帮助与无效参数不初始化内容目录，也不执行归档', /** Keep informational and rejected command invocations free of workspace side effects.
  * @returns {Promise<void>} Completes executable help, rejection, and untouched-directory assertions.
@@ -168,7 +80,7 @@ test('帮助与无效参数不初始化内容目录，也不执行归档', /** K
       killSignal: 'SIGKILL',
     }
     try {
-      await execute(commandPath, [], options)
+      expect((await execute(commandPath, [], options)).stdout).not.toMatch(/^\s+todo\b/m)
       expect(await readdir(root)).toEqual([])
       await expect(execute(commandPath, ['unknown'], options)).rejects.toMatchObject({ code: 1 })
       expect(await readdir(root)).toEqual([])
@@ -188,7 +100,15 @@ test('帮助与无效参数不初始化内容目录，也不执行归档', /** K
         'extra.md',
       ], options)).rejects.toMatchObject({ code: 1 })
       await expect(execute(commandPath, ['link', 'article.md'], options)).rejects.toMatchObject({ code: 1 })
-      await expect(execute(commandPath, ['todo', '--retry'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['todo'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, ['todo', '--watch'], options)).rejects.toMatchObject({ code: 1 })
+      await expect(execute(commandPath, [
+        'todo',
+        '--resolve',
+        '11111111-1111-4111-8111-111111111111',
+        '--prefer',
+        'local',
+      ], options)).rejects.toMatchObject({ code: 1 })
       expect(await readdir(root)).toEqual([])
     }
     finally {
@@ -219,7 +139,7 @@ test('init 在空目录创建入口，重复执行不覆盖原文、配置或历
     }
     try {
       await execute(commandPath, ['init'], options)
-      expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe('## 待安排\n')
+      await expect(readFile(join(root, 'todos.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('')
       /** Existing user-owned bytes must survive every later initialization.
        * @type {{path:string;content:string}[]} */

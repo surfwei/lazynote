@@ -56,17 +56,10 @@ function showPublishedBody() {
 if (isPublic)
   watchPostEffect(showPublishedBody)
 
-/** Show supplementary task notes without repeating the task heading or its checkbox.
- * @type {import('vue').ComputedRef<string>}
+/** Missing records can only be identified after a snapshot has been read.
+ * @type {import('vue').ComputedRef<boolean>}
  */
-const taskNotes = computed(/** Remove the authored task line and one level of note indentation.
- * @returns {string} Supplementary Markdown, retaining nested lists and code indentation.
- */ () => {
-  if (store.selected?.kind !== 'task')
-    return ''
-  return store.selected.content.replace(/^- \[[ x]\][^\r\n]*(?:\r?\n|$)/i, '')
-    .replace(/^(?: {2}|\t)/gm, '').replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd()
-})
+const missingRecord = computed(isMissingRecord)
 
 /** Observe only record identity, never unrelated route state.
  * @returns {string|string[]} Current route identifier.
@@ -95,6 +88,12 @@ async function readRecord(value) {
       pending.value = false
   }
 }
+/** Distinguish an unavailable record from a pending or failed read.
+ * @returns {boolean} Whether a loaded snapshot lacks the requested record.
+ */
+function isMissingRecord() {
+  return !!store.snapshot && !pending.value && !store.loading && !store.error && !store.selected
+}
 /** Observe the selected record title as refreshed snapshots replace its object.
  * @returns {string} Article title or a neutral loading title.
  */
@@ -111,7 +110,7 @@ function updateTitle(title) {
   pageTitle = `${title} · 懒记`
   document.title = pageTitle
 }
-/** Return through category-list history, otherwise replace with the record's category.
+/** Restore list history for live records; missing records return to this shell's home.
  * @returns {void}
  */
 function backToList() {
@@ -119,7 +118,7 @@ function backToList() {
    * @type {unknown}
    */
   const back = router.options.history.state.back
-  if (typeof back === 'string' && (/^\/(?:links|blogs)(?:[?#]|$)/.test(back) || (!isPublic && /^\/todos(?:[?#]|$)/.test(back))))
+  if (!missingRecord.value && typeof back === 'string' && /^\/(?:links|blogs)(?:[?#]|$)/.test(back))
     router.back()
   else
     void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : homeRoute })
@@ -131,7 +130,7 @@ function backToList() {
 function openTag(tag) {
   if (!store.selected)
     return
-  /** Capture before applying a tag clears selectedId and therefore the computed selection.
+  /** Read the category of the open record for the filtered destination.
    * @type {import('../../../shared.js').RecordKind}
    */
   const category = store.selected.kind
@@ -196,18 +195,11 @@ onBeforeUnmount(dispose)
           {{ titleOf(store.selected) }}
         </h1>
         <div class="reader-meta">
-          <template v-if="store.selected.kind === 'task'">
-            <span>{{ store.selected.done ? '已完成' : '未完成' }}</span>
-            <span v-if="store.selected.due">截止 {{ displayDate(store.selected.due, store.zone) }}</span>
-            <span v-if="store.selected.done">{{ store.selected.completedAt ? `完成 ${displayDate(store.selected.completedAt, store.zone)}` : '完成时间未记录' }}</span>
-          </template>
-          <template v-else>
-            <span v-for="label in recordMetadata(store.selected, store.zone, store.today)" :key="label">{{ label }}</span>
-          </template>
+          <span v-for="label in recordMetadata(store.selected, store.zone)" :key="label">{{ label }}</span>
           <template v-if="!isPublic">
             <span v-if="store.selected.kind === 'article' && !store.selected.archivePath">草稿</span>
             <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
-            <span v-if="store.selected.kind !== 'task' && store.selected.tagStatus === 'tagged'">已打标签</span>
+            <span v-if="store.selected.tagStatus === 'tagged'">已打标签</span>
             <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
             <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'error'">标签未生成</span>
           </template>
@@ -229,7 +221,7 @@ onBeforeUnmount(dispose)
           <div v-if="store.selected.kind === 'article'" ref="publishedBody" class="markdown published-markdown" />
         </template>
         <template v-else>
-        <p v-if="!store.selected.sourceAvailable && store.selected.kind !== 'link' && (store.selected.kind !== 'task' || !store.selected.archivePath)" class="notice">
+        <p v-if="!store.selected.sourceAvailable && store.selected.kind === 'article'" class="notice">
           {{ store.selected.archivePath ? "入口内容已归档，显示保留的原文。" : "源文件不可用，显示保留的原文。" }}
         </p>
         <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint reader-note">
@@ -238,19 +230,15 @@ onBeforeUnmount(dispose)
             生成标签：<code>lazynote tag {{ quotePath(store.selected.source) }}</code>。
           </template>
         </p>
-        <div v-if="store.selected.kind !== 'link' && store.selected.tagStatus === 'error'" class="notice notice-error">
+        <div v-if="store.selected.kind === 'article' && store.selected.tagStatus === 'error'" class="notice notice-error">
           <span>打标签失败：{{ store.selected.tagError || "请检查模型配置" }}。
-            <code v-if="store.selected.kind === 'article'">lazynote tag {{ quotePath(store.selected.archivePath || store.selected.source) }}</code>
+            <code>lazynote tag {{ quotePath(store.selected.archivePath || store.selected.source) }}</code>
           </span>
         </div>
         <div v-if="store.selected.archiveStatus === 'error'" class="notice notice-error">
           <span>归档失败：{{ store.selected.archiveError || "请检查归档路径" }} · <code>{{ archiveCommand(store.selected) }}</code> 重试</span>
         </div>
-        <section v-if="store.selected.kind === 'task' && taskNotes.trim()" class="task-notes" aria-label="补充说明">
-          <h2>补充说明</h2>
-          <MarkdownContent :content="taskNotes" />
-        </section>
-        <template v-else-if="store.selected.kind === 'article'">
+        <template v-if="store.selected.kind === 'article'">
           <MarkdownContent
             v-if="store.selected.content.trim()"
             :content="store.selected.content"
@@ -300,7 +288,6 @@ onBeforeUnmount(dispose)
                 <dd>{{ displayDate(store.selected.updatedAt, store.zone) }}</dd>
               </div>
             </dl>
-            <p v-if="store.selected.kind === 'task'" class="reader-hint">{{ recordMetadata(store.selected, store.zone, store.today).join(' · ') }}</p>
             <template v-if="store.selected.kind === 'article' && store.selected.archivePath">
               <p v-if="store.selected.tagStatus === 'pending'" class="reader-hint">
                 生成标签：<code>lazynote tag {{ quotePath(store.selected.archivePath) }}</code>。
@@ -352,7 +339,7 @@ onBeforeUnmount(dispose)
           返回列表
         </button>
       </section>
-      <section v-else-if="store.snapshot" class="reader-empty">
+      <section v-else-if="missingRecord" class="reader-empty">
         <h1 id="reader-title">
           记录不存在或已移除
         </h1>

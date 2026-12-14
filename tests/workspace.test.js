@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
-import { parseTodos } from '../src/workflow.js'
 import { localDate, Workspace } from '../src/workspace.js'
 
 /** Isolated fixture roots.
@@ -94,395 +93,37 @@ test('initialize creates only new fixed inputs and preserves existing bytes', /*
     const { root, store } = await workspace()
     expect(await store.initialize()).toEqual({
       created: [],
-      existing: [
-        'todos.md',
-        'links.md',
-        'README.md',
-        '.env',
-      ],
+      existing: ['links.md', 'README.md', '.env', '.github/workflows/pages.yml'],
     })
-    await writeFile(join(root, 'todos.md'), '用户原文\n')
-    expect((await store.initialize()).existing).toEqual([
-      'todos.md',
-      'links.md',
-      'README.md',
-      '.env',
-    ])
-    expect(await text(root, 'todos.md')).toBe('用户原文\n')
+    await writeFile(join(root, 'links.md'), 'https://example.org/original\n')
+    await store.initialize()
+    expect(await text(root, 'links.md')).toBe('https://example.org/original\n')
     await writeFile(join(root, 'README.md'), '# 我的自定义说明\n')
     await store.initialize()
     expect(await text(root, 'README.md')).toBe('# 我的自定义说明\n')
-    expect(await readdir(root)).toEqual(expect.arrayContaining(['.lazynote', 'todos.md', 'links.md']))
+    expect(await readdir(root)).toEqual(expect.arrayContaining(['.lazynote', 'links.md']))
     expect(await readdir(root)).not.toContain('articles')
   })
 
-test('snapshot reads fixed inputs but never indexes, inserts markers or calls services', /** Keep reads independent of explicit content processing.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current tagger value.
- * @type {ReturnType<typeof vi.fn>}
- */
+test('snapshot ignores pending inputs and never initializes the index or calls integrations', /** Keep reads independent of explicit workflow operations.
+ * @returns {Promise<void>} Checks that pending input is private and remains unchanged.
+ */ async () => {
+    /** A classifier must not run during reads.
+     * @type {ReturnType<typeof vi.fn>} */
     const tagger = vi.fn()
-    /** Current collector value.
- * @type {ReturnType<typeof vi.fn>}
- */
+    /** A collector must not run during reads.
+     * @type {ReturnType<typeof vi.fn>} */
     const collector = vi.fn()
-    /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
+    /** Isolated workspace with pending intake and an unindexed draft.
+     * @type {{root:string,store:Workspace}} */
     const { root, store } = await workspace({ tagger, collector })
-    /** New tasks, including duplicate prose and a checked task not yet archived.
-     * @type {string} */
-    const todos = '# 待办\n\n## 待安排\n- [ ] 同名任务 #工作\n- [ ] 同名任务 #工作\n- [x] 尚未处理 #个人\n'
-    await writeFile(join(root, 'todos.md'), todos)
-    await writeFile(join(root, 'links.md'), 'https://example.com/a\n')
-    await writeFile(join(root, 'secret.md'), '# 不应自动读取\n')
-    /** Current before value.
- * @type {any}
- */
-    const before = await readdir(join(root, '.lazynote'))
-    await expect(text(root, '.lazynote/state.json')).rejects.toMatchObject({ code: 'ENOENT' })
-    /** Current snapshot value.
- * @type {import('../src/shared.js').WorkspaceSnapshot}
- */
-    const snapshot = await store.snapshot()
-    expect(snapshot.records).toMatchObject([
-      { kind: 'task', title: '同名任务', done: false, tags: ['工作'], archivePath: null },
-      { kind: 'task', title: '同名任务', done: false, tags: ['工作'], archivePath: null },
-      { kind: 'task', title: '尚未处理', done: true, tags: ['个人'], completedAt: null, completionKnown: false, archivePath: null },
-    ])
-    expect(snapshot.records).toHaveLength(3)
-    expect(snapshot.records[0].id).not.toBe(snapshot.records[1].id)
-    expect((await store.snapshot()).records[0].id).toBe(snapshot.records[0].id)
-    expect(snapshot.sources.map(/** Handle the selected workflow values.
- * @param {import('../src/shared.js').SourceDocument} source Selected source value.
- * @returns {string} Operation result.
- */
-      source => source.path,
-    )).toEqual(['todos.md', 'links.md'])
-    expect(await text(root, 'todos.md')).toBe(todos)
-    expect(await readdir(join(root, '.lazynote'))).toEqual(before)
+    await writeFile(join(root, 'links.md'), 'https://example.com/pending\n')
+    await writeFile(join(root, 'secret.md'), '# 不应自动收录\n')
+    expect(await store.snapshot()).toMatchObject({ records: [], tags: [] })
+    expect(await text(root, 'links.md')).toBe('https://example.com/pending\n')
     await expect(text(root, '.lazynote/state.json')).rejects.toMatchObject({ code: 'ENOENT' })
     expect(tagger).not.toHaveBeenCalled()
     expect(collector).not.toHaveBeenCalled()
-  })
-
-test.each([
-  '## 2026-02-30\n- [ ] 无效日期\n',
-  '## 待安排\n- [ ] A\n## 待安排\n- [ ] B\n',
-  '- [ ] 没有分组\n',
-  '## 待安排\n普通正文\n',
-  '## 待安排\n- [ ] A\n<!-- lazynote:11111111-1111-4111-8111-111111111111 -->\n- [ ] B\n<!-- lazynote:11111111-1111-4111-8111-111111111111 -->\n',
-])('todo aborts all writes for invalid grouped input: %s', /** Handle the selected workflow values.
- * @param {string} original Selected original value.
- * @returns {Promise<void>} Operation result.
- */
-  async (original) => {
-  /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace()
-    await writeFile(join(root, 'todos.md'), original)
-    /** Current report value.
- * @type {import('../src/shared.js').OperationReport}
- */
-    const report = await store.todo()
-    expect(report.failed).toBeGreaterThan(0)
-    expect(report.errors[0].title).toMatch(/^todos\.md:\d+$/)
-    expect(await text(root, 'todos.md')).toBe(original)
-    expect(await readdir(join(root, '.lazynote/history'))).toEqual([])
-  })
-
-test('todo keeps stable IDs across groups while GET also projects new tasks without indexing them', /** Preserve persisted identity without hiding current source-only tasks.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace()
-    await writeFile(join(root, 'todos.md'), '# 待办\n\n## 待安排\n- [ ] 交材料\n  保留补充说明\n')
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    /** Current [before] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [before] = (await store.snapshot()).records
-    /** Current marked value.
- * @type {string}
- */
-    const marked = await text(root, 'todos.md')
-    /** Reading a newly added task must not persist it or reassign tracked identities.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    await writeFile(join(root, 'todos.md'), `${marked.replace('## 待安排', '## 2026-11-15')}\n- [ ] 未收录新任务\n`)
-    /** Current snapshot value.
- * @type {import('../src/shared.js').WorkspaceSnapshot}
- */
-    const snapshot = await store.snapshot()
-    expect(snapshot.records).toHaveLength(2)
-    expect(snapshot.records[1]).toMatchObject({ title: '未收录新任务', done: false, due: '2026-11-15', archivePath: null })
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
-    expect(snapshot.records[0]).toMatchObject({
-      id: before.id,
-      due: '2026-11-15',
-      done: false,
-      date: '2026-11-10',
-    })
-    expect(await text(root, 'todos.md')).toContain('- [ ] 未收录新任务\n')
-    await store.todo()
-    expect((await store.snapshot()).records).toHaveLength(2)
-    expect((await store.snapshot()).records.some(/** Handle the selected workflow values.
- * @param {import('../src/shared.js').NoteRecord} record Selected record value.
- * @returns {boolean} Operation result.
- */
-      record => record.id === before.id,
-    )).toBe(true)
-  })
-
-test('todo replaces explicit tags on readonly source refresh and persists only on todo', /** Keep live categories authoritative without turning reads into writes.
- * @returns {Promise<void>} Checks edits, removals, identity and index persistence.
- */ async () => {
-  /** A forbidden model call would violate the local-only task workflow.
-   * @type {ReturnType<typeof vi.fn>} */
-    const tagger = vi.fn()
-    /** Isolated task workspace.
-   * @type {{root:string;store:Workspace}} */
-    const { root, store } = await workspace({ tagger })
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [ ] 菜大王上架 #工作 #菜大王 #工作\n  说明 #不是标签\n')
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    /** Stable identity and display material before editing categories.
-   * @type {import('../src/shared.js').NoteRecord[]} */
-    const [before] = (await store.snapshot()).records
-    expect(before).toMatchObject({
-      title: '菜大王上架',
-      content: '- [ ] 菜大王上架\n  说明 #不是标签\n',
-      tags: ['工作', '菜大王'],
-    })
-    /** Last explicitly persisted index bytes.
-   * @type {string} */
-    const state = await text(root, '.lazynote/state.json')
-    /** Authored source including its generated stable identity.
-   * @type {string} */
-    const marked = await text(root, 'todos.md')
-    await writeFile(join(root, 'todos.md'), marked.replace('#工作 #菜大王 #工作', '#个人'))
-    expect((await store.snapshot()).records[0]).toMatchObject({
-      id: before.id,
-      tags: ['个人'],
-    })
-    expect(await text(root, '.lazynote/state.json')).toBe(state)
-    await store.todo()
-    expect(await text(root, '.lazynote/state.json')).not.toBe(state)
-    await writeFile(join(root, 'todos.md'), (await text(root, 'todos.md')).replace(' #个人', ''))
-    expect((await store.snapshot()).records[0].tags).toEqual([])
-    await store.todo()
-    expect((await store.snapshot()).records[0].tags).toEqual([])
-    expect(tagger).not.toHaveBeenCalled()
-  })
-
-test.each([
-  '访问 https://example.com/#片段',
-  '正文 #中间 仍是正文',
-  '代码 `内容 #代码`',
-  '转义 \\#字面量',
-  '无标签任务',
-  '非法 #标签/路径',
-])('todo preserves literal hashes: %s', /** Literal hashes outside the suffix grammar remain task prose.
- * @param {string} title Authored task text.
- * @returns {Promise<void>} Checks literal display and absence of categories.
- */ async (title) => {
-  /** Isolated task workspace.
-   * @type {{root:string;store:Workspace}} */
-    const { root, store } = await workspace()
-    await writeFile(join(root, 'todos.md'), `## 待安排\n- [ ] ${title}\n`)
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    expect((await store.snapshot()).records[0]).toMatchObject({ title, tags: [] })
-  })
-
-test('todo rejects tag-only tasks with a line diagnostic before any write', /** Reject missing action text before indexing any task.
- * @returns {Promise<void>} Checks exact source and history preservation.
- */ async () => {
-  /** Isolated task workspace.
-   * @type {{root:string;store:Workspace}} */
-    const { root, store } = await workspace()
-    /** A valid sibling must not be written when a later task is invalid.
-   * @type {string} */
-    const original = '## 待安排\n- [ ] 正常 #工作\n- [ ] #工作 #个人\n'
-    await writeFile(join(root, 'todos.md'), original)
-    /** All-or-nothing validation outcome.
-   * @type {import('../src/shared.js').OperationReport} */
-    const report = await store.todo()
-    expect(report.failed).toBe(1)
-    expect(report.errors[0]).toMatchObject({ title: 'todos.md:3' })
-    expect(await text(root, 'todos.md')).toBe(original)
-    expect((await store.snapshot()).records).toEqual([])
-    expect(await readdir(join(root, '.lazynote/history'))).toEqual([])
-  })
-
-test('daily task archives freeze individual tags and preserve authored suffixes', /** Keep each completed task's categories independent in a shared daily file.
- * @returns {Promise<void>} Checks frozen per-task categories and original archived text.
- */ async () => {
-  /** Isolated task workspace with a fixed completion date.
-   * @type {{root:string;store:Workspace}} */
-    const { root, store } = await workspace()
-    await writeFile(join(root, 'todos.md'), '## 2027-01-01\n- [x] 第一条 #工作 #项目.v2+C-1\n- [x] 第二条 #个人\n')
-    expect(await store.todo()).toMatchObject({ processed: 2, failed: 0 })
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [x] 第三条 #旅行\n')
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    /** Public completed history after adding a later sibling.
-   * @type {import('../src/shared.js').NoteRecord[]} */
-    const records = (await store.snapshot()).records
-    expect(records.find(record => record.title === '第一条')).toMatchObject({
-      tags: ['工作', '项目.v2+C-1'],
-      content: '- [x] 第一条\n',
-      due: '2027-01-01',
-      archivePath: 'dones/2026/11/10.md',
-    })
-    expect(records.find(record => record.title === '第二条')?.tags).toEqual(['个人'])
-    expect(records.find(record => record.title === '第三条')?.tags).toEqual(['旅行'])
-    /** Shared daily archive with original task suffixes and individual projections.
-   * @type {string} */
-    const archive = await text(root, 'dones/2026/11/10.md')
-    expect(archive).toContain('- [x] 第一条 #工作 #项目.v2+C-1')
-    expect(archive).toContain('"tags":["工作","项目.v2+C-1"]')
-    expect(archive).toContain('"tags":["个人"]')
-    expect(archive).toContain('"tags":["旅行"]')
-    expect(parseYaml(archive.split('---')[1]).tags).toEqual(['工作', '项目.v2+C-1', '个人', '旅行'])
-  })
-
-test('todo parses suffixes without changing CRLF source spans or notes', /** Preserve exact authored bytes independently from label-free display.
- * @returns {Promise<void>} Checks boundaries, line endings, tag order and case.
- */ async () => {
-  /** Isolated task workspace.
-   * @type {{root:string;store:Workspace}} */
-    const { root, store } = await workspace()
-    /** CRLF source with a tab-delimited suffix and literal hashes elsewhere.
-   * @type {string} */
-    const original = '## 待安排\r\n- [ ] 正文 #中间 继续\t#Work #work #Work #项目_2.v+C-1  \r\n  说明 #说明\r\n'
-    /** Parsed task spans still reference the exact source.
-   * @type {ReturnType<typeof parseTodos>} */
-    const parsed = parseTodos(original)
-    expect(parsed.errors).toEqual([])
-    expect(parsed.items).toHaveLength(1)
-    /** Original task span including its supplementary note.
-   * @type {(typeof parsed.items)[number][]} */
-    const [item] = parsed.items
-    expect(item.line).toBe(2)
-    expect(original.slice(item.start, item.end)).toBe(item.raw)
-    expect(item.raw).toBe(original.slice(original.indexOf('- [ ]')))
-    await writeFile(join(root, 'todos.md'), original)
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    expect((await store.snapshot()).records[0]).toMatchObject({
-      title: '正文 #中间 继续',
-      content: '- [ ] 正文 #中间 继续\r\n  说明 #说明\r\n',
-      tags: ['Work', 'work', '项目_2.v+C-1'],
-    })
-    expect(await text(root, 'todos.md')).toContain(item.raw)
-  })
-
-test('completed tasks archive by observation date, not deadline; only success disappears from source', /** completed tasks archive by observation date, not deadline; only success disappears from source.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current clock value.
- * @type {Date}
- */
-    let clock = new Date('2026-11-10T08:30:00Z')
-    /** Current tagger value.
- * @type {ReturnType<typeof vi.fn>}
- */
-    const tagger = vi.fn()
-    /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace({
-      now: /** Handle the selected workflow values.
- * @returns {Date} Operation result.
- */
-() => clock,
-      tagger,
-    })
-    await writeFile(join(root, 'todos.md'), '## 2027-01-01\n- [ ] 先观察未完成\n')
-    await store.todo()
-    /** Current [pending] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [pending] = (await store.snapshot()).records
-    clock = new Date('2026-11-11T08:30:00Z')
-    await writeFile(join(root, 'todos.md'), (await text(root, 'todos.md')).replace('- [ ]', '- [x]'))
-    expect((await store.snapshot()).records[0]).toMatchObject({ done: true, completedAt: null, completionKnown: false })
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    /** Current [done] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [done] = (await store.snapshot()).records
-    expect(done).toMatchObject({
-      id: pending.id,
-      done: true,
-      due: '2027-01-01',
-      date: '2026-11-10',
-      completedAt: '2026-11-11T08:30:00.000Z',
-      completionKnown: true,
-      sourceAvailable: false,
-      archivePath: 'dones/2026/11/11.md',
-    })
-    expect(await text(root, 'todos.md')).not.toContain('先观察未完成')
-    expect(await text(root, done.archivePath)).toContain('先观察未完成')
-    expect(await text(root, done.archivePath)).toContain('"createdAt":"2026-11-10T08:30:00.000Z"')
-    expect(await text(root, done.archivePath)).toContain('"due":"2027-01-01"')
-    expect(await text(root, done.archivePath)).toContain('"completedAt":"2026-11-11T08:30:00.000Z"')
-    expect(await text(root, done.archivePath)).toContain('"completionKnown":true')
-    expect(tagger).not.toHaveBeenCalled()
-  })
-
-test('first observation already completed is explicitly unknown and destination conflicts retain task', /** first observation already completed is explicitly unknown and destination conflicts retain task.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace()
-    await mkdir(join(root, 'dones/2026/11'), { recursive: true })
-    await writeFile(join(root, 'dones/2026/11/10.md'), '手工文件，不能覆盖')
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [x] 首次已完成\n')
-    expect(await store.todo()).toMatchObject({ failed: 1 })
-    expect(await text(root, 'todos.md')).toContain('首次已完成')
-    expect(await text(root, 'dones/2026/11/10.md')).toBe('手工文件，不能覆盖')
-    /** Current [record] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [record] = (await store.snapshot()).records
-    expect(record.completionKnown).toBe(false)
-    expect(record.completedAt).toBe('2026-11-10T08:30:00.000Z')
-  })
-
-test('daily completions retain previously frozen siblings across later task archives', /** daily completions retain previously frozen siblings across later task archives.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace()
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [x] 第一条\n- [x] 第二条\n')
-    expect(await store.todo()).toMatchObject({ processed: 2, failed: 0 })
-    /** Current first archive value.
- * @type {string}
- */
-    const firstArchive = await text(root, 'dones/2026/11/10.md')
-    expect(firstArchive).toContain('第一条')
-    expect(firstArchive).toContain('第二条')
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [x] 第三条\n')
-    expect(await store.todo()).toMatchObject({ processed: 1, failed: 0 })
-    /** Current archive value.
- * @type {string}
- */
-    const archive = await text(root, 'dones/2026/11/10.md')
-    expect(archive).toContain('第一条')
-    expect(archive).toContain('第二条')
-    expect(archive).toContain('第三条')
-    expect((await store.snapshot()).records).toHaveLength(3)
   })
 
 test('link rejects failed metadata without publishing a bookmark or removing its source line', /** A truthful partial collector result is not a successful bookmark.
@@ -735,7 +376,7 @@ test('tag writes portable frontmatter while preserving authored prose and custom
     expect(collector).not.toHaveBeenCalled()
   })
 
-test('tag rejects fixed sources, non-root drafts, traversal, symlinks and duplicate identities', /** tag rejects fixed sources, non-root drafts, traversal, symlinks and duplicate identities.
+test('tag rejects the links inbox, non-root drafts, traversal, symlinks and duplicate identities', /** Verify selection cannot read the inbox or unsafe paths.
  * @returns {Promise<void>} Operation result.
  */
   async () => {
@@ -750,12 +391,12 @@ async () => ['知识'],
     })
     await mkdir(join(root, 'nested'))
     await writeFile(join(root, 'nested/draft.md'), '# 不支持的来源')
-    await symlink(join(root, 'todos.md'), join(root, 'alias.md'))
+    await writeFile(join(root, 'real.md'), '# 原稿')
+    await symlink(join(root, 'real.md'), join(root, 'alias.md'))
     for (/** Current path value.
  * @type {string}
  */
       const path of [
-        'todos.md',
         'links.md',
         '.lazynote/state.md',
         '../outside.md',
@@ -928,7 +569,6 @@ test('archive only refreshes owned existing articles, preserves path/date and ne
     const old = await text(root, before.archivePath)
     await writeFile(join(root, before.archivePath), old.replace('# 正文', '# 本地修订'))
     expect((await store.snapshot()).records[0]).toMatchObject({ content: '---\ncustom: original\n---\n\n# 本地修订\n', sourceAvailable: true })
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [x] 不消费\n')
     await writeFile(join(root, 'links.md'), 'https://example.com/no-fetch\n')
     await writeFile(join(root, '新草稿.md'), '# 不收录\n')
     expect(await store.archive()).toMatchObject({ processed: 1, failed: 0 })
@@ -950,7 +590,6 @@ test('archive only refreshes owned existing articles, preserves path/date and ne
     expect(final).toContain('custom: original')
     expect(final).toContain('新标签')
     expect(await store.archive()).toMatchObject({ processed: 0, skipped: 1, failed: 0 })
-    expect(await text(root, 'todos.md')).toContain('- [x] 不消费')
     expect(await text(root, 'links.md')).toContain('no-fetch')
     expect(collector).not.toHaveBeenCalled()
   })
@@ -969,13 +608,12 @@ test('stale abandoned locks recover; live mutation locks reject concurrent comma
  */
     const stale = new Date(Date.now() - 60_000)
     await utimes(join(root, '.lazynote/write.lock'), stale, stale)
-    expect(await store.todo()).toMatchObject({ failed: 0 })
-    await store.lock('write', /** Handle the selected workflow values.
- * @returns {Promise<void>} Operation result.
- */
-      async () => {
-        await expect(store.todo()).rejects.toMatchObject({ status: 423 })
-        expect((await store.snapshot()).sources).toHaveLength(2)
+    expect(await store.archive()).toMatchObject({ failed: 0 })
+    await store.lock('write', /** Verify a live writer excludes other writers but not readers.
+     * @returns {Promise<void>} Completes the lock and read assertions.
+     */ async () => {
+        await expect(store.archive()).rejects.toMatchObject({ status: 423 })
+        expect((await store.snapshot()).records).toEqual([])
       })
   })
 
@@ -1792,7 +1430,7 @@ test('refreshLink refuses an authored edit made while its one request is in flig
     expect(await text(root, '.lazynote/state.json')).toBe(index)
   })
 
-test('refreshLink rejects drafts, tasks, other resource kinds, unowned paths and symbolic links before fetching', /** Only an existing owned single-article bookmark can be selected.
+test('refreshLink rejects blogs, drafts, other resource kinds, unowned paths and symbolic links before fetching', /** Only an existing owned single-article bookmark can be selected.
  * @returns {Promise<void>} Verifies ownership/path restrictions and readonly entry files.
  */ async () => {
     /** Existing resource categories remain explicit and are never coerced into articles.
@@ -1814,8 +1452,8 @@ test('refreshLink rejects drafts, tasks, other resource kinds, unowned paths and
     })
     await writeFile(join(root, 'links.md'), 'https://example.org/article\nhttps://example.org/course\nhttps://example.org/tool\nhttps://example.org/video\nhttps://example.org/unknown\n')
     await store.link()
-    await writeFile(join(root, 'todos.md'), '## 待安排\n- [x] 已完成任务\n')
-    await store.todo()
+    await writeFile(join(root, '博客.md'), '# 不得抓取我的博客\n')
+    await store.blog('博客.md')
     await writeFile(join(root, 'draft.md'), '# 只是草稿\n')
     await writeFile(join(root, 'links.md'), 'https://example.org/pending\n')
     /** All visible durable records, including excluded kinds.
@@ -1839,7 +1477,6 @@ test('refreshLink rejects drafts, tasks, other resource kinds, unowned paths and
       const file of [
         'draft.md',
         'links.md',
-        'todos.md',
         'shortcut.md',
         'unowned.md',
         '../outside.md',
