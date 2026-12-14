@@ -161,6 +161,60 @@ topics:
   expect(await readdir(site)).not.toContain('blogs')
 })
 
+test('a legacy slug shared by a child category and tag authorizes neither topic, even if only one is public', /** Resolve legacy permissions against the whole dictionary.
+ * @returns {Promise<void>} A hidden homonym cannot transfer its SEO fields or index permission.
+ */ async () => {
+  await workspace.atomic('config/taxonomy.yml', `categories:
+  - {name: Software, slug: software, children: [{name: Development, slug: shared}]}
+tags: [{name: JavaScript, slug: shared, aliases: [JS]}]
+`)
+  await workspace.atomic('config/seo.yml', `url: ${mount}
+index: true
+topics:
+  shared: {title: Unassigned, description: HIDDEN_DESCRIPTION, index: true}
+`)
+  await publishSite(workspace, checkout)
+  /** The two public tag records alone do not establish which address was granted.
+   * @type {Document} */
+  const tag = await page('tags/shared')
+  expect(tag.querySelector('meta[name="robots"]').content).toContain('noindex')
+  expect(tag.toString()).not.toMatch(/Unassigned|HIDDEN_DESCRIPTION/)
+  expect(await readFile(join(site, 'sitemap.xml'), 'utf8')).not.toContain('/shared/')
+})
+
+test('category and tag sharing a slug use independent canonical SEO fields and sitemap permissions', /** Both pages have enough substantive records for indexing.
+ * @returns {Promise<void>} Only the opted-in category enters the sitemap.
+ */ async () => {
+  await workspace.atomic('notes/field.md', '---\ncategory: Tech\ntags: [JS]\n---\nField notes')
+  await workspace.atomic('config/taxonomy.yml', `categories: [{name: Tech, slug: shared}]
+tags: [{name: JavaScript, slug: shared, aliases: [JS]}]
+`)
+  await workspace.atomic('config/seo.yml', `url: ${mount}
+index: true
+topics:
+  categories/shared: {title: Domain, description: Category description, index: true}
+  tags/shared: {title: Language, description: Tag description, index: false}
+`)
+  await publishSite(workspace, checkout)
+  /** Same slug, different permission and description.
+   * @type {Document} */
+  const category = await page('categories/shared')
+  expect(category.title).toContain('Domain')
+  expect(category.querySelector('meta[property="og:description"]').content).toBe('Category description')
+  expect(category.querySelector('meta[name="robots"]').content).not.toContain('noindex')
+  /** Neither the title nor description inherits the category override.
+   * @type {Document} */
+  const tag = await page('tags/shared')
+  expect(tag.title).toContain('Language')
+  expect(tag.querySelector('meta[property="og:description"]').content).toBe('Tag description')
+  expect(tag.querySelector('meta[name="robots"]').content).toContain('noindex')
+  /** Same canonical decision as the HTML.
+   * @type {string} */
+  const sitemap = await readFile(join(site, 'sitemap.xml'), 'utf8')
+  expect(sitemap).toContain(`${mount}categories/shared/`)
+  expect(sitemap).not.toContain(`${mount}tags/shared/`)
+})
+
 test('Pages assembles a sealed, self-contained site without deploying originals, untracked files or symbolic links', /** Run the workflow assembly in an isolated checkout, not on GitHub.
  * @returns {Promise<void>} A working local artifact and fail-closed tamper detection.
  */ async () => {
