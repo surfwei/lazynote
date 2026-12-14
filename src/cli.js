@@ -18,7 +18,8 @@ const usage = `用法：lazynote <命令>
   blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
   archive       仅刷新已归档文章的本地正文和标签
   web           启动本机只读网页
-  publish 仓库目录 [--preview]  预览或导出获准内容到独立 Git 仓库，不推送
+  publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
+  publish 仓库目录 --preview  只读预览新增、变更和撤下范围
   update        按安装来源升级 LazyNote 自身
   -v            显示当前版本（也支持 --version）
 
