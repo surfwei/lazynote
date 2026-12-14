@@ -1,12 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { createReferences } from '../../../references.js'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl, titleOf } from '../../presentation.js'
 import { sanitizePublicMarkup } from '../../public-markup.js'
 import { homeRoute, isPublic } from '../../public-mode.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
 import MarkdownContent from './components/MarkdownContent.vue'
+import ReaderBacklinks from './components/ReaderBacklinks.vue'
 import RecordTags from './components/RecordTags.vue'
 
 /** Shared readonly snapshot and retrieval actions.
@@ -21,6 +23,25 @@ const route = useRoute()
  * @type {ReturnType<typeof useRouter>}
  */
 const router = useRouter()
+/** Replacing the snapshot invalidates both the clickable destinations and incoming links.
+ * @type {import('vue').ComputedRef<ReturnType<typeof createReferences>>}
+ */
+const references = computed(/** Index the full workspace, not just filtered cards.
+ * @returns {ReturnType<typeof createReferences>} Current visible documents.
+ */ () => createReferences(store.snapshot.records))
+/** The reader owns route creation; Markdown cannot provide a raw internal URL.
+ * @param {import('../../../references.js').DocumentRecord} target Resolved document.
+ * @returns {string} Native URI for the current router history.
+ */
+function readerHref(target) {
+  return router.resolve({ name: 'record', params: { id: target.id } }).href
+}
+/** Supply both ordinary and collected Markdown with the same lookup.
+ * @type {import('vue').ComputedRef<import('../../../references.js').ReferenceContext>}
+ */
+const referenceContext = computed(/** Bind the source directory to the current selection.
+ * @returns {import('../../../references.js').ReferenceContext} Current rendering context.
+ */ () => ({ references: references.value, record: store.selected, href: readerHref }))
 /** Suppress missing-record states until the route's first read settles.
  * @type {import('vue').Ref<boolean>}
  */
@@ -238,17 +259,18 @@ onBeforeUnmount(dispose)
         <div v-if="store.selected.archiveStatus === 'error'" class="notice notice-error">
           <span>归档失败：{{ store.selected.archiveError || "请检查归档路径" }} · <code>{{ archiveCommand(store.selected) }}</code> 重试</span>
         </div>
-        <template v-if="store.selected.kind === 'article'">
+        <template v-if="store.selected.kind !== 'link'">
           <MarkdownContent
             v-if="store.selected.content.trim()"
             :content="store.selected.content"
+            :context="referenceContext"
           />
           <p v-else class="reader-hint">
             原文为空。
           </p>
         </template>
         <section v-if="store.selected.kind === 'link' && store.selected.resourceType === 'article'" class="collected-section" aria-label="收藏文章正文">
-          <MarkdownContent v-if="store.selected.collectedContent?.trim()" :content="store.selected.collectedContent" />
+          <MarkdownContent v-if="store.selected.collectedContent?.trim()" :content="store.selected.collectedContent" :context="referenceContext" />
           <p v-else class="notice" :class="{ 'notice-error': store.selected.collectionStatus === 'error' }" role="status">
             已收藏，正文未保存{{ store.selected.collectionError ? `：${store.selected.collectionError}` : "" }}。运行 <code>lazynote link --retry</code> 补全正文。
           </p>
@@ -259,6 +281,7 @@ onBeforeUnmount(dispose)
         <p v-if="store.selected.kind === 'link' && (!store.selected.resourceType || store.selected.resourceType === 'unknown')" class="reader-hint">
           资源类型待识别，已保留原链接及可用元信息。
         </p>
+        <ReaderBacklinks :records="references.backlinks(store.selected)" />
         <footer class="source-footer">
           <details :key="store.selected.id" class="reader-details" :open="store.selected.kind === 'article'">
             <summary>{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</summary>
