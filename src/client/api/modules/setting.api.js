@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { shallowRef } from 'vue'
+import { shallowReactive, shallowRef } from 'vue'
 import { applyLocale } from '../../locale.js'
 
 /** The authorized entry opens General first. Share its validated appearance without a second workspace scan.
