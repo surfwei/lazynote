@@ -9,6 +9,7 @@ import { version } from './version.js'
 const usage = `用法：lazynote <命令>
 
   init [--template] 补齐工作区；--template 为新词典添加基础分类，不覆盖已有配置
+  add [url] [--now]  记录网址，省略网址时读取剪贴板；--now 仅立即整理此条
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
   link --refresh 文件.md  为指定已收藏文章重新获取正文，不调用 AI
   tag 文件.md   为指定原稿或已归档文章生成标签，不归档
