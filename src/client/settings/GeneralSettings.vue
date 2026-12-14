@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { settingApi } from '../api/modules/setting.api.js'
 
 /** Workspace statistics with editable preferences.
@@ -8,6 +8,9 @@ const info = ref(null)
 /** Keep the entered data visible on rejection.
  * @type {import('vue').Ref<string>} */
 const error = ref('')
+/** Inline failures can appear below the viewport on a small phone.
+ * @type {import('vue').Ref<HTMLElement|null>} */
+const feedback = ref(null)
 /** Prevent overlapping reload and save operations.
  * @type {import('vue').Ref<boolean>} */
 const busy = ref(false)
@@ -44,6 +47,8 @@ async function refresh(save) {
   }
   finally {
     busy.value = false
+    await nextTick()
+    feedback.value?.scrollIntoView({ block: 'nearest' })
   }
 }
 refresh(false)
@@ -73,12 +78,12 @@ refresh(false)
         <label>设置中心<input v-model.number="info.settings.settingPort" type="number" min="1" max="65535" required></label>
       </fieldset>
       <button type="submit" :disabled="busy">保存常规设置</button>
-      <p v-if="saved" role="status">已保存。刷新只读网页以应用设置。</p>
+      <p v-if="saved" ref="feedback" role="status">已保存。刷新只读网页以应用设置。</p>
     </form>
   </template>
   <p v-else-if="busy" role="status">正在读取工作区…</p>
   <template v-if="error">
-    <p role="alert">{{ error }}</p>
+    <p ref="feedback" role="alert">{{ error }}</p>
     <button type="button" @click="refresh(false)">{{ info ? '放弃输入并重新载入' : '重试' }}</button>
   </template>
 </template>
