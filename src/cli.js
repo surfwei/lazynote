@@ -137,6 +137,17 @@ async function main() {
   /** The refresh flag accepts exactly one non-option Markdown archive path.
    * @type {string|undefined} */
   const refreshFile = refresh ? process.argv[4] : undefined
+  if (command === 'taxonomy') {
+    if (process.argv.length !== 3)
+      throw new Error(usage)
+    /** No model or network integrations are needed to inspect the dictionary.
+     * @type {[typeof import('./config.js'), typeof import('./workspace.js'), typeof import('./taxonomy.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { readTaxonomy, taxonomySummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./taxonomy.js'),
+    ])
+    console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
+    return
+  }
   if (command === 'add') {
     /** Immediate collection is opt-in, with or without a URL argument.
      * @type {boolean} */
