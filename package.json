@@ -13,6 +13,8 @@
     "src/*.js",
     "src/publication.css",
     "src/client/carbon.css",
+    "src/client/publication-search.js",
+    "src/client/search.js",
     "src/client/fonts/*.woff2",
     "extension/",
     "dist/",

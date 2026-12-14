@@ -7,6 +7,7 @@ import { join } from 'node:path'
  * @type {Set<string>}
  */
 const legacyWorkflowDigests = new Set([
+  '49c852520fb5e359c56c0c7225965a9be090d942697afb1395b7496e90ceb053',
   '5543a1edfb75b0957d40f0dd98f1fde14c932ae1667ee848270637274805885b',
   '98df426416d5e69db2ffbb447cc0c160e6068748ceeddee6cabf9e23838c7ae3',
   '40c04c45129bd37ac5bbc7638edcfa526bf208e5f7e957a2e6563cb3b38d2f34',
@@ -57,7 +58,8 @@ jobs:
           if manifest.get('version') != 3 or not isinstance(manifest.get('files'), dict):
               raise SystemExit('Re-export with the current LazyNote version')
           expected = {path: sha for path, sha in manifest['files'].items() if path.startswith('site/')}
-          if not {'site/index.html', 'site/site.css', 'site/sitemap.xml'} <= expected.keys():
+          if not {'site/index.html', 'site/site.css', 'site/sitemap.xml', 'site/search/index.html',
+                  'site/publication-search.js', 'site/search.js'} <= expected.keys():
               raise SystemExit('Missing static site manifest entries')
 
           output = Path(os.environ['RUNNER_TEMP']) / 'lazynote-pages'
@@ -65,6 +67,7 @@ jobs:
           root = Path('site')
           allowed = re.compile(
               r'(?:[\\w-]+/)*index[.]html|sitemap[.]xml|site[.]css|'
+              r'(?:publication-)?search[.]js|'
               r'assets/[a-f0-9]{64}[.](?:png|jpg|gif|webp|avif)|'
               r'fonts/ibm-plex-(?:sans|mono)-latin-(?:400|600)-normal[.]woff2|'
               r'IBM-Plex(?:-Mono)?-LICENSE[.]txt'

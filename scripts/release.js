@@ -40,6 +40,7 @@ const result = await build({
     outfile: join(staging, packageName),
     assets: [
       './dist', './src/client/carbon.css', './src/client/fonts', './src/publication.css',
+      './src/client/publication-search.js', './src/client/search.js',
       './public/IBM-Plex-LICENSE.txt', './public/IBM-Plex-Mono-LICENSE.txt',
     ],
   },

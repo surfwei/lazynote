@@ -1,8 +1,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { parseHTML } from 'linkedom'
 import { publicRecords } from './publication-records.js'
 import { publicGroups } from './publication-groups.js'
 import { termKey } from './taxonomy.js'
+import { relatedRecords, topicArchive } from './topics.js'
 
 /** @typedef {import('./publication-records.js').PublicRecord} PublicRecord */
 /** @typedef {import('./seo.js').Seo} Seo */
@@ -11,7 +13,10 @@ import { termKey } from './taxonomy.js'
 
 /** One section per primary navigation item.
  * @type {Record<string,string>} */
-const sections = { '': '博客', 'notes/': '笔记', 'links/': '收藏', 'categories/': '分类', 'tags/': '标签', 'archives/': '年月归档' }
+const sections = { '': '博客', 'notes/': '笔记', 'links/': '收藏', 'categories/': '分类', 'tags/': '标签', 'archives/': '年月归档', 'search/': '搜索' }
+/** Mixed collections distinguish bookmarks that leave the site from local articles and notes.
+ * @type {Record<PublicRecord['kind'],string>} */
+const labels = { article: '博客', note: '笔记', link: '收藏' }
 
 /** Escape both text nodes and double-quoted attributes, including XML locations.
  * @param {string} text Dynamic author or configuration text.
@@ -32,17 +37,20 @@ export function relativeHref(current, target) {
   return '../'.repeat(current.split('/').length - 1) + encodeURI(target) || './'
 }
 
-/** Copy only the installation's Carbon foundations, local fonts and licenses, never the app shell.
+/** Copy only the installation's reader styles and standalone search modules, never the app shell.
  * @param {string} site Staged static output.
  * @returns {Promise<void>} Browser-ready assets relative to the static root.
  */
-async function writeStyles(site) {
+async function writeAssets(site) {
   /** Bun embeds each compile.assets entry under its basename beside the executable.
    * @type {boolean} */
   const compiled = import.meta.url.startsWith('file:///$bunfs/')
   /** npm retains the source hierarchy; embedded fonts and carbon.css share a virtual root.
    * @type {URL} */
   const client = new URL(compiled ? './' : './client/', import.meta.url)
+  for (/** Standalone browser modules have no app or workspace dependencies.
+   * @type {string} */ const script of ['publication-search.js', 'search.js'])
+    await writeFile(join(site, script), await readFile(new URL(script, client)))
   /** Share the reader's exact palette, typography and system-theme rules.
    * @type {string} */
   const carbon = await readFile(new URL('carbon.css', client), 'utf8')
@@ -60,6 +68,24 @@ async function writeStyles(site) {
     await writeFile(join(site, license), await readFile(new URL(compiled ? license : `../public/${license}`, import.meta.url)))
 }
 
+/** Embed only text a visitor can read. Escaping '<' keeps even code examples inside the JSON block.
+ * @param {PublicRecord[]} records Already approved, rendered records.
+ * @returns {string} Inert data without source files, internal paths, IDs or graph metadata.
+ */
+function searchIndex(records) {
+  return JSON.stringify(records.map(/** Select fields explicitly, especially for bookmark summaries.
+   * @param {PublicRecord} record Public display projection.
+   * @returns {object} Searchable text and a link relative to the search page.
+   */ ({ kind, title, tags, category, date, href, html, description }) => {
+    if (kind === 'link')
+      return { kind, title, tags, url: href, href }
+    /** Decode entities and remove markup without re-reading the original Markdown.
+     * @type {string} */
+    const content = parseHTML(`<article>${html}</article>`).document.documentElement.textContent.replace(/\s+/g, ' ').trim()
+    return { kind, title, tags, category, date, description, content, href: relativeHref('search/', href) }
+  })).replaceAll('<', '\\u003c')
+}
+
 /** Readers and crawlers receive the same standalone HTML.
  * @param {string} site Staging directory.
  * @param {import('./publication-records.js').Selection} selection Approved sources only.
@@ -74,6 +100,21 @@ export async function buildSite(site, selection, taxonomy, seo) {
   /** Every group and its count is scoped to this exact public build.
    * @type {ReturnType<typeof publicGroups>} */
   const groups = publicGroups(records, taxonomy)
+  /** Invert only links actually rendered on public pages. No local backlink index is consulted.
+   * @type {Map<string,PublicRecord[]>} */
+  const incoming = new Map()
+  for (/** Public names only, including a consistent spelling for pending tag variants.
+   * @type {PublicRecord} */ const record of records) {
+    for (/** Normalize variants before scoring, so they cannot suggest their own topic page.
+     * @type {number} */ let i = 0; i < record.tags.length; i++)
+      record.tags[i] = groups.tags.get(termKey(record.tags[i])).name
+    for (/** Each outgoing ID occurs at most once in the rendered projection.
+     * @type {string} */ const id of record.outgoing) {
+      if (!incoming.has(id))
+        incoming.set(id, [])
+      incoming.get(id).push(record)
+    }
+  }
   /** Collect indexable canonical URLs at the same point as their HTML metadata.
    * @type {string[]} */
   const sitemap = []
@@ -116,7 +157,8 @@ export async function buildSite(site, selection, taxonomy, seo) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<script type="module" src="${relativeHref(page.href, 'publication-search.js')}"></script>
 <title>${title}</title>
 <link rel="stylesheet" href="${relativeHref(page.href, 'site.css')}">
 <meta name="description" content="${description}">
@@ -157,6 +199,76 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
       html += `<a href="${relativeHref(current, topic.href)}">${escape(topic.name)}</a>`
     return html && `<div class="meta">${html}</div>`
   }
+  /** Limit scoring to the union of relevant groups rather than rescanning all records per page.
+   * @param {Set<Group>} selected Public groups whose members might be related.
+   * @returns {PublicRecord[]} The shared rankers deduplicate identities across overlapping groups.
+   */
+  function candidates(selected) {
+    if (selected.size === 1)
+      return selected.values().next().value.records
+    /** The union is needed only when records span multiple groups.
+     * @type {PublicRecord[]} */
+    const matches = []
+    for (/** Adding an entire large category may be more expensive than scanning the collection.
+     * @type {Group} */ const group of selected) {
+      if (group.records.length + matches.length >= records.length)
+        return records
+      for (/** Append without exceeding spread argument limits.
+       * @type {PublicRecord} */ const record of group.records)
+        matches.push(record)
+    }
+    return matches
+  }
+  /** Render real links, including all incoming references but only a few suggestions per kind.
+   * @param {PublicRecord} current The page being read.
+   * @returns {string} Omit empty sections, especially when the only links came from private notes.
+   */
+  function connections(current) {
+    /** Resolve mixed types and duplicate titles with the same display convention as search.
+     * @param {PublicRecord} item A public destination.
+     * @returns {string} One navigable row.
+     */
+    function row(item) {
+      return `<li><a class="title" href="${relativeHref(current.href, item.href)}">${escape(item.title)}</a><span class="count">${labels[item.kind]}</span></li>`
+    }
+    /** Backlinks describe references, independently of similarity.
+     * @type {PublicRecord[]|undefined} */
+    const sources = incoming.get(current.id)
+    /** Restrict recommendations to public peers sharing a domain or topic.
+     * @type {Set<Group>} */
+    const selected = new Set()
+    if (current.category)
+      selected.add(groups.categories.get(termKey(current.category)))
+    for (/** Public display names, not dictionary-only aliases.
+     * @type {string} */ const tag of current.tags)
+      selected.add(groups.tags.get(termKey(tag)))
+    /** Keep the strongest matches for each content kind.
+     * @type {string} */
+    let suggestions = ''
+    for (/** Distinct records, excluding the current identity.
+     * @type {{records:PublicRecord[]}} */ const group of relatedRecords(candidates(selected), current))
+      suggestions += group.records.slice(0, 3).map(row).join('')
+    return (sources ? `<nav aria-label="反向链接"><h2>反向链接</h2><ul class="directory">${sources.map(row).join('')}</ul></nav>` : '')
+      + (suggestions ? `<nav aria-label="相关内容"><h2>相关内容</h2><ul class="directory">${suggestions}</ul></nav>` : '')
+  }
+  /** Follow co-occurring tags and other topics in a shared public category.
+   * @param {Group} topic Current public topic.
+   * @returns {Group[]} Nearby topic destinations in relevance order.
+   */
+  function neighboringTopics(topic) {
+    /** Never consult a category unless at least one public topic member belongs to it.
+     * @type {Set<Group>} */
+    const selected = new Set([topic])
+    for (/** Selected topic member.
+     * @type {PublicRecord} */ const record of topic.records) {
+      if (record.category)
+        selected.add(groups.categories.get(termKey(record.category)))
+    }
+    return topicArchive(candidates(selected), topic.name).related.slice(0, 6).map(/** Link to an existing directory.
+     * @param {string} name A tag used in the public collection.
+     * @returns {Group} Canonical public group.
+     */ name => groups.tags.get(termKey(name)))
+  }
   /** Split long collections into independently addressable pages of 24 records.
    * @param {string} section Active navigation section.
    * @param {string} path First page of this group.
@@ -164,9 +276,10 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
    * @param {PublicRecord[]} list Public members only.
    * @param {boolean} index Whether the first page has explicit indexing permission.
    * @param {string} [description] Approved group description.
+   * @param {Group[]} [neighbors] Related public topic pages.
    * @returns {Promise<void>} All list pages, including the empty main sections.
    */
-  async function listing(section, path, name, list, index, description = '') {
+  async function listing(section, path, name, list, index, description = '', neighbors = []) {
     /** Return to the canonical first page, not a duplicate page/1/ address.
      * @param {number} number One-based page.
      * @returns {string} Site-relative route.
@@ -186,12 +299,22 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
        * @type {string} */
       let html = description ? `<p>${escape(description)}</p>` : ''
       if (list.length) {
-        html += `<p class="count">${list.length} 条</p><ul class="records">`
+        html += `<p class="count">${list.length} 条</p>`
+        /** Topic pages separate content kinds without counting headings as results.
+         * @type {number} */
+        const start = (number - 1) * 24
         for (/** Only visible rows need markup.
-         * @type {number} */ let i = (number - 1) * 24; i < Math.min(list.length, number * 24); i++) {
+         * @type {number} */ let i = start; i < Math.min(list.length, start + 24); i++) {
           /** A validated external bookmark or a real local directory index.
            * @type {PublicRecord} */
           const item = list[i]
+          if (i === start || (section === 'tags/' && list[i - 1].kind !== item.kind)) {
+            if (i !== start)
+              html += '</ul>'
+            if (section === 'tags/')
+              html += `<h2>${labels[item.kind]}</h2>`
+            html += '<ul class="records">'
+          }
           html += `<li><a class="title" href="${relativeHref(href, item.href)}">${escape(item.title)}</a>${metadata(href, item)}</li>`
         }
         html += '</ul>'
@@ -207,12 +330,29 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
           html += `<a rel="next" href="${relativeHref(href, route(number + 1))}">下一页</a>`
         html += '</nav>'
       }
+      if (neighbors.length) {
+        html += '<nav aria-label="相关主题"><h2>相关主题</h2><div class="meta">'
+        for (/** Rebase on each page, not just the topic's first page.
+         * @type {Group} */ const topic of neighbors)
+          html += `<a href="${relativeHref(href, topic.href)}">${escape(topic.name)}</a>`
+        html += '</div></nav>'
+      }
       await writePage({ href, section, title: number === 1 ? name : `${name} · 第 ${number} 页`, description, index: index && number === 1, html })
     }
   }
   await listing('', '', sections[''], groups.article, groups.article.length > 0, seo.description)
   await listing('notes/', 'notes/', sections['notes/'], groups.note, false)
   await listing('links/', 'links/', sections['links/'], groups.link, false)
+  await writePage({
+    href: 'search/', section: 'search/', title: '站内搜索', index: false,
+    html: `<div class="meta"><a href="../">博客 ${groups.article.length}</a><a href="../notes/">笔记 ${groups.note.length}</a><a href="../links/">收藏 ${groups.link.length}</a></div>
+<search hidden><label for="keyword">搜索标题、正文、分类、标签或网址</label>
+<input type="search" id="keyword" autocomplete="off" maxlength="512" aria-keyshortcuts="Meta+K Control+K /"></search>
+<p role="status">全文搜索需要 JavaScript，也可以从上方栏目浏览。</p>
+<ul class="records" id="results"></ul>
+<nav class="pager" aria-label="搜索分页" hidden><button type="button">上一页</button><span></span><button type="button">下一页</button></nav>
+<script type="application/json" id="index">${searchIndex(records)}</script>`,
+  })
   for (/** Bookmarks go directly to the approved original, never to an archive copy.
    * @type {PublicRecord} */ const record of records) {
     if (record.kind === 'link')
@@ -220,7 +360,7 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
     await writePage({
       href: record.href, title: record.title, description: record.description, cover: record.cover,
       article: true, section: record.kind === 'article' ? '' : 'notes/', index: Boolean(record.html.trim()),
-      html: `${metadata(record.href, record)}<article>${record.html}</article>`,
+      html: `${metadata(record.href, record)}<article>${record.html}</article>${connections(record)}`,
     })
   }
   for (/** Never iterate dictionary or SEO entries to decide which pages exist.
@@ -247,12 +387,13 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
       const topic = group.slug ? seo.topics[group.slug] : undefined
       links.push(`<li><a class="title" href="${relativeHref(section, group.href)}">${escape(group.name)}</a><span class="count">${group.records.length} 条</span></li>`)
       await listing(section, group.href, topic?.title ?? group.name, group.records,
-        Boolean(topic?.index && topic.description.trim() && group.records.length > 1), topic?.description)
+        Boolean(topic?.index && topic.description.trim() && group.records.length > 1), topic?.description,
+        kind === 'tags' ? neighboringTopics(group) : undefined)
     }
     await writePage({ href: section, section, title: sections[section], index: false,
       html: links.length ? `<ul class="directory">${links.join('')}</ul>` : '<p>暂无公开内容。可从上方导航浏览其他栏目。</p>' })
   }
-  await writeStyles(site)
+  await writeAssets(site)
   await writeFile(join(site, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${sitemap.join('\n')}</urlset>\n`)
   if (selection.assets.size)
     await mkdir(join(site, 'assets'))

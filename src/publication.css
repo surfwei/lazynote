@@ -56,6 +56,24 @@ h2 { font-size: 1.5rem; }
 time, .count { font: .875rem/1.6 var(--mono); color: var(--muted); }
 .pager { justify-content: center; gap: var(--gutter); padding-block-start: var(--space); }
 .pager a { padding: .625rem; }
+.pager[hidden] { display: none; }
+.pager button, search input {
+  font: inherit;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 0;
+  border-radius: 0;
+  padding: .625rem 1rem;
+  min-block-size: 2.75rem;
+}
+.pager button:enabled { cursor: pointer; color: var(--accent); }
+.pager button:enabled:hover { background: var(--accent-wash); }
+.pager button:disabled { color: var(--muted); }
+search:not([hidden]) { display: block; margin-block-start: 1.5rem; }
+search input { display: block; inline-size: 100%; margin-block-start: .5rem; border-block-end: 1px solid var(--muted); }
+search label, [role="status"] { color: var(--muted); font-size: .875rem; }
+#results p { margin: .25rem 0 0; }
+mark { background: var(--accent-wash); color: var(--ink); font-weight: 600; }
 article {
   margin-block-start: 1.5rem;
   border-block-start: 1px solid var(--rule);
