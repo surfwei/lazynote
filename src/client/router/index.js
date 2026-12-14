@@ -1,7 +1,8 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import ReaderPage from '../features/workspace/ReaderPage.vue'
+import TopicPage from '../features/workspace/TopicPage.vue'
 import WorkspacePage from '../features/workspace/WorkspacePage.vue'
-import { homeRoute } from '../public-mode.js'
+import { homeRoute, isPublic } from '../public-mode.js'
 /** Keep at most twenty route positions in memory; never persist private navigation state.
  * @type {Map<string,number>}
  */
@@ -25,6 +26,13 @@ const router = createRouter({
       component: WorkspacePage,
       meta: { category: 'article' },
     },
+    ...isPublic ? [] : [{
+      path: '/topics/:tag',
+      name: 'topic',
+      component: TopicPage,
+      props: true,
+      meta: { topic: true },
+    }],
     { path: '/record/:id', name: 'record', component: ReaderPage },
     { path: '/:pathMatch(.*)*', redirect: { name: homeRoute } },
   ],
@@ -48,7 +56,9 @@ function restoreScroll(to, from, saved) {
    */
   function restore() {
     document.querySelector('[data-scroll-root]')?.scrollTo({ top })
-    if (saved && to.meta.category && typeof from.params.id === 'string') {
+    if (saved && from.meta.topic && typeof from.params.tag === 'string')
+      document.getElementById(`topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
+    if (saved && (to.meta.category || to.meta.topic) && typeof from.params.id === 'string') {
       /** Wait one additional frame for the restored list layout.
        * @returns {void} Restores keyboard context when the original card is still present.
        */

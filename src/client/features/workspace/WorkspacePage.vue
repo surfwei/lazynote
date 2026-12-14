@@ -11,6 +11,7 @@ import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
 import ArticleFilters from './components/ArticleFilters.vue'
+import TopicLinks from './components/TopicLinks.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
 
 /** All user filters and request state live in the shared store.
@@ -237,6 +238,7 @@ onBeforeRouteUpdate(store.cancel)
           />
         </div>
       </header>
+      <TopicLinks v-if="!isPublic" heading="常用主题" />
       <div v-if="store.error" class="notice notice-error" role="alert">
         <span>{{ store.snapshot ? "刷新失败，保留上次内容。" : "读取失败。" }} {{ store.error }}</span><button class="text-button" @click="store.retry">
           重试
