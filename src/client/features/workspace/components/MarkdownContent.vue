@@ -2,12 +2,14 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { renderDiagram } from '../../../diagrams.js'
 import { renderMarkdown } from '../../../presentation.js'
+import { readerOutline } from '../reader-outline.js'
 import ReaderCopy from './ReaderCopy.vue'
 
 /** Original source stays separate from generated DOM and never changes through this view.
- * @type {Readonly<{content:string,context:import('../../../../references.js').ReferenceContext}>} */
+ * @type {Readonly<{content:string,title:string,context:import('../../../../references.js').ReferenceContext}>} */
 const props = defineProps({
   content: { type: String, required: true },
+  title: { type: String, required: true },
   context: { type: Object, required: true },
 })
 /** This instance's sanitized Markdown output, independent of other displayed articles.
@@ -21,6 +23,17 @@ const snippets = shallowRef([])
 const html = computed(/** Produce inert Markdown before enhancing diagram fences.
  * @returns {string} Sanitized initial markup. */ () => renderMarkdown(props.content, props.context),
 )
+
+/** The page only needs headings from this mounted article, never a second Markdown parse.
+ * @type {import('vue').ShallowRef<import('../reader-outline.js').Outline|null>} */
+const outline = shallowRef(null)
+watch([root, html, () => props.title], /** Gather headings after Vue inserts the sanitized HTML.
+ * @returns {void}
+ */ () => {
+  if (root.value)
+    outline.value = readerOutline(root.value, props.title)
+}, { flush: 'post' })
+defineExpose({ outline })
 
 /** Enhance only the current DOM generation; obsolete async layouts cannot replace a new article.
  * @param {string} _html Newly rendered markup.

@@ -1,5 +1,5 @@
 <script setup>
-import { titleOf } from '../../../presentation.js'
+import { titleOf } from '../../../titles.js'
 
 /** Only sources with a confirmed reference to this document, in workspace order.
  * @type {Readonly<{records:import('../../../../shared.js').NoteRecord[]}>} */

@@ -1,9 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import { relatedRecords } from '../../../../topics.js'
-import { kinds, titleOf } from '../../../presentation.js'
+import { kinds } from '../../../presentation.js'
 import { useWorkspace } from '../../../stores/workspace.js'
-import TopicLinks from './TopicLinks.vue'
+import { titleOf } from '../../../titles.js'
 
 /** Resolve suggestions against the same read-only snapshot as the current reader.
  * @type {ReturnType<typeof useWorkspace>} */
@@ -21,22 +21,19 @@ function recommendations() {
 </script>
 
 <template>
-  <div v-if="store.selected && (store.selected.tags.length || groups.length)" class="discovery">
-    <TopicLinks heading="查看主题" :tags="store.selected.tags" />
-    <nav v-if="groups.length" aria-labelledby="related-title">
-      <h2 id="related-title">相关内容</h2>
-      <section v-for="group in groups" :key="group.kind">
-        <h3>{{ kinds[group.kind].label }}</h3>
-        <ul>
-          <li v-for="record in group.records.slice(0, 3)" :key="record.id">
-            <RouterLink :to="{ name: 'record', params: { id: record.id } }">
-              {{ titleOf(record) }}<small v-if="record.kind === 'article' && !record.archivePath">草稿</small>
-            </RouterLink>
-          </li>
-        </ul>
-      </section>
-    </nav>
-  </div>
+  <nav v-if="groups.length" class="discovery" aria-labelledby="related-title">
+    <h2 id="related-title">相关内容</h2>
+    <section v-for="group in groups" :key="group.kind">
+      <h3>{{ kinds[group.kind].label }}</h3>
+      <ul>
+        <li v-for="record in group.records.slice(0, 3)" :key="record.id">
+          <RouterLink :to="{ name: 'record', params: { id: record.id } }">
+            {{ titleOf(record) }}<small v-if="record.kind === 'article' && !record.archivePath">草稿</small>
+          </RouterLink>
+        </li>
+      </ul>
+    </section>
+  </nav>
 </template>
 
 <style scoped>

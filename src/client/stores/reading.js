@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, shallowRef } from 'vue'
 import { useWorkspace } from './workspace.js'
 
-/** A result sequence belongs to a single visit, not to a file or browser history entry.
+/** Each reader visit follows its originating results, not the latest list filters.
  * @typedef {{previous:string|null,next:string|null,index:number,total:number}} ReadingCursor
  */
 
@@ -12,7 +12,7 @@ const useReading = defineStore('reading', createReading)
 export { useReading }
 
 /** Separate result navigation from filters, pagination and refreshed record metadata.
- * @returns {{order:import('vue').ShallowRef<string[]>,cursor:import('vue').ComputedRef<ReadingCursor|null>,start:(ids:string[])=>void}} Current visit.
+ * @returns {{order:import('vue').ShallowRef<string[]>,cursor:import('vue').ComputedRef<ReadingCursor|null>,start:(ids:string[])=>void,visit:(position:number)=>void}} Current visit.
  */
 function createReading() {
   /** The route updates the selection independently of list pagination.
@@ -21,6 +21,12 @@ function createReading() {
   /** Snapshot supplied by the entry control, in full display order across all pages.
    * @type {import('vue').ShallowRef<string[]>} */
   const order = shallowRef([])
+  /** Match the router's in-memory retention limit; never put result identities in browser history.
+   * @type {Map<number,{id:string,order:string[]}>} */
+  const visits = new Map()
+  /** A fresh result click wins even when the browser reuses a discarded forward position.
+   * @type {boolean} */
+  let newResults = false
   /** A direct visit or a reference outside the results has no implied neighbors.
    * @type {import('vue').ComputedRef<ReadingCursor|null>} */
   const cursor = computed(/** Resolve adjacent destinations without re-sorting on refresh.
@@ -43,49 +49,90 @@ function createReading() {
    */
   function start(ids) {
     order.value = ids
+    newResults = ids.length > 0
   }
-  return { order, cursor, start }
+
+  /** Restore the result set after detours, including a second reader opened from a topic.
+   * @param {number} position Vue Router's current history index, unchanged by previous/next.
+   * @returns {void}
+   */
+  function visit(position) {
+    /** A back traversal may revisit the same document from two independent result lists.
+     * @type {{id:string,order:string[]}|undefined} */
+    const previous = visits.get(position)
+    if (!newResults && previous?.id === store.selectedId)
+      order.value = previous.order
+    newResults = false
+    visits.delete(position)
+    if (order.value.length)
+      visits.set(position, { id: store.selectedId, order: order.value })
+    if (visits.size > 20)
+      visits.delete(visits.keys().next().value)
+  }
+  return { order, cursor, start, visit }
 }
 
 /** Only the identified local reader may remember an offset; never persist list or search state.
  * @param {string|null} workspaceId Private workspace identity, independent of the server port.
  * @param {string} id Stable record identity.
- * @returns {{read:()=>number,save:(top:number)=>void}} Browser-only bookmark for this record.
+ * @returns {{read:()=>number,progress:()=>number|null,save:(top:number,range?:number)=>void}} Browser-only bookmark for this record.
  */
 export function readingPosition(workspaceId, id) {
   /** Keep each record independent even when the same workspace is open in multiple tabs.
    * @type {string|null} */
   const key = workspaceId ? `lazynote:reading:${encodeURIComponent(workspaceId)}:${id}` : null
 
-  /** Ignore corrupt values or blocked storage rather than blocking direct links.
+  /** Read the previous pixel-only bookmark as well as bookmarks with a measured scroll range.
+   * @returns {{top:number,range?:number}|null} Valid bookmark, if storage is available.
+   */
+  function bookmark() {
+    if (!key)
+      return null
+    try {
+      /** Numeric offsets predate the home page progress display.
+       * @type {number|{top:number,range?:number}|null} */
+      const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+      if (typeof saved === 'number')
+        return Number.isFinite(saved) && saved > 0 ? { top: saved } : null
+      return Number.isFinite(saved?.top) && saved.top > 0 ? saved : null
+    }
+    catch (error) {
+      if (!(error instanceof DOMException || error instanceof SyntaxError))
+        throw error
+      return null
+    }
+  }
+
+  /** Resume at the exact scroll offset, independent of percentage rounding.
    * @returns {number} Previous offset in the layout's main scroll area.
    */
   function read() {
-    if (!key)
-      return 0
-    try {
-      /** Other browser sessions may have changed the stored value.
-       * @type {number} */
-      const top = Number(localStorage.getItem(key))
-      return Number.isFinite(top) && top > 0 ? top : 0
-    }
-    catch (error) {
-      if (!(error instanceof DOMException))
-        throw error
-      return 0
-    }
+    return bookmark()?.top ?? 0
+  }
+
+  /** Avoid inventing progress for a short document or an older pixel-only bookmark.
+   * @returns {number|null} Percentage reached during the previous visit.
+   */
+  function progress() {
+    /** Browser zoom and font preferences may differ from the previous visit.
+     * @type {ReturnType<typeof bookmark>} */
+    const saved = bookmark()
+    return Number.isFinite(saved?.range) && saved.range > 0
+      ? Math.min(100, Math.round(saved.top / saved.range * 100))
+      : null
   }
 
   /** Returning to the beginning also discards the saved offset.
    * @param {number} top Outgoing scroll position.
+   * @param {number} [range] Document height less the visible layout height.
    * @returns {void}
    */
-  function save(top) {
+  function save(top, range) {
     if (!key)
       return
     try {
       if (top > 0)
-        localStorage.setItem(key, String(top))
+        localStorage.setItem(key, JSON.stringify({ top, range }))
       else
         localStorage.removeItem(key)
     }
@@ -94,5 +141,5 @@ export function readingPosition(workspaceId, id) {
         throw error
     }
   }
-  return { read, save }
+  return { read, progress, save }
 }

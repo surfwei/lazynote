@@ -1,6 +1,8 @@
+import { parseHTML } from 'linkedom'
 import { createPinia } from 'pinia'
 import { expect, test, vi } from 'vitest'
 import { copyText } from '../src/client/clipboard.js'
+import { readerOutline } from '../src/client/features/workspace/reader-outline.js'
 import { readingPosition, useReading } from '../src/client/stores/reading.js'
 import { useWorkspace } from '../src/client/stores/workspace.js'
 
@@ -43,6 +45,58 @@ test('continuous reading follows the original filtered order across pages withou
   expect(store.selectedTags).toEqual(['阅读'])
 })
 
+test('returning from a topic recovers the original result order even after opening the same record there', /** Model replace navigation followed by a second reader visit.
+ * @returns {void}
+ */ () => {
+  /** Shared application state for both reader visits.
+   * @type {ReturnType<typeof createPinia>} */
+  const app = createPinia()
+  /** Selection comes from the route independently of the frozen result order.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = useWorkspace(app)
+  /** Both lists include the same document, with different neighbors.
+   * @type {ReturnType<typeof useReading>} */
+  const reading = useReading(app)
+  reading.start(['one', 'two', 'three'])
+  store.selectedId = 'one'
+  reading.visit(1)
+  store.selectedId = 'two'
+  reading.visit(1)
+  reading.start([])
+  reading.start(['two', 'four'])
+  reading.visit(3)
+  expect(reading.cursor.next).toBe('four')
+  reading.start([])
+  reading.visit(1)
+  expect(reading.cursor).toMatchObject({ previous: 'one', next: 'three' })
+  reading.start([])
+  reading.visit(3)
+  expect(reading.cursor.next).toBe('four')
+})
+
+test('the reader hides only a matching initial heading and indexes repeated, nested headings without touching links or code', /** Exercise the display DOM independently of the source.
+ * @returns {void}
+ */ () => {
+  /** A rendered heading with inline emphasis, a fenced example and two identical section labels.
+   * @type {HTMLElement} */
+  const root = parseHTML('<html><body><h1>书<em>名</em></h1><pre><code># 示例</code></pre><h2>重复</h2><h4>小节</h4><h2>重复</h2></body></html>').document.body
+  /** Initial headings are compared as rendered text, not Markdown source strings.
+   * @type {ReturnType<typeof readerOutline>} */
+  const outline = readerOutline(root, '书名')
+  expect(root.firstElementChild.hidden).toBe(true)
+  expect(outline.sections.map(section => section.label)).toEqual(['重复', '重复'])
+  expect(outline.sections[0].children[0].label).toBe('小节')
+  expect(outline.headings[2]).toBe(root.lastElementChild)
+  expect(readerOutline(root, '另一个标题').sections[0].label).toBe('书名')
+  expect(root.firstElementChild.hidden).toBe(false)
+  root.innerHTML = '<h1><a href="https://example.org">书名</a></h1>'
+  expect(readerOutline(root, '书名').sections[0].label).toBe('书名')
+  root.innerHTML = '<p>书名</p><h2>书名</h2>'
+  expect(readerOutline(root, '书名').sections[0].label).toBe('书名')
+  root.innerHTML = '<h1>书名</h1><p>短文。</p>'
+  expect(readerOutline(root, '书名').sections).toEqual([])
+})
+
 test('resuming a record is private to the identified workspace, and returning to the top resets only that record', /** Reopen readers on a reused local service port.
  * @returns {void}
  */ () => {
@@ -55,7 +109,8 @@ test('resuming a record is private to the identified workspace, and returning to
     removeItem: storage.delete.bind(storage),
   })
   try {
-    readingPosition('first', 'record').save(680)
+    readingPosition('first', 'record').save(680, 1600)
+    expect(readingPosition('first', 'record').progress()).toBe(43)
     readingPosition('first', 'other').save(122)
     readingPosition('second', 'record').save(401)
     readingPosition(null, 'record').save(508)
@@ -63,6 +118,8 @@ test('resuming a record is private to the identified workspace, and returning to
     expect(readingPosition('first', 'record').read()).toBe(680)
     readingPosition('first', 'record').save(0)
     expect(readingPosition('first', 'record').read()).toBe(0)
+    expect(readingPosition('first', 'record').progress()).toBeNull()
+    expect(readingPosition('second', 'record').progress()).toBeNull()
     expect(readingPosition('first', 'other').read()).toBe(122)
     expect(readingPosition('second', 'record').read()).toBe(401)
   }

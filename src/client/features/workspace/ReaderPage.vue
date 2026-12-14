@@ -1,14 +1,19 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { useEventListener } from 'vue-hooks-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { createReferences } from '../../../references.js'
-import BaseIcon from '../../components/base/BaseIcon.vue'
-import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl, titleOf } from '../../presentation.js'
+import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl } from '../../presentation.js'
+import { useLocalView } from '../../stores/local-view.js'
 import { useReading } from '../../stores/reading.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
+import { titleOf } from '../../titles.js'
 import MarkdownContent from './components/MarkdownContent.vue'
 import ReaderBacklinks from './components/ReaderBacklinks.vue'
-import ReaderCopy from './components/ReaderCopy.vue'
+import ReaderList from './components/ReaderList.vue'
+import ReaderOutline from './components/ReaderOutline.vue'
+import ReaderRail from './components/ReaderRail.vue'
+import ReaderToolbar from './components/ReaderToolbar.vue'
 import ReaderTopics from './components/ReaderTopics.vue'
 import RecordTags from './components/RecordTags.vue'
 import { useReadingPosition } from './reading-position.js'
@@ -20,9 +25,48 @@ const store = useWorkspace()
 /** The original results remain independent of refreshed files and list pagination.
  * @type {ReturnType<typeof useReading>} */
 const reading = useReading()
+/** The shell also hides its header while reading in focus mode.
+ * @type {ReturnType<typeof useLocalView>} */
+const view = useLocalView()
+/** The rendered body, including retained Markdown from a bookmark.
+ * @type {import('vue').TemplateRef<InstanceType<typeof MarkdownContent>>} */
+const markdown = useTemplateRef('markdown')
+/** The source remains available at the end of the article and from the toolbar.
+ * @type {import('vue').TemplateRef<HTMLDetailsElement>} */
+const source = useTemplateRef('source')
+/** Do not reserve a column for documents without section headings.
+ * @type {import('vue').ComputedRef<import('./reader-outline.js').Outline|undefined>} */
+const outline = computed(() => markdown.value?.outline ?? undefined)
 /** Restore the rendered record, not the list that happens to precede it.
  * @type {ReturnType<typeof useReadingPosition>} */
-const { showTop, backToTop } = useReadingPosition()
+const { active, backToTop, jump } = useReadingPosition(outline)
+/** Keep desktop choices independent from temporary narrow-screen drawers.
+ * @type {import('vue').Ref<boolean>} */
+const listExpanded = ref(true)
+/** Collapsing one column never changes the other.
+ * @type {import('vue').Ref<boolean>} */
+const outlineExpanded = ref(true)
+/** Two panels need enough space to preserve a useful text column.
+ * @type {MediaQueryList} */
+const compact = matchMedia('(width < 68rem)')
+/** Follow viewport changes without a resize listener for every pixel.
+ * @type {import('vue').Ref<boolean>} */
+const narrow = ref(compact.matches)
+/** Focus mode still offers either navigation on demand, without permanently revealing a column.
+ * @type {import('vue').ComputedRef<boolean>} */
+const overlay = computed(() => narrow.value || view.focus)
+/** Never stack two drawer surfaces on the same article.
+ * @type {import('vue').Ref<'list'|'outline'|null>} */
+const drawer = ref(null)
+/** Direct links have no implied list order.
+ * @type {import('vue').ComputedRef<boolean>} */
+const listOpen = computed(() => !!reading.order.length && (overlay.value ? drawer.value === 'list' : listExpanded.value))
+/** The outline is based only on actual rendered sections.
+ * @type {import('vue').ComputedRef<boolean>} */
+const outlineOpen = computed(() => !!outline.value?.sections.length && (overlay.value ? drawer.value === 'outline' : outlineExpanded.value))
+/** Reuse previous reader history for internal references and related content.
+ * @type {import('vue').Ref<boolean>} */
+const fromReader = ref(false)
 /** Current record route.
  * @type {ReturnType<typeof useRoute>}
  */
@@ -76,6 +120,51 @@ let pageTitle = originalTitle
  * @type {import('vue').ComputedRef<boolean>}
  */
 const missingRecord = computed(isMissingRecord)
+/** A fallback title may require parsing the body, so share it across heading, outline and tab.
+ * @type {import('vue').ComputedRef<string>} */
+const title = computed(selectedTitle)
+/** A heading change while scrolling does not change dates or collection status.
+ * @type {import('vue').ComputedRef<string[]>} */
+const metadata = computed(() => store.selected ? recordMetadata(store.selected, store.zone) : [])
+
+/** Show or hide a column without forgetting the desktop arrangement on mobile.
+ * @param {'list'|'outline'} panel Navigation to toggle.
+ * @returns {void}
+ */
+function toggle(panel) {
+  if (overlay.value)
+    drawer.value = drawer.value === panel ? null : panel
+  else if (panel === 'list')
+    listExpanded.value = !listExpanded.value
+  else
+    outlineExpanded.value = !outlineExpanded.value
+}
+
+/** Do not reinterpret Escape while a native overlay, composition or another control owns it.
+ * @param {KeyboardEvent} event Application keyboard event.
+ * @returns {void}
+ */
+function exitFocus(event) {
+  if (view.focus && event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !event.repeat
+    && !document.querySelector('dialog[open], :popover-open'))
+    view.focus = false
+}
+
+/** Reveal the existing disclosure rather than creating a second copy of maintenance information.
+ * @returns {void}
+ */
+function showSource() {
+  source.value.open = true
+  jump(source.value.querySelector('summary'))
+}
+
+useEventListener('keydown', exitFocus, { target: window })
+useEventListener('change', /** Switch between side columns and drawers at the available-width boundary.
+ * @returns {void}
+ */ () => { narrow.value = compact.matches }, { target: compact })
+watch(overlay, /** Discard transient drawer state on layout changes.
+ * @returns {void}
+ */ () => { drawer.value = null })
 
 /** Observe only record identity, never unrelated route state.
  * @returns {string|string[]} Current route identifier.
@@ -95,6 +184,9 @@ async function readRecord(value) {
   store.selectedId = Array.isArray(value)
     ? value[0] || ''
     : value
+  drawer.value = null
+  reading.visit(router.options.history.state.position)
+  fromReader.value = String(router.options.history.state.back).startsWith('/record/')
   pending.value = true
   try {
     await store.refresh()
@@ -137,25 +229,10 @@ function backToList() {
   /** Each result page owns its original context, including the home activity sections.
    * @type {import('vue-router').RouteMeta|undefined} */
   const origin = typeof back === 'string' ? router.resolve(back).meta : undefined
-  if (!missingRecord.value && (origin?.category || origin?.topic || origin?.home))
+  if (fromReader.value || (!missingRecord.value && (origin?.category || origin?.topic || origin?.home)))
     router.back()
   else
     void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : 'home' })
-}
-/** Show tag-filtered results in the record's category, never mutate source files.
- * @param {string} tag Selected topic.
- * @returns {void}
- */
-function openTag(tag) {
-  if (!store.selected)
-    return
-  /** Read the category of the open record for the filtered destination.
-   * @type {import('../../../shared.js').RecordKind}
-   */
-  const category = store.selected.kind
-  store.nav = category
-  store.applyTag(tag)
-  void router.push({ name: categoryRoutes[category] })
 }
 
 /** Quote a path as one literal POSIX-shell argument, including names derived from untrusted page titles.
@@ -172,26 +249,32 @@ function quotePath(path) {
 function dispose() {
   generation += 1
   reading.start([])
+  view.focus = false
   store.cancel()
   if (document.title === pageTitle)
     document.title = originalTitle
 }
 watch(routeId, readRecord, { immediate: true })
-watch(selectedTitle, updateTitle, { immediate: true })
+watch(title, updateTitle, { immediate: true })
 onBeforeUnmount(dispose)
 </script>
 
 <template>
   <article class="reader-page" aria-labelledby="reader-title" :aria-busy="store.loading || pending">
-    <header class="reader-toolbar">
-      <button class="text-button" @click="backToList">
-        <BaseIcon name="previous" />返回列表
-      </button>
-      <span>{{ store.selected ? kinds[store.selected.kind].label : '原文阅读' }} · 只读</span>
-      <button class="icon-button" :disabled="store.loading" aria-label="刷新当前阅读内容" @click="store.refresh">
-        <BaseIcon name="refresh" :class="{ spinning: store.loading }" />
-      </button>
-    </header>
+    <ReaderToolbar
+      :reader-link="readerLink" :back-label="fromReader ? '返回上页' : '返回列表'"
+      :list-open="listOpen" :outline-open="outlineOpen" :has-outline="!!outline?.sections.length"
+      @back="backToList" @list="toggle('list')" @outline="toggle('outline')" @top="backToTop" @source="showSource"
+    />
+    <ReaderRail
+      v-if="listOpen" :key="`list-${overlay}`" label="当前列表" class="results" :drawer="overlay"
+      :current="store.selectedId" @dismiss="toggle('list')"
+    >
+      <template #count><span class="reader-count">{{ reading.order.length }}</span></template>
+      <template #default="{ dismiss }">
+        <ReaderList @select="overlay && dismiss()" />
+      </template>
+    </ReaderRail>
     <section class="reader-body" aria-label="原文阅读区">
       <div v-if="store.error" class="notice notice-error" role="alert">
         <span>{{ store.selected ? '刷新失败，保留上次内容。' : '读取失败。' }}{{ store.error }}</span>
@@ -212,26 +295,16 @@ onBeforeUnmount(dispose)
       </div>
       <template v-if="store.selected">
         <h1 id="reader-title" tabindex="-1">
-          {{ titleOf(store.selected) }}
+          {{ title }}
         </h1>
-        <div class="reader-meta">
-          <span v-for="label in recordMetadata(store.selected, store.zone)" :key="label">{{ label }}</span>
-          <span v-if="store.selected.kind === 'article' && !store.selected.archivePath">草稿</span>
+        <div v-if="!view.focus" class="reader-meta">
+          <span>{{ kinds[store.selected.kind].label }}</span>
+          <span v-for="label in metadata" :key="label">{{ label }}</span>
           <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
-          <span v-if="store.selected.tagStatus === 'tagged'">已打标签</span>
-          <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
+          <span v-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
           <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'error'">标签未生成</span>
         </div>
-        <RecordTags class="reader-tags" :tags="store.selected.tags" :active-tags="store.nav === store.selected.kind ? store.selectedTags : []" @select="openTag" />
-        <div :key="store.selected.id" class="reader-origin">
-          <ReaderCopy label="复制链接" :text="readerLink" />
-          <template v-if="store.selected.kind === 'link' && safeUrl(store.selected.url)">
-            <a class="original-link" :href="safeUrl(store.selected.url)" :title="store.selected.url" target="_blank" rel="noopener noreferrer">
-              阅读原文<BaseIcon name="arrow" />
-            </a>
-            <ReaderCopy label="复制原网址" :text="() => store.selected.url" />
-          </template>
-        </div>
+        <RecordTags v-if="!view.focus" class="reader-tags" :tags="store.selected.tags" />
         <div v-if="store.selected.kind === 'link' && (store.selected.siteName || store.selected.author)" class="reader-byline">
           <span v-if="store.selected.siteName">{{ store.selected.siteName }}</span>
           <span v-if="store.selected.author">{{ store.selected.author }}</span>
@@ -241,12 +314,6 @@ onBeforeUnmount(dispose)
         </p>
         <p v-if="!store.selected.sourceAvailable && store.selected.kind === 'article'" class="notice">
           {{ store.selected.archivePath ? "入口内容已归档，显示保留的原文。" : "源文件不可用，显示保留的原文。" }}
-        </p>
-        <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint reader-note">
-          归档：<code>{{ archiveCommand(store.selected) }}</code>。成功后移走草稿。
-          <template v-if="store.selected.tagStatus === 'pending'">
-            生成标签：<code>lazynote tag {{ quotePath(store.selected.source) }}</code>。
-          </template>
         </p>
         <div v-if="store.selected.kind === 'article' && store.selected.tagStatus === 'error'" class="notice notice-error">
           <span>打标签失败：{{ store.selected.tagError || "请检查模型配置" }}。
@@ -259,7 +326,9 @@ onBeforeUnmount(dispose)
         <template v-if="store.selected.kind !== 'link'">
           <MarkdownContent
             v-if="store.selected.content.trim()"
+            ref="markdown"
             :key="store.selected.id"
+            :title="title"
             :content="store.selected.content"
             :context="referenceContext"
           />
@@ -268,7 +337,11 @@ onBeforeUnmount(dispose)
           </p>
         </template>
         <section v-if="store.selected.kind === 'link' && store.selected.resourceType === 'article'" class="collected-section" aria-label="收藏文章正文">
-          <MarkdownContent v-if="store.selected.collectedContent?.trim()" :key="store.selected.id" :content="store.selected.collectedContent" :context="referenceContext" />
+          <MarkdownContent
+            v-if="store.selected.collectedContent?.trim()"
+            ref="markdown" :key="store.selected.id"
+            :title="title" :content="store.selected.collectedContent" :context="referenceContext"
+          />
           <p v-else class="notice" :class="{ 'notice-error': store.selected.collectionStatus === 'error' }" role="status">
             已收藏，正文未保存{{ store.selected.collectionError ? `：${store.selected.collectionError}` : "" }}。运行 <code>lazynote link --retry</code> 补全正文。
           </p>
@@ -279,21 +352,10 @@ onBeforeUnmount(dispose)
         <p v-if="store.selected.kind === 'link' && (!store.selected.resourceType || store.selected.resourceType === 'unknown')" class="reader-hint">
           资源类型待识别，已保留原链接及可用元信息。
         </p>
-        <nav v-if="reading.cursor" class="reader-sequence" aria-label="连续阅读">
-          <RouterLink v-if="reading.cursor.previous" replace rel="prev" :to="{ name: 'record', params: { id: reading.cursor.previous } }">
-            <BaseIcon name="previous" />上一篇
-          </RouterLink>
-          <span v-else>已是首篇</span>
-          <span>{{ reading.cursor.index }} / {{ reading.cursor.total }}</span>
-          <RouterLink v-if="reading.cursor.next" replace rel="next" :to="{ name: 'record', params: { id: reading.cursor.next } }">
-            下一篇<BaseIcon name="next" />
-          </RouterLink>
-          <span v-else>已是末篇</span>
-        </nav>
-        <ReaderBacklinks :records="references.backlinks(store.selected)" />
-        <ReaderTopics />
+        <ReaderBacklinks v-if="!view.focus" :records="references.backlinks(store.selected)" />
+        <ReaderTopics v-if="!view.focus" />
         <footer class="source-footer">
-          <details :key="store.selected.id" class="reader-details" :open="store.selected.kind === 'article'">
+          <details ref="source" :key="store.selected.id" class="reader-details">
             <summary>{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</summary>
             <dl>
               <div v-if="store.selected.kind === 'link' && store.selected.url">
@@ -321,12 +383,18 @@ onBeforeUnmount(dispose)
                 <dd>{{ displayDate(store.selected.updatedAt, store.zone) }}</dd>
               </div>
             </dl>
+            <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint">
+              归档：<code>{{ archiveCommand(store.selected) }}</code>。成功后移走草稿。
+              <template v-if="store.selected.tagStatus === 'pending'">
+                生成标签：<code>lazynote tag {{ quotePath(store.selected.source) }}</code>。
+              </template>
+            </p>
             <template v-if="store.selected.kind === 'article' && store.selected.archivePath">
               <p v-if="store.selected.tagStatus === 'pending'" class="reader-hint">
                 生成标签：<code>lazynote tag {{ quotePath(store.selected.archivePath) }}</code>。
               </p>
               <p class="reader-hint">
-                编辑本地归档后运行 <code>lazynote archive</code> 刷新；网页只读，不会自动归档。
+                编辑本地归档后运行 <code>lazynote archive</code> 刷新。
               </p>
             </template>
             <template v-if="store.selected.kind === 'link'">
@@ -346,7 +414,7 @@ onBeforeUnmount(dispose)
                 可在归档文件头修改 <code>resource_type</code>，再运行 <code>lazynote archive</code> 同步类型。
               </p>
               <p class="reader-hint">
-                本地编辑后运行 <code>lazynote archive</code> 同步；网页只读，不自动抓取或改写文件。
+                本地编辑后运行 <code>lazynote archive</code> 同步。
               </p>
             </template>
           </details>
@@ -394,21 +462,17 @@ onBeforeUnmount(dispose)
         </button>
       </section>
     </section>
-    <button v-if="showTop" type="button" class="back-top icon-button" aria-label="返回顶部" @click="backToTop">
-      <BaseIcon name="top" />
-    </button>
+    <ReaderRail
+      v-if="outlineOpen" :key="`outline-${overlay}`" class="outline" label="文章目录" :drawer="overlay"
+      :current="active" @dismiss="toggle('outline')"
+    >
+      <template #default="{ dismiss }">
+        <ReaderOutline :sections="outline.sections" :active="active" @select="overlay && dismiss(); jump($event)" />
+      </template>
+    </ReaderRail>
   </article>
 </template>
 
 <style scoped>
-.reader-origin, .reader-sequence { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 1rem; }
-.reader-origin a, .reader-sequence a { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent); }
-.reader-sequence { justify-content: space-between; margin-block: 1.5rem; border-block: 1px solid var(--rule); color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-.reader-sequence a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.back-top { min-block-size: 44px; min-inline-size: 44px; }
-.published-markdown :deep(img) { max-inline-size: 100%; block-size: auto; }
-.published-markdown :deep(.table-scroll) { max-inline-size: 100%; overflow-x: auto; margin-block: 16px; }
-.published-markdown :deep(.align-left) { text-align: left; }
-.published-markdown :deep(.align-center) { text-align: center; }
-.published-markdown :deep(.align-right) { text-align: right; }
+.reader-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 </style>
