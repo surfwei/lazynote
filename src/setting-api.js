@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { parseDocument } from 'yaml'
+import { healthRoutes } from './setting-health.js'
 import { modelRoutes } from './setting-models.js'
 import { publishRoutes } from './setting-publish.js'
 import { parseSettings } from './settings.js'
@@ -93,6 +94,7 @@ const routes = {
   ...taxonomyRoutes,
   'GET settings': overview,
   'PUT settings': update,
+  ...healthRoutes,
   ...modelRoutes,
   ...publishRoutes,
 }
