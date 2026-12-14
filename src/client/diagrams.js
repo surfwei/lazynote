@@ -62,7 +62,7 @@ function diagramEngine() {
           htmlLabels: false,
           layout: 'dagre',
           theme: 'base',
-          fontFamily: 'WenKai, "PingFang SC", sans-serif',
+          fontFamily: '"IBM Plex Sans", "PingFang SC", sans-serif',
           maxTextSize: 50_000,
           maxEdges: 500,
           secure: [

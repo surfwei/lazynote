@@ -206,24 +206,25 @@ function resourceTagText(record) {
   ].filter(Boolean).join('\n\n')
 }
 
+/** Check URL identity without letting unrelated invalid inbox entries prevent a capture.
+ * @param {string|null|undefined} value Pending or indexed address.
+ * @param {string} url Normalized target URL.
+ * @returns {boolean} Whether this is the same resource address.
+ */
+function matchesLink(value, url) {
+  try {
+    return Boolean(value && (value === url || normalizeLink(value) === url))
+  }
+  catch { return false }
+}
+
 /** Compare original and validated redirect URLs using the intake normalization rules.
  * @param {import('./shared.js').StoredRecord} record Indexed bookmark candidate.
  * @param {string} url Already normalized input or redirect URL.
  * @returns {boolean} Whether either stored URL identifies the same bookmark.
  */
 function matchesResource(record, url) {
-  return record.kind === 'link' && [record.url, record.resolvedUrl].some(/** Ignore absent or invalid persisted URL values.
-   * @param {string|null|undefined} value Candidate identity.
-   * @returns {boolean} Whether normalization matches the requested identity.
-   */ (value) => {
-      try {
-        return value
-          ? normalizeLink(value) === url
-          : false
-      }
-      catch { return false }
-    },
-  )
+  return record.kind === 'link' && (matchesLink(record.url, url) || matchesLink(record.resolvedUrl, url))
 }
 
 /** Identify classification input without treating filename-only article renames as new text.
@@ -1545,6 +1546,72 @@ export class Workspace {
       this.failure(report, file, file, error)
     }
     return report
+  }
+
+  /** Capture one URL without normalizing away the user's spelling or touching other entries.
+   * @param {string} input Address supplied by the user.
+   * @param {{now?:boolean}} [options] Optionally collect only this entry after recording it.
+   * @returns {Promise<import('./shared.js').OperationReport|null>} Single-entry outcome, or null when only recording.
+   * @throws {Error} Rejects invalid input, missing workspaces and concurrent edits.
+   */
+  async add(input, { now = false } = {}) {
+    /** Trim the pasted text, but keep its query and fragment intact.
+     * @type {string} */
+    const line = input.trim()
+    /** Collection and pending intake share the same validated identity.
+     * @type {string} */
+    const url = normalizeLink(line)
+    /** An absent inbox is not permission to initialize an arbitrary directory.
+     * @type {string|null} */
+    const raw = await this.read('links.md')
+    if (raw === null)
+      throw new WorkspaceError('此目录没有 links.md，请选择工作区或先运行 lazynote init')
+    /** Reuse a failed capture rather than appending a second copy on every attempt.
+     * @type {RegExpExecArray|undefined} */
+    const pending = raw.matchAll(/[^\n]+(?:\n|$)/g).find(/** Compare only the URL, preserving the exact original line.
+     * @param {RegExpExecArray} entry One pending line with its delimiter.
+     * @returns {boolean} Whether this is the requested entry.
+     */ entry => matchesLink(entry[0].trim(), url))
+    /** Retain the editor's line endings, including an unterminated last entry.
+     * @type {string} */
+    const newline = raw.includes('\r\n') ? '\r\n' : '\n'
+    /** Separate the captured entry from an existing unterminated line.
+     * @type {string} */
+    const separator = raw && !raw.endsWith('\n') ? newline : ''
+    /** Capture first, so a failed or interrupted attempt still has an ordinary pending source.
+     * @type {string} */
+    const expected = pending ? raw : `${raw}${separator}${line}${newline}`
+    return this.lock('link', /** Do not let another intake pass consume the target during collection.
+     * @returns {Promise<import('./shared.js').OperationReport|null>} Immediate collection outcome when requested.
+     */ async () => {
+        await this.lock('write', /** Guard against edits made between selection and capture.
+         * @returns {Promise<void>} Persists only this new entry.
+         */ () => this.replaceSource('links.md', raw, expected))
+        if (!now)
+          return null
+        /** Only the requested URL participates in the ordinary bookmark commit checks.
+         * @type {import('./shared.js').OperationReport} */
+        const report = this.report()
+        try {
+          /** Durable bookmark identity also accounts for previously collected redirects.
+           * @type {{changed:boolean}} */
+          const result = await this.saveBookmark(url, expected)
+          /** Remove the selected existing line or precisely the appended bytes, including their separator.
+           * @type {string} */
+          const remaining = pending ? raw.slice(0, pending.index) + raw.slice(pending.index + pending[0].length) : raw
+          await this.lock('write', /** Never undo an edit that landed while collecting.
+           * @returns {Promise<void>} Cleans up only after both archive and index succeed.
+           */ () => this.replaceSource('links.md', expected, remaining))
+          if (result.changed)
+            report.processed++
+          else
+            report.skipped++
+        }
+        catch (error) {
+          this.failure(report, 'links.md', 'links.md', error)
+        }
+        return report
+      })
   }
 
   /** Save pending input URLs, or retry only incomplete stored bookmarks without touching links.md.

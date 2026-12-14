@@ -126,6 +126,49 @@ test('snapshot ignores pending inputs and never initializes the index or calls i
     expect(collector).not.toHaveBeenCalled()
   })
 
+test('add now retries the selected pending URL without consuming other lines or collecting twice', /** A failed capture remains pending, not a stored retry.
+ * @returns {Promise<void>} Verifies the source, persisted archive, identity and actual external requests.
+ */ async () => {
+    /** Only a user-selected URL can reach the external collector.
+     * @type {string[]} */
+    const requests = []
+    /** One failure followed by normal service.
+     * @type {import('vitest').Mock<import('../src/shared.js').Tagger>} */
+    const tagger = vi.fn().mockRejectedValueOnce(new Error('模型暂不可用')).mockResolvedValue(['事务隔离'])
+    /** Exercise real source and archive persistence with isolated external adapters.
+     * @type {{root:string,store:Workspace}} */
+    const { root, store } = await workspace({
+      collector: /** Supply a complete article at the collection boundary.
+       * @param {string} url Selected address.
+       * @returns {Promise<import('../src/shared.js').CollectedResource>} Valid article.
+       */ async (url) => {
+          requests.push(url)
+          return resource(url, { content: '数据库事务隔离级别。' })
+        },
+      tagger,
+    })
+    /** Other pending URLs and invalid text must never participate in immediate collection.
+     * @type {string} */
+    const original = 'https://example.org/pending\r\n\r\n手写说明\r\n'
+    await writeFile(join(root, 'links.md'), original)
+    expect(await store.add('https://EXAMPLE.org/selected', { now: true })).toMatchObject({ failed: 1, processed: 0 })
+    expect(await text(root, 'links.md')).toBe(`${original}https://EXAMPLE.org/selected\r\n`)
+    expect((await store.snapshot()).records).toEqual([])
+    expect(await store.link({ retry: true })).toMatchObject({ processed: 0, failed: 0 })
+    expect(await store.add('https://example.org/selected', { now: true })).toMatchObject({ processed: 1, failed: 0 })
+    expect(await text(root, 'links.md')).toBe(original)
+    /** The same capture after success must not spend another model call or create another archive.
+     * @type {import('../src/shared.js').NoteRecord} */
+    const [saved] = (await store.snapshot()).records
+    expect(await text(root, saved.archivePath)).toContain('数据库事务隔离级别。')
+    await writeFile(join(root, 'links.md'), original.trimEnd())
+    expect(await store.add('https://example.org/selected', { now: true })).toMatchObject({ skipped: 1, failed: 0 })
+    expect(await text(root, 'links.md')).toBe(original.trimEnd())
+    expect((await store.snapshot()).records).toMatchObject([{ id: saved.id, tags: ['事务隔离'] }])
+    expect(requests).toEqual(['https://example.org/selected', 'https://example.org/selected'])
+    expect(tagger).toHaveBeenCalledTimes(2)
+  })
+
 test('link rejects failed metadata without publishing a bookmark or removing its source line', /** A truthful partial collector result is not a successful bookmark.
  * @returns {Promise<void>} Failed metadata leaves the pending URL and no archive.
  */ async () => {
@@ -148,7 +191,7 @@ test('link rejects failed metadata without publishing a bookmark or removing its
     expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
     expect(await text(root, 'links.md')).toBe(original)
     expect((await store.snapshot()).records).toEqual([])
-    expect(await readdir(root)).not.toContain('links')
+    expect(await readdir(join(root, 'links'))).toEqual([])
   })
 
 test('link mixed batches publish only complete bookmarks and preserve failed source lines', /** Sequential processing isolates failed required stages from successful siblings.
@@ -369,7 +412,7 @@ test('tag writes portable frontmatter while preserving authored prose and custom
     })
     expect(written.slice(written.indexOf('\n---\n') + 5)).toBe(`\n# 原稿\n\nhttps://example.com/do-not-fetch\n  原样缩进\n\n<!-- lazynote:${record.id} -->`)
     expect(await text(root, `.lazynote/history/${record.id}/${digest(original)}.md`)).toBe(original)
-    expect(await readdir(root)).not.toContain('blogs')
+    expect(await readdir(join(root, 'blogs'))).toEqual([])
     expect(await store.tag('原稿.md')).toMatchObject({ skipped: 1, failed: 0 })
     expect(await text(root, '原稿.md')).toBe(written)
     expect(tagger).toHaveBeenCalledTimes(1)
@@ -1164,6 +1207,7 @@ test('blocked archive directory keeps intake pending and a fresh run archives on
     /** No durable or cached new item exists before publication.
      * @type {import('../src/shared.js').State} */
     const index = await store.state()
+    await rm(join(root, 'links'), { recursive: true })
     await writeFile(join(root, 'links'), '已有文件，不可覆盖')
     await writeFile(join(root, 'links.md'), 'https://example.org/recover\n')
     expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
