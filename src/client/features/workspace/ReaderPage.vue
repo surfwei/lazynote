@@ -1,11 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createReferences } from '../../../references.js'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl, titleOf } from '../../presentation.js'
-import { sanitizePublicMarkup } from '../../public-markup.js'
-import { homeRoute, isPublic } from '../../public-mode.js'
 import { useReading } from '../../stores/reading.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
 import MarkdownContent from './components/MarkdownContent.vue'
@@ -74,25 +72,6 @@ const originalTitle = document.title
  * @type {string}
  */
 let pageTitle = originalTitle
-/** The public reader mounts sanitized nodes directly rather than reparsing their HTML.
- * @type {import('vue').Ref<HTMLElement|null>}
- */
-const publishedBody = ref(null)
-
-/** Update the article body after Vue mounts its container or the selected record changes.
- * @returns {void}
- */
-function showPublishedBody() {
-  /** Current selected public article, if one has been loaded.
-   * @type {import('../../../shared.js').NoteRecord|undefined}
-   */
-  const record = store.selected
-  if (publishedBody.value && record && 'publishedHtml' in record && typeof record.publishedHtml === 'string')
-    publishedBody.value.replaceChildren(sanitizePublicMarkup(record.publishedHtml))
-}
-if (isPublic)
-  watchPostEffect(showPublishedBody)
-
 /** Missing records can only be identified after a snapshot has been read.
  * @type {import('vue').ComputedRef<boolean>}
  */
@@ -155,13 +134,13 @@ function backToList() {
    * @type {unknown}
    */
   const back = router.options.history.state.back
-  /** Both a filtered list and a topic own their original card context.
+  /** Each result page owns its original context, including the home activity sections.
    * @type {import('vue-router').RouteMeta|undefined} */
   const origin = typeof back === 'string' ? router.resolve(back).meta : undefined
-  if (!missingRecord.value && (origin?.category || origin?.topic))
+  if (!missingRecord.value && (origin?.category || origin?.topic || origin?.home))
     router.back()
   else
-    void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : homeRoute })
+    void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : 'home' })
 }
 /** Show tag-filtered results in the record's category, never mutate source files.
  * @param {string} tag Selected topic.
@@ -221,7 +200,7 @@ onBeforeUnmount(dispose)
         </button>
       </div>
       <div v-if="store.loading && store.elapsed >= 3" class="notice reader-request-status" role="status">
-        <span>{{ isPublic ? '正在读取公开内容…' : '正在读取最新文件…' }}</span>
+        <span>正在读取最新文件…</span>
         <template v-if="store.elapsed >= 8">
           <button class="text-button" @click="store.cancel">
             取消读取
@@ -237,13 +216,11 @@ onBeforeUnmount(dispose)
         </h1>
         <div class="reader-meta">
           <span v-for="label in recordMetadata(store.selected, store.zone)" :key="label">{{ label }}</span>
-          <template v-if="!isPublic">
-            <span v-if="store.selected.kind === 'article' && !store.selected.archivePath">草稿</span>
-            <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
-            <span v-if="store.selected.tagStatus === 'tagged'">已打标签</span>
-            <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
-            <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'error'">标签未生成</span>
-          </template>
+          <span v-if="store.selected.kind === 'article' && !store.selected.archivePath">草稿</span>
+          <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
+          <span v-if="store.selected.tagStatus === 'tagged'">已打标签</span>
+          <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
+          <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'error'">标签未生成</span>
         </div>
         <RecordTags class="reader-tags" :tags="store.selected.tags" :active-tags="store.nav === store.selected.kind ? store.selectedTags : []" @select="openTag" />
         <div :key="store.selected.id" class="reader-origin">
@@ -255,22 +232,18 @@ onBeforeUnmount(dispose)
             <ReaderCopy label="复制原网址" :text="() => store.selected.url" />
           </template>
         </div>
-        <div v-if="!isPublic && store.selected.kind === 'link' && (store.selected.siteName || store.selected.author)" class="reader-byline">
+        <div v-if="store.selected.kind === 'link' && (store.selected.siteName || store.selected.author)" class="reader-byline">
           <span v-if="store.selected.siteName">{{ store.selected.siteName }}</span>
           <span v-if="store.selected.author">{{ store.selected.author }}</span>
         </div>
-        <p v-if="!isPublic && store.selected.kind === 'link' && store.selected.description" class="reader-lead">
+        <p v-if="store.selected.kind === 'link' && store.selected.description" class="reader-lead">
           {{ store.selected.description }}
         </p>
-        <template v-if="isPublic">
-          <div v-if="store.selected.kind === 'article'" ref="publishedBody" class="markdown published-markdown" />
-        </template>
-        <template v-else>
         <p v-if="!store.selected.sourceAvailable && store.selected.kind === 'article'" class="notice">
           {{ store.selected.archivePath ? "入口内容已归档，显示保留的原文。" : "源文件不可用，显示保留的原文。" }}
         </p>
         <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint reader-note">
-          归档：<code>{{ archiveCommand(store.selected) }}</code>。成功后从根目录移除原稿。
+          归档：<code>{{ archiveCommand(store.selected) }}</code>。成功后移走草稿。
           <template v-if="store.selected.tagStatus === 'pending'">
             生成标签：<code>lazynote tag {{ quotePath(store.selected.source) }}</code>。
           </template>
@@ -378,14 +351,13 @@ onBeforeUnmount(dispose)
             </template>
           </details>
         </footer>
-        </template>
       </template>
       <section v-else-if="pending || store.loading" class="reader-empty" role="status">
         <h1 id="reader-title">
           正在读取原文…
         </h1>
         <p class="reader-hint">
-          {{ isPublic ? '正在读取公开内容，请稍候。' : '正在读取本地文件，请稍候。' }}
+          正在读取本地文件，请稍候。
         </p>
       </section>
       <section v-else-if="store.error" class="reader-empty">
@@ -404,7 +376,7 @@ onBeforeUnmount(dispose)
           记录不存在或已移除
         </h1>
         <p class="reader-hint">
-          {{ isPublic ? '公开内容中没有这条记录，列表筛选条件仍然保留。' : '最新文件中没有这条记录，列表筛选条件仍然保留。' }}
+          最新文件中没有这条记录，列表筛选条件仍然保留。
         </p>
         <button class="text-button" @click="backToList">
           返回列表

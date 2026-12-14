@@ -1,7 +1,6 @@
 import { shallowRef } from 'vue'
 import { readPreferences } from './api/modules/preferences.api.js'
 import { applyAppearance } from './appearance.js'
-import { isPublic } from './public-mode.js'
 
 /** @typedef {{workspaceId:string,home:string,language:string,theme:string,fontSize:number,lineWidth:number,density:string}} ReaderPreferences */
 
@@ -11,11 +10,9 @@ const preferences = shallowRef(null)
 export { preferences }
 
 /** Apply workspace preferences before resolving the initial local route.
- * @returns {Promise<ReaderPreferences|null>} Settings, or no local history for public or unavailable workspaces.
+ * @returns {Promise<ReaderPreferences|null>} Settings, or no local history for unavailable workspaces.
  */
 export async function loadPreferences() {
-  if (isPublic)
-    return null
   try {
     preferences.value = await readPreferences()
   }

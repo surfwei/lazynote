@@ -1,6 +1,4 @@
-import { isPublic } from '../../public-mode.js'
 import { client } from '../client.js'
-import { readPublicWorkspace } from './public-workspace.js'
 /**
  * Share the single GET workspace request across concurrent API consumers.
  * @type {Promise<import('../../../shared.js').WorkspaceSnapshot>|null}
@@ -30,8 +28,6 @@ export function readWorkspace(signal) {
  */
 async function request(signal) {
   try {
-    if (isPublic)
-      return await readPublicWorkspace(signal)
     /**
      * Consume the standard success envelope already validated by the API client.
      * @type {import('axios').AxiosResponse<import('../../types.js').ApiEnvelope<import('../../../shared.js').WorkspaceSnapshot>>}
