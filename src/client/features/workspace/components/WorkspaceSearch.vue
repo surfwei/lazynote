@@ -5,6 +5,7 @@ import BaseIcon from '../../../components/base/BaseIcon.vue'
 import { preferences } from '../../../preferences.js'
 import { kinds, titleOf } from '../../../presentation.js'
 import { searchRecords, searchSnippet } from '../../../search.js'
+import { useReading } from '../../../stores/reading.js'
 import { useSearchHistory } from '../../../stores/search-history.js'
 import { useWorkspace } from '../../../stores/workspace.js'
 
@@ -35,6 +36,16 @@ const limit = ref(24)
 /** Hits in the latest successful snapshot.
  * @type {import('vue').ComputedRef<Array<import('../../../search.js').SearchMatch & {record:import('../../../../shared.js').NoteRecord}>>} */
 const hits = computed(() => searchRecords(store.records, query.value))
+/** A search result starts a separate order, independent of the page under the dialog.
+ * @type {ReturnType<typeof useReading>} */
+const reading = useReading()
+/** Keep all hits, not only the batch displayed before the dialog closes.
+ * @returns {void}
+ */
+function openResult() {
+  reading.start(hits.value.map(hit => hit.record.id))
+  dialog.value.close()
+}
 /** Derive snippets only for visible rows, without repeating matching titles.
  * @type {import('vue').ComputedRef<Array<ReturnType<typeof resultRow>>>} */
 const rows = computed(() => {
@@ -219,7 +230,7 @@ useEventListener('keydown', shortcut, { target: window })
               :to="{ name: 'record', params: { id: record.id } }"
               class="choice"
               data-choice
-              @click.exact="dialog.close()"
+              @click.left.exact="openResult"
             >
               <span class="kind">
                 <template v-if="record.kind === 'note'">笔记</template>

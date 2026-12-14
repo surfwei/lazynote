@@ -1,5 +1,5 @@
 <script setup>
-import { useId } from 'vue'
+import { inject, useId } from 'vue'
 import BaseIcon from '../../../components/base/BaseIcon.vue'
 import { titleOf } from '../../../presentation.js'
 import { displayDate, useWorkspace } from '../../../stores/workspace.js'
@@ -13,6 +13,9 @@ const props = defineProps({
 /** Restore closed folders when returning from reading or the card view.
  * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
+/** Directory links use the list's complete, path-ordered results.
+ * @type {()=>void} */
+const startReading = inject('startReading')
 /** A per-directory prefix keeps authored filenames out of element identifiers.
  * @type {string} */
 const id = useId()
@@ -41,7 +44,7 @@ function toggle(path) {
           :depth="props.depth + 1"
         />
       </template>
-      <RouterLink v-else :id="`record-${entry.record.id}`" :to="{ name: 'record', params: { id: entry.record.id } }" :title="entry.path">
+      <RouterLink v-else :id="`record-${entry.record.id}`" :to="{ name: 'record', params: { id: entry.record.id } }" :title="entry.path" @click.left.exact="startReading">
         <span>{{ titleOf(entry.record) }}<small v-if="entry.name.replace(/\.md$/i, '') !== entry.record.title">{{ entry.name }}</small></span>
         <time :datetime="entry.record.date">{{ displayDate(entry.record.date, store.zone) }}</time>
       </RouterLink>
