@@ -151,7 +151,7 @@ load()
         @cancel="close" @done="load" />
     </template>
     <section v-show="!selection && !error" :inert="loading">
-      <search class="filters">
+      <div class="filters" role="search">
         <label for="term-query">搜索名称、别名或 slug
           <input id="term-query" ref="search" v-model="query" type="search" name="query" autocomplete="off" spellcheck="false">
         </label>
@@ -160,7 +160,7 @@ load()
             <option v-for="(label, id) in labels" :key="id" :value="id">{{ label }}</option>
           </select>
         </label>
-      </search>
+      </div>
       <div class="tools">
         <button type="button" class="primary" @click="open($event, 'tag')">新增标签</button>
         <button type="button" @click="open($event, 'category')">新增分类</button>
