@@ -32,12 +32,14 @@ const store = useWorkspace()
     <div class="record-meta">
       <span v-for="label in recordMetadata(record, store.zone)" :key="label" :title="label">{{ label }}</span>
     </div>
-    <RecordTags
-      class="record-tags"
-      :tags="record.tags"
-      :active-tags="store.selectedTags"
-      @select="store.applyTag"
-    />
+    <slot name="tags">
+      <RecordTags
+        class="record-tags"
+        :tags="record.tags"
+        :active-tags="store.selectedTags"
+        @select="store.applyTag"
+      />
+    </slot>
     <footer v-if="!isPublic" class="record-bottom">
       <span class="record-source" :title="record.source">{{
         record.sourceAvailable ? record.source : record.archivePath ? "已归档" : "源文件不可用"

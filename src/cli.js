@@ -11,19 +11,23 @@ import { version } from './version.js'
 const usage = `用法：lazynote <命令>
 
   init [--template] 补齐工作区；--template 为新词典添加基础分类，不覆盖已有配置
+  migrate [--apply] 预览旧草稿与配置；仅 --apply 备份后迁移
   add [url] [--now]  记录网址，省略网址时读取剪贴板；--now 仅立即整理此条
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
-  link --refresh 文件.md  为指定已收藏文章重新获取正文，不调用 AI
-  tag 文件.md   为指定原稿或已归档文章生成标签，不归档
-  blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
+  link --refresh 文件  为指定已收藏文章重新获取正文，不调用 AI
+  tag 文件      为指定笔记、草稿或已归档文章生成标签，不归档
+  blog 文件 [--tag]  归档草稿或复制笔记；仅 --tag 先打标签，成功后才移走草稿
   archive       仅刷新已归档文章的本地正文和标签
   taxonomy      查看主分类、规范标签、别名与转正门槛
+  tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
+  publish 仓库目录 --preview  只读预览新增、变更和撤下范围
   update        按安装来源升级 LazyNote 自身
   -v            显示当前版本（也支持 --version）
 
 在内容目录中执行；可使用 LAZYNOTE_ROOT 指定内容目录。
+文件可指定相对路径或唯一文件名，可省略 .md；重名时请指定路径。
 使用 lazynote --help 查看帮助。`
 
 /** Read the system clipboard only for an explicit URL-less add command.
@@ -120,6 +124,17 @@ async function main() {
     console.log(version)
     return
   }
+  if (command === 'migrate') {
+    if (process.argv.length !== 3 && !(process.argv.length === 4 && process.argv[3] === '--apply'))
+      throw new Error(usage)
+    /** No network or classification services participate in migration.
+     * @type {[typeof import('./config.js'), typeof import('./workspace.js'), typeof import('./migration.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { migrate }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./migration.js'),
+    ])
+    console.log(await migrate(new Workspace(workspaceRoot()), process.argv[3] === '--apply'))
+    return
+  }
   if (process.argv.length === 3 && command === 'update') {
     /** Keep installation updates isolated from content and model integrations.
      * @type {typeof import('./updater.js')}
@@ -147,6 +162,17 @@ async function main() {
       import('./config.js'), import('./workspace.js'), import('./taxonomy.js'),
     ])
     console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
+    return
+  }
+  if (command === 'tags') {
+    if (process.argv.length !== 3 && !(process.argv.length === 4 && (file === 'pending' || file === 'check')))
+      throw new Error(usage)
+    /** Read the live workspace without running any collection or promotion workflow.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./candidates.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { readTagReport, tagSummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./candidates.js'),
+    ])
+    console.log(tagSummary(await readTagReport(new Workspace(workspaceRoot())), file))
     return
   }
   if (command === 'add') {
@@ -178,17 +204,20 @@ async function main() {
     }
     return
   }
+  /** Classification on archive is opt-in and must follow the selected source.
+   * @type {boolean} */
+  const tagBlog = command === 'blog' && process.argv[4] === '--tag'
   if (command === 'tag' || command === 'blog') {
-    if (process.argv.length !== 4 || !file || file.startsWith('-') || !/\.md$/i.test(file))
+    if (process.argv.length !== (tagBlog ? 5 : 4) || !file || file.startsWith('-'))
       throw new Error(usage)
   }
   else if (command === 'publish') {
-    if (process.argv.length !== 4 || !file || file.startsWith('-'))
+    if (!file || file.startsWith('-') || !(process.argv.length === 4 || (process.argv.length === 5 && process.argv[4] === '--preview')))
       throw new Error(usage)
   }
   else if (command === 'link') {
     if (refresh) {
-      if (process.argv.length !== 5 || !refreshFile || refreshFile.startsWith('-') || !/\.md$/i.test(refreshFile))
+      if (process.argv.length !== 5 || !refreshFile || refreshFile.startsWith('-'))
         throw new Error(usage)
     }
     else if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--retry')) {
@@ -218,10 +247,10 @@ async function main() {
    * @type {import('./shared.js').Services} */
   const services = refresh
     ? { collector: (await import('./collector.js')).collectPublicResource }
-    : command === 'tag' || command === 'link'
-      ? await tagServices(command)
+    : command === 'tag' || command === 'link' || tagBlog
+      ? await tagServices(tagBlog ? 'tag' : command)
       : {}
-  /** Archival receives no network services and does not require valid model configuration.
+  /** Ordinary archival receives no network services and needs no model configuration.
    * @type {Workspace}
    */
   const workspace = new Workspace(workspaceRoot(), services)
@@ -229,12 +258,23 @@ async function main() {
     /** Load the static exporter only for the explicitly selected publication command.
      * @type {typeof import('./publication.js')}
      */
-    const { publishSite } = await import('./publication.js')
-    /** Counts reflect the local export only; nothing has been pushed or deployed.
-     * @type {{articles:number,bookmarks:number,directory:string}}
-     */
-    const result = await publishSite(workspace, file)
-    console.log(`已导出到 ${result.directory}：${result.articles} 篇博客、${result.bookmarks} 条收藏。请预览并审查后自行提交与推送。`)
+    const { publishSite, previewPublication } = await import('./publication.js')
+    /** Read-only comparison never installs files or a workflow.
+     * @type {boolean} */
+    const preview = process.argv[4] === '--preview'
+    /** Only the approved set and its diff are listed, never source bytes.
+     * @type {Awaited<ReturnType<typeof previewPublication>>} */
+    const result = await (preview ? previewPublication : publishSite)(workspace, file)
+    for (/** Local privacy and permission notices.
+     * @type {string} */ const warning of result.warnings)
+      console.log(warning)
+    for (/** Diff grouping for manual review.
+     * @type {[string,string[]]} */ const [label, paths] of [['新增', result.added], ['变更', result.changed], ['撤下', result.removed]]) {
+      for (/** An approved or formerly approved public entry.
+       * @type {string} */ const path of paths)
+        console.log(`${label}：${path}`)
+    }
+    console.log(`${preview ? '仅预览，未写入' : '已导出到'} ${file}：${result.notes} 篇笔记、${result.articles} 篇博客、${result.bookmarks} 条收藏。未提交或推送。`)
     return
   }
   if (command === 'init') {
@@ -278,7 +318,7 @@ async function main() {
       report = await workspace.tag(file)
       break
     case 'blog':
-      report = await workspace.blog(file)
+      report = await workspace.blog(file, { tag: tagBlog })
       break
     default:
       report = await workspace.archive()
