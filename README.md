@@ -4,15 +4,56 @@
 
 **公开范围改变：** 有效的 `config/publish.yml` 中 `exclude: []` 表示不排除任何笔记。新增笔记可能随下一次导出公开。敏感文稿请标记 `private: true`，并在发布前核对整份原文、附件和预览范围。
 
+## 目录
+
+- [背景](#背景)
+- [安装](#安装)
+- [使用](#使用)
+- [开发检查](#开发检查)、[发行](#发行)与[技术约束](#技术约束)
+- [维护者](#维护者)
+- [如何贡献](#如何贡献)
+- [许可证](#许可证)
+
+## 背景
+
+LazyNote 把 Markdown 文件当作原件：不启动服务也能写笔记，需要找回内容时，再按目录、标签或全文搜索。整理、阅读和公开发布是独立操作；一次 `sync` 不会发布内容。详见[工作流与失败保护](docs/workflow-discussion.md)。
+
+## 安装
+
+使用 [npm 包](https://www.npmjs.com/package/lazynote)或源码都需要 Bun 1.4.2 或更高版本。通过 npm 安装无需开发依赖：
+
+```sh
+npm install -g lazynote
+lazynote -v
+```
+
+从源码安装：
+
+```sh
+git clone https://github.com/surfwei/lazynote.git
+cd lazynote
+bun install --frozen-lockfile
+bun run build
+bun link
+```
+
+mise 安装依赖对应平台的 GitHub Release 资产。原生发行包内含运行时与前端，无需另装 Bun；版本固定方式见[使用指南](docs/usage.md#1-首次安装)。
+
 ## 使用
 
-完整步骤见 **[使用指南](docs/usage.md)**：首次安装、模型配置、记录格式、自动标签、归档位置、网页操作与故障处理。
+在独立的内容目录中开始，不要在源码目录内初始化：
 
-工作流与失败保护契约见 **[工作流讨论记录](docs/workflow-discussion.md)**。
+```sh
+mkdir my-notes
+cd my-notes
+lazynote init
+printf '# 第一篇笔记\n\n今天想记下的事。\n' > notes/第一篇笔记.md
+lazynote web --open
+```
 
-三种安装渠道：源码使用 Bun 1.4.2+，执行 `bun install --frozen-lockfile`、`bun run build`、`bun link`；npm 发行包同样需要 Bun 1.4.2+，但不需要开发依赖；mise 的 GitHub 发行包是包含运行时与前端的原生可执行文件，不需要另装 Bun。内容和 `.env` 默认属于调用时的当前目录；网页只服务安装包自己的构建产物，不暴露源码或内容目录。
+网页只读。要整理网址或生成标签，先按[使用指南](docs/usage.md)配置模型。内容和 `.env` 默认属于工作区，不随软件安装。
 
-从 [npm](https://www.npmjs.com/package/lazynote) 安装：`npm install -g lazynote`，再运行 `lazynote -v` 检查版本；运行仍需 Bun 1.4.2+。GitHub Release 尚未发布，mise 安装仍需真实远程仓库与发行资产；`github:OWNER/lazynote` 中的 owner 和配置版本固定规则见[使用指南](docs/usage.md#1-首次安装)。
+### 命令参考
 
 - `lazynote init [--template]`：补齐目录、入口、分组配置、说明、GitHub Pages 工作流 `.github/workflows/pages.yml` 和笔记黑名单 `config/publish.yml`。可选模板只为缺失的分类文件填入基础分类。保留自定义工作流、排除规则和密钥。初始化不发布，切勿把私人工作区直接推到公开仓库。
 - `lazynote migrate`：先看旧工作区差异，有备份后用 `--apply` 迁移。不会移动已有归档。
@@ -32,6 +73,8 @@
 - `lazynote update`：仅更新当前安装渠道中的 LazyNote 自身，不更新 Bun、mise、npm 或其他工具；源码链接安装需自行更新源码并重新构建。
 
 所有入口清理均先保存成功再移除，无法持久化或安全校验失败时保留原文。新收藏要求 `metadataStatus=saved`、`tagStatus=tagged`，且仅 `article` 还要求 `collectionStatus=saved`；`unknown` 只表示类型不确定，本身不是失败。任一必要阶段失败均不发布新归档或索引记录。
+
+### 网页阅读
 
 本机默认综合首页，笔记、博客与收藏使用 `#/notes`、`#/blogs`、`#/links`。通过全局搜索、目录、主题或时间找回内容。阅读返回恢复列表筛选、滚动与焦点；浏览器刷新重置筛选。公开站点从博客首页开始，使用可直接访问的静态地址。
 
@@ -89,3 +132,15 @@ bun run check
 标签在卡片、表格与阅读页统一为主题链接，当前列表筛选标签高亮。全部标签直接展示、自动换行，不省略、不折叠为 `+N`。
 
 收藏阅读页优先呈现简介与正文，不再重复插入“文章正文”标题；来源文件、重新获取命令和标签维护说明放在文末可展开的“来源与维护信息”，失败状态仍可见。窄屏表格不强行拆开参数名和短代码值，宽代码与表格各自在局部滚动。
+
+## 维护者
+
+[@surfwei](https://github.com/surfwei)
+
+## 如何贡献
+
+在 [Issues](https://github.com/surfwei/lazynote/issues) 报告问题时，请附上 `lazynote -v`、复现命令、预期与实际结果，不要附上 `.env` 或私人笔记。提交代码改动前，运行[开发检查](#开发检查)并验证受影响的命令或网页操作。
+
+## 许可证
+
+仓库未声明 LazyNote 自身的许可证。随项目分发的字体分别遵循 [IBM Plex Sans 许可证](public/IBM-Plex-LICENSE.txt)和 [IBM Plex Mono 许可证](public/IBM-Plex-Mono-LICENSE.txt)；它们不代表项目代码的授权条款。
