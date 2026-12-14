@@ -1,0 +1,81 @@
+import { shallowRef } from 'vue'
+
+/** Keep only completed queries, never record text, and never use the port as identity.
+ * @param {string|null} workspaceId Local identifier, absent when preferences are unavailable.
+ * @returns {{recent:import('vue').ShallowRef<string[]>,error:import('vue').ShallowRef<string>,remember:(query:string)=>void,clear:()=>void}} Browser-local search history.
+ */
+export function useSearchHistory(workspaceId) {
+  /** An unknown workspace must not share a default bucket.
+   * @type {string|null} */
+  const key = workspaceId ? `lazynote:search:${workspaceId}` : null
+  /** A storage failure must not block searching or navigating to a record.
+   * @type {import('vue').ShallowRef<string>} */
+  const error = shallowRef('')
+  /** Newest query first.
+   * @type {import('vue').ShallowRef<string[]>} */
+  const recent = shallowRef(read())
+
+  /** Discard malformed history; never display arbitrary storage values as queries.
+   * @returns {string[]} Previously completed queries for this workspace alone.
+   */
+  function read() {
+    if (!key)
+      return []
+    try {
+      /** Untrusted browser data, including possible values written by previous versions.
+       * @type {unknown} */
+      const saved = JSON.parse(localStorage.getItem(key) || '[]')
+      return Array.isArray(saved) ? saved.filter(term => typeof term === 'string' && term.trim()).slice(0, 8) : []
+    }
+    catch (failure) {
+      if (failure instanceof SyntaxError)
+        return []
+      if (!(failure instanceof DOMException))
+        throw failure
+      error.value = '无法读取搜索历史，请检查浏览器的存储权限。'
+      return []
+    }
+  }
+
+  /** Update storage before reporting success, particularly when deleting private queries.
+   * @param {string[]} terms New history, empty for a deletion.
+   * @returns {void}
+   */
+  function save(terms) {
+    if (!key)
+      return
+    try {
+      if (terms.length)
+        localStorage.setItem(key, JSON.stringify(terms))
+      else
+        localStorage.removeItem(key)
+      recent.value = terms
+      error.value = ''
+    }
+    catch (failure) {
+      if (!(failure instanceof DOMException))
+        throw failure
+      error.value = '无法更新搜索历史，请检查浏览器的存储权限或可用空间。'
+    }
+  }
+
+  /** Deduplicate the final query against the latest saved terms, including other tabs.
+   * @param {string} query One completed search, not each keystroke.
+   * @returns {void}
+   */
+  function remember(query) {
+    /** Preserve the spelling the reader entered.
+     * @type {string} */
+    const term = query.trim()
+    if (key && term)
+      save([term, ...read().filter(previous => previous !== term).slice(0, 7)])
+  }
+
+  /** Remove only this workspace's history.
+   * @returns {void}
+   */
+  function clear() {
+    save([])
+  }
+  return { recent, error, remember, clear }
+}
