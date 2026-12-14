@@ -124,10 +124,10 @@ const vue = {
   },
 }
 
-/** Bundle isolated entry points so Web and published sites cannot import management code.
+/** Bundle isolated entry points so Web cannot import management code.
  * @param {string} directory Standalone frontend output root.
  * @param {string} source Entry module relative to the repository.
- * @returns {Promise<string[]>} Inventory of emitted asset paths for this entry only.
+ * @returns {Promise<void>} Writes the complete application to its own directory.
  */
 async function buildFrontend(directory, source) {
   /** Production browser bundle and its complete emitted asset list.
@@ -184,19 +184,12 @@ async function buildFrontend(directory, source) {
    * @param {import('bun').BuildArtifact} file Emitted stylesheet.
    * @returns {string} Local stylesheet link. */ file => `  <link rel="stylesheet" href="${assetUrl(file.path)}" />`).join('\n')}\n  </head>`)
   await Bun.write(join(directory, 'index.html'), html)
-  return result.outputs.map(/** List installation-owned assets for static publication.
-   * @param {import('bun').BuildArtifact} file Emitted file.
-   * @returns {string} Asset path relative to the frontend build.
-   */ file => assetUrl(file.path).slice(1))
 }
 
 try {
   await mkdir(staging, { recursive: true })
   await cp(join(root, 'public'), staging, { recursive: true })
-  /** Never include the setting bundle in the reader's export manifest.
-   * @type {string[]} */
-  const assets = await buildFrontend(staging, 'src/client/main.js')
-  await Bun.write(join(staging, 'publication-assets.json'), JSON.stringify(assets))
+  await buildFrontend(staging, 'src/client/main.js')
   await buildFrontend(join(staging, 'setting'), 'src/client/settings/main.js')
   await rm(output, { recursive: true, force: true })
   await rename(staging, output)

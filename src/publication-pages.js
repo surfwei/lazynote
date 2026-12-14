@@ -12,6 +12,7 @@ const legacyWorkflowDigests = new Set([
   '40c04c45129bd37ac5bbc7638edcfa526bf208e5f7e957a2e6563cb3b38d2f34',
   'f1d9c9e8db69aef3eb512fd2c182ed3b50e64ee2de26a716bb61d96fe36aac19',
   '69b76652e0952ff23c5adaad182949d1b48c966e2f6e743368396fe6a56cca1c',
+  '85a732f05fa927523e8d51d580520bd2740742e1642f0ebb01e94da6eeed7879',
 ])
 
 /** Assemble a Pages artifact on the runner using only validated public files.
@@ -36,142 +37,59 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          path: publication
-      - uses: actions/checkout@v7
-        with:
-          repository: wei-py/lazynote
-          ref: 0f50eef6e0378611ef24a08b1f664a31ff4c5ef4
-          persist-credentials: false
-          path: renderer
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.2
-      - name: Build LazyNote frontend
-        working-directory: renderer
-        run: |
-          bun install --frozen-lockfile
-          bun run build
       - name: Assemble Pages artifact
-        working-directory: publication
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           from pathlib import Path
+          import hashlib
           import json
-          import re
           import os
-          import shutil
+          import re
           import stat
 
-          files = []
-
-          def require_directory(path):
-              if not stat.S_ISDIR(path.lstat().st_mode):
-                  raise SystemExit(f'Expected real directory: {str(path)!r}')
-
-          def require_file(path, include=True):
+          def regular(path):
               info = path.lstat()
               if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                  raise SystemExit(f'Expected regular, unlinked file: {str(path)!r}')
-              if include:
-                  files.append(path)
+                  raise SystemExit(f'Expected a regular, unlinked file: {path!r}')
+              return path.read_bytes()
 
-          root = Path('.')
-          required = {'workspace.json', '.lazynote-site'}
-          bundle_asset = r'[A-Za-z0-9_-]+-[a-z0-9]+[.](?:js|css|woff2)'
-          raster_asset = r'[a-f0-9]{64}[.](?:png|jpg|gif|webp|avif)'
-          emitted_months = set()
-          for path in root.iterdir():
-              required.discard(path.name)
-              if path.name in {'.git', '.github'}:
-                  continue
-              if path.name in {'workspace.json', '.lazynote-site'}:
-                  require_file(path)
-              elif path.name == 'assets':
-                  require_directory(path)
-                  for child in path.iterdir():
-                      if not re.fullmatch(raster_asset, child.name):
-                          raise SystemExit(f'Unexpected generated path: {str(child)!r}')
-                      require_file(child)
-              elif path.name in {'blogs', 'links'}:
-                  require_directory(path)
-                  for year in path.iterdir():
-                      if not re.fullmatch(r'[0-9]{4}', year.name):
-                          raise SystemExit(f'Unexpected archive year: {str(year)!r}')
-                      require_directory(year)
-                      for month in year.iterdir():
-                          if not re.fullmatch(r'0[1-9]|1[0-2]', month.name):
-                              raise SystemExit(f'Unexpected archive month: {str(month)!r}')
-                          require_directory(month)
-                          for child in month.iterdir():
-                              if child.name == 'index.json':
-                                  continue
-                              if path.name != 'blogs' or child.suffix != '.md':
-                                  raise SystemExit(f'Unexpected archive file: {str(child)!r}')
-                              require_file(child, include=False)
-                          index = month / 'index.json'
-                          require_file(index)
-                          records = json.loads(index.read_text(encoding='utf-8'))
-                          keys = {'kind', 'id', 'title', 'tags'}
-                          kind = 'article' if path.name == 'blogs' else 'link'
-                          keys |= {'date', 'publishedHtml'} if kind == 'article' else {'url'}
-                          if not isinstance(records, list) or not records:
-                              raise SystemExit(f'Expected nonempty public records: {str(index)!r}')
-                          for record in records:
-                              if not isinstance(record, dict) or record.keys() != keys or record['kind'] != kind:
-                                  raise SystemExit(f'Unexpected public fields: {str(index)!r}')
-                              if (not isinstance(record['tags'], list)
-                                      or any(not isinstance(tag, str) for tag in record['tags'])
-                                      or any(not isinstance(record[key], str) for key in keys - {'tags'})):
-                                  raise SystemExit(f'Invalid public record: {str(index)!r}')
-                          emitted_months.add(index.relative_to(root).as_posix())
-              else:
-                  raise SystemExit(f'Unexpected generated path: {str(path)!r}')
-          if required:
-              raise SystemExit(f'Missing generated files: {sorted(required)}')
-
-          workspace = json.loads((root / 'workspace.json').read_text(encoding='utf-8'))
-          if not isinstance(workspace, dict) or workspace.keys() != {'months'}:
-              raise SystemExit('Expected workspace.json to contain only a months list')
-          months = workspace['months']
-          if (not isinstance(months, list) or any(not isinstance(month, str) for month in months)
-                  or len(months) != len(emitted_months) or set(months) != emitted_months):
-              raise SystemExit('workspace.json months must match the emitted month indexes exactly')
+          manifest = json.loads(regular(Path('.lazynote-site')))
+          if manifest.get('version') != 3 or not isinstance(manifest.get('files'), dict):
+              raise SystemExit('Re-export with the current LazyNote version')
+          expected = {path: sha for path, sha in manifest['files'].items() if path.startswith('site/')}
+          if not {'site/index.html', 'site/site.css', 'site/sitemap.xml'} <= expected.keys():
+              raise SystemExit('Missing static site manifest entries')
 
           output = Path(os.environ['RUNNER_TEMP']) / 'lazynote-pages'
           output.mkdir()
-          for source in files:
-              if source.name == '.lazynote-site':
-                  continue
-              target = output / source
-              target.parent.mkdir(parents=True, exist_ok=True)
-              shutil.copyfile(source, target)
+          root = Path('site')
+          allowed = re.compile(
+              r'(?:[\\w-]+/)*index[.]html|sitemap[.]xml|site[.]css|'
+              r'assets/[a-f0-9]{64}[.](?:png|jpg|gif|webp|avif)|'
+              r'fonts/ibm-plex-(?:sans|mono)-latin-(?:400|600)-normal[.]woff2|'
+              r'IBM-Plex(?:-Mono)?-LICENSE[.]txt'
+          )
 
-          frontend = Path('../renderer/dist')
-          bundle = json.loads((frontend / 'publication-assets.json').read_text(encoding='utf-8'))
-          if not isinstance(bundle, list) or not bundle:
-              raise SystemExit('Missing LazyNote frontend assets')
-          (output / 'assets').mkdir(exist_ok=True)
-          for name in bundle:
-              if not isinstance(name, str) or not re.fullmatch('assets/' + bundle_asset, name):
-                  raise SystemExit(f'Unexpected frontend asset: {name!r}')
-              source = frontend / name
-              target = output / name
-              if source.suffix == '.css':
-                  css = re.sub(r'''url\\((["']?)/assets/''', r'url(\\1./', source.read_text(encoding='utf-8'))
-                  target.write_text(css, encoding='utf-8')
-              else:
-                  shutil.copyfile(source, target)
+          def copy_site(directory):
+              if not stat.S_ISDIR(directory.lstat().st_mode):
+                  raise SystemExit(f'Expected a real directory: {directory!r}')
+              for path in directory.iterdir():
+                  if stat.S_ISDIR(path.lstat().st_mode):
+                      copy_site(path)
+                      continue
+                  name = path.relative_to(root).as_posix()
+                  if not allowed.fullmatch(name):
+                      raise SystemExit(f'Unexpected static path: {name!r}')
+                  data = regular(path)
+                  if hashlib.sha256(data).hexdigest() != expected.pop(path.as_posix(), None):
+                      raise SystemExit(f'Unexpected or modified static file: {name!r}')
+                  target = output / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(data)
 
-          shell = (frontend / 'index.html').read_text(encoding='utf-8')
-          shell = re.sub(r'((?:href|src)=")/assets/', r'\\1./assets/', shell)
-          shell = shell.replace('<head>', """<head>
-              <meta name="lazynote-public" content="1">
-              <meta name="referrer" content="no-referrer">
-              <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">""", 1)
-          (output / 'index.html').write_text(shell, encoding='utf-8')
-          (output / 'vendor').mkdir()
-          for name in ('vendor/CARBON-LICENSE', 'LXGW-WenKai-GB-LICENSE.txt'):
-              shutil.copyfile(frontend / name, output / name)
+          copy_site(root)
+          if expected:
+              raise SystemExit('Static site incomplete; re-export before deploying')
           PY
       - uses: actions/upload-pages-artifact@v5
         with:

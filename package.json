@@ -11,6 +11,9 @@
   },
   "files": [
     "src/*.js",
+    "src/publication.css",
+    "src/client/carbon.css",
+    "src/client/fonts/*.woff2",
     "extension/",
     "dist/",
     "README.md",

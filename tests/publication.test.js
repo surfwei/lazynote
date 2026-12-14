@@ -122,12 +122,12 @@ test('allowlisting does not override private archives; only public bookmark fiel
 test('preview diffs full sources without writing; missing and damaged rules retract notes but preserve unrelated files', /** Compare against the previously exported checkout, never a private cache.
  * @returns {Promise<void>} Retractions survive repeated exports.
  */ async () => {
-  await writeFile(join(root, 'notes/read.md'), 'Version one')
+  await writeFile(join(root, 'notes/read.md'), 'NOTE_VERSION_ONE')
   await writeFile(join(root, 'notes/gone.md'), 'RETRACTED')
   await publish()
-  await writeFile(join(root, 'notes/read.md'), 'Version one\n<!-- version two -->')
+  await writeFile(join(root, 'notes/read.md'), 'NOTE_VERSION_ONE\n<!-- NOTE_VERSION_TWO -->')
   await writeFile(join(root, 'notes/gone.md'), '---\nprivate: true\n---\nRETRACTED')
-  await writeFile(join(root, 'notes/new.md'), 'Version three')
+  await writeFile(join(root, 'notes/new.md'), 'NOTE_VERSION_THREE')
   /** Preview must not update any public file or the private index.
    * @type {string} */
   const before = await contents(base)
@@ -143,10 +143,10 @@ test('preview diffs full sources without writing; missing and damaged rules retr
   expect(await contents(checkout)).not.toContain('RETRACTED')
   await rm(join(root, 'config/publish.yml'))
   expect((await publish()).stdout).toContain('config/publish.yml')
-  expect(await contents(checkout)).not.toContain('Version')
+  expect(await contents(checkout)).not.toContain('NOTE_VERSION_')
   await writeFile(join(root, 'config/publish.yml'), 'exclude: [\"../bad\", 42]')
   await publish()
-  expect(await contents(checkout)).not.toContain('Version')
+  expect(await contents(checkout)).not.toContain('NOTE_VERSION_')
   expect(await readFile(join(checkout, 'CNAME'), 'utf8')).toBe('public.example')
 })
 

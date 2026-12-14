@@ -169,7 +169,7 @@ export function createReferences(records) {
  * @param {boolean} silent Whether Markdown is just scanning a surrounding label.
  * @returns {boolean} Whether one complete wiki reference was consumed.
  */
-function wikiLink(state, silent) {
+export function wikiLink(state, silent) {
   if (state.linkLevel || !state.src.startsWith('[[', state.pos))
     return false
   /** Keep aliases within one line and don't swallow another opening bracket.

@@ -3,11 +3,14 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFi
 import { join, posix, relative, resolve, sep } from 'node:path'
 import lockfile from 'proper-lockfile'
 import { publicResourceLink } from './collector.js'
-import { renderPublicContent } from './publication-html.js'
+import { buildSite } from './publication-site.js'
+import { documentRoutes } from './publication-records.js'
+import { readTaxonomy } from './taxonomy.js'
+import { parseSeo } from './seo.js'
 import { ensurePagesWorkflow } from './publication-pages.js'
 import { exclusionMatcher, publicationExclusions, publicationMapping } from './publication-rules.js'
 import { legacyEntries, previousEntries, publicationDiff, sealPublication } from './publication-output.js'
-import { checkPublicReferences, localReference } from './publication-references.js'
+import { checkPublicReferences } from './publication-references.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
 /** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer,category?:string,slug?:string,description?:string,cover?:string}} Article */
@@ -41,7 +44,7 @@ const rasterAsset = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp|avif)$/
 /** The only repository-root paths managed by the export.
  * @type {Set<string>}
  */
-const managedRoot = new Set(['index.html', 'workspace.json', '.lazynote-site', 'assets', 'vendor', 'blogs', 'links', 'notes', 'LXGW-WenKai-GB-LICENSE.txt'])
+const managedRoot = new Set(['site', 'index.html', 'workspace.json', '.lazynote-site', 'assets', 'vendor', 'blogs', 'links', 'notes', 'LXGW-WenKai-GB-LICENSE.txt'])
 /** Optional private metadata at the start of an authored document.
  * @type {RegExp}
  */
@@ -469,27 +472,25 @@ async function previousOutput(destination) {
    * @type {import('node:fs').Dirent[]}
    */
   const entries = await readdir(destination, { withFileTypes: true })
-  /** Old root output, or just the older root shell.
-   * @type {import('node:fs').Dirent[]}
-   */
-  const old = entries.filter(/** The output cannot claim arbitrary repository files.
-   * @param {import('node:fs').Dirent} entry Candidate output.
-   * @returns {boolean} Whether this name could conflict.
-   */ entry => managedRoot.has(entry.name))
-  /** v2 marker for previously generated content.
+  /** Root marker for previously generated content.
    * @type {import('node:fs').Dirent|undefined}
    */
-  const owner = old.find(/** Locate the generator marker only.
+  const owner = entries.find(/** Locate the generator marker only.
    * @param {import('node:fs').Dirent} entry Existing entry.
    * @returns {boolean} Whether this is the marker.
    */ entry => entry.name === '.lazynote-site')
-  /** Verified legacy output, not an arbitrary directory named site.
-   * @type {boolean}
-   */
-  const legacy = await ownedSite(join(destination, 'site'))
   /** Only trust explicitly owned output; old exports predate per-file inventories.
    * @type {string} */
   const ownership = owner?.isFile() ? await readFile(join(destination, owner.name), 'utf8') : ''
+  /** Check legacy sites against their own markers, current ones against the root inventory.
+   * @type {boolean} */
+  const legacy = !ownership.startsWith('{') && await ownedSite(join(destination, 'site'))
+  /** A legacy nested site is checked separately and included in the backup only once.
+   * @type {import('node:fs').Dirent[]} */
+  const old = entries.filter(/** Only manage known roots, never arbitrary checkout files.
+   * @param {import('node:fs').Dirent} entry Candidate output.
+   * @returns {boolean} Whether included in the root inventory.
+   */ entry => managedRoot.has(entry.name) && !(legacy && entry.name === 'site'))
   /** Previous selected items, if this checkout records them.
    * @type {Record<string,string>} */
   let prior = {}
@@ -559,7 +560,12 @@ export async function previewPublication(workspace, checkout) {
   /** Keep private exclusion reasons out of the selected set.
    * @type {string[]} */
   const warnings = []
-  return publicationDiff(await selectPublication(workspace, warnings), previous, warnings).report
+  /** Catch unsafe or ambiguous public addresses and malformed SEO before any export.
+   * @type {Awaited<ReturnType<typeof selectPublication>>} */
+  const selection = await selectPublication(workspace, warnings)
+  documentRoutes(selection)
+  parseSeo(await workspace.read('config/seo.yml'))
+  return publicationDiff(selection, previous, warnings).report
 }
 
 /** Export only explicitly selected content into a separate Git checkout without pushing data.
@@ -609,95 +615,17 @@ export async function publishSite(workspace, checkout) {
     let recover = false
     try {
       await mkdir(next)
-      /** Selected public records grouped under the same archive directories.
-       * @type {Map<string,object[]>}
-       */
-      const months = new Map()
-      /** Append one public record under its original year/month group.
-       * @param {string} path Original archive path, not exported in the data.
-       * @param {object} data Explicit public projection.
-       * @returns {void} Adds the selected entry to its group.
-       */
-      function add(path, data) {
-        /** Monthly browser data path.
-         * @type {string}
-         */
-        const month = `${posix.dirname(path)}/index.json`
-        if (!months.has(month))
-          months.set(month, [])
-        months.get(month).push(data)
-      }
       if (bookmarks.length) {
         await mkdir(join(next, 'links'))
         await writeFile(join(next, 'links/index.json'), `${JSON.stringify(bookmarks)}\n`)
       }
-      /** Rewrite links only to other listed articles and their anchors, never the private filesystem.
-       * @type {Map<string,string>}
-       */
-      const selected = new Map([...articles, ...notes].map(/** Pair each selected source with its public identity.
-       * @param {Article} article Selected article.
-       * @returns {[string,string]} Source and public ID.
-       */ article => [article.path, article.id]))
-      if (selection.assets.size)
-        await mkdir(join(next, 'assets'))
-      for (/** Write the reviewed bytes under the public content-addressed path.
-       * @type {Asset} */ const asset of selection.assets.values())
-        await writeFile(join(next, asset.path), asset.bytes)
-      for (/** One complete article.
-       * @type {Article}
-       */ const article of articles) {
-        /** Self-contained HTML with explicitly checked destinations.
-         * @type {string}
-         */
-        const publishedHtml = await renderPublicContent(article.body, {
-          /** Resolve internal or public external links without fetching them.
-           * @param {string} href Markdown link target.
-           * @returns {string|null} Rewritten navigation target.
-           */
-          link(href) {
-            if (!href || href.startsWith('#') || /^mailto:/i.test(href))
-              return null
-            if (/^https?:\/\//i.test(href)) {
-              try { return publicResourceLink(href) }
-              catch { return null }
-            }
-            /** Local references are allowed only when explicitly published as articles.
-             * @type {ReturnType<typeof localReference>}
-             */
-            const ref = localReference(article.path, href)
-            /** Stable article URL relative to this page.
-             * @type {string|undefined}
-             */
-            const id = selected.get(ref) ?? selected.get(`${ref}.md`)
-            return id ? `#/record/${id}` : selection.assets.get(ref)?.path ?? null
-          },
-          /** Include only referenced local raster assets; do not fetch remote images.
-           * @param {string} href Markdown image destination.
-           * @returns {Promise<string|null>} Published image URL or omitted reference.
-           */
-          async image(href) {
-            /** Local reference after path normalization.
-             * @type {ReturnType<typeof localReference>}
-             */
-            const ref = !href || /^(?:https?:\/\/|#|mailto:)/i.test(href) ? null : localReference(article.path, href)
-            return selection.assets.get(ref)?.path ?? null
-          },
-        })
-        add(article.path, { kind: 'article', id: article.id, title: article.title, date: article.date, tags: article.tags, publishedHtml })
-      }
-      for (/** Monthly public data file and its selected records.
-       * @type {[string,object[]]}
-       */ const [path, records] of months) {
-        await mkdir(join(next, posix.dirname(path)), { recursive: true })
-        await writeFile(join(next, path), `${JSON.stringify(records)}\n`)
-      }
-      for (/** Selected blog archive beside its monthly index.
+      for (/** Complete review originals stay outside the deployable directory.
        * @type {Article}
        */ const { path, original } of [...articles, ...notes]) {
         await mkdir(join(next, posix.dirname(path)), { recursive: true })
         await writeFile(join(next, path), original, { flag: 'wx' })
       }
-      await writeFile(join(next, 'workspace.json'), `${JSON.stringify({ months: [...months.keys()] })}\n`)
+      await buildSite(join(next, 'site'), selection, await readTaxonomy(workspace), parseSeo(await workspace.read('config/seo.yml')))
       await sealPublication(next, entries)
       await ensurePagesWorkflow(destination)
       await mkdir(backup)

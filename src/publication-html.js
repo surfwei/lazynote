@@ -1,6 +1,8 @@
 import MarkdownIt from 'markdown-it'
 
-/** @typedef {{link: (href: string) => string|null, image: (href: string) => Promise<string|null>}} PublicationTargets */
+import { wikiLink } from './references.js'
+
+/** @typedef {{link: (href:string, syntax:'markdown'|'wiki') => string|null, image:(href:string)=>string|null}} PublicationTargets */
 
 /** Parse only Markdown, never executable source HTML.
  * @type {InstanceType<typeof MarkdownIt>}
@@ -10,6 +12,7 @@ const parser = new MarkdownIt({ html: false })
 parser.validateLink = acceptSourceDestination
 parser.block.ruler.before('html_block', 'private_comment', skipBlockComment, { alt: ['paragraph', 'reference', 'blockquote'] })
 parser.inline.ruler.before('html_inline', 'private_comment', skipInlineComment)
+parser.inline.ruler.before('link', 'wiki_link', wikiLink)
 parser.renderer.rules.table_open = openTable
 parser.renderer.rules.table_close = closeTable
 parser.renderer.rules.fence = renderCode
@@ -134,7 +137,7 @@ function closeTable() {
  * @returns {string} Inert code markup.
  */
 function renderCode(tokens, index) {
-  return `<pre tabindex="0"><code>${parser.utils.escapeHtml(tokens[index].content)}</code></pre>\n`
+  return `<pre tabindex="0" role="region" aria-label="代码"><code>${parser.utils.escapeHtml(tokens[index].content)}</code></pre>\n`
 }
 
 /** Accept generated local targets, never a scheme, protocol-relative URL or browser-normalized backslash.
@@ -205,9 +208,9 @@ function suppressLink(tokens, start, destination) {
 /** Apply public URL policy to parsed tokens, including reference destinations and nested inline tokens.
  * @param {import('markdown-it').Token[]} tokens Current token stream.
  * @param {PublicationTargets} targets Resolvers restricted to the public export.
- * @returns {Promise<void>} Resolves once no unreviewed destination can reach the renderer.
+ * @returns {void} No unreviewed destination can reach the renderer.
  */
-async function rewriteTokens(tokens, targets) {
+function rewriteTokens(tokens, targets) {
   /** The stream may shrink when a rejected link used its raw destination as its label.
    * @type {number}
    */
@@ -218,16 +221,16 @@ async function rewriteTokens(tokens, targets) {
      */
     const token = tokens[index]
     if (token.children)
-      await rewriteTokens(token.children, targets)
+      rewriteTokens(token.children, targets)
     if (token.type === 'link_open') {
       /** Markdown-it uses string attributes for link destinations.
        * @type {string}
        */
-      const source = String(token.attrGet('href') ?? '')
+      const source = token.meta?.wiki ?? String(token.attrGet('href') ?? '')
       /** Only the resolver maps input routes to output routes.
        * @type {string|null}
        */
-      const href = targets.link(source)
+      const href = targets.link(source, token.meta?.wiki ? 'wiki' : 'markdown')
       if (href !== null && (isLocalTarget(href) || isExternalLink(href)))
         token.attrSet('href', href)
       else
@@ -240,7 +243,7 @@ async function rewriteTokens(tokens, targets) {
       /** The resolver copies only approved attachments and returns their local URL.
        * @type {string|null}
        */
-      const src = await targets.image(source)
+      const src = targets.image(source)
       if (src !== null && isLocalTarget(src)) {
         token.attrSet('src', src)
         token.attrSet('decoding', 'async')
@@ -270,13 +273,13 @@ async function rewriteTokens(tokens, targets) {
 /** Render checked public Markdown as a fragment for the shared reader.
  * @param {string} markdown Selected article body without archive metadata.
  * @param {PublicationTargets} targets Link and attachment policy for this article.
- * @returns {Promise<string>} Public HTML fragment.
+ * @returns {string} Public HTML fragment.
  */
-export async function renderPublicContent(markdown, targets) {
+export function renderPublicContent(markdown, targets) {
   /** Resolve reference definitions into the same tokens as inline links.
    * @type {import('markdown-it').Token[]}
    */
   const tokens = parser.parse(markdown, {})
-  await rewriteTokens(tokens, targets)
+  rewriteTokens(tokens, targets)
   return parser.renderer.render(tokens, parser.options)
 }
