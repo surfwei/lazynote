@@ -16,6 +16,7 @@ const usage = `用法：lazynote <命令>
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
   link --refresh 文件  为指定已收藏文章重新获取正文，不调用 AI
   tag 文件      为指定笔记、草稿或已归档文章生成标签，不归档
+  tag --drafts|--missing|--outdated [--apply]  预览草稿、缺失或过期标签；确认后加 --apply 执行
   blog 文件 [--tag]  归档草稿或复制笔记；仅 --tag 先打标签，成功后才移走草稿
   archive       仅刷新已归档文章的本地正文和标签
   taxonomy      查看主分类、规范标签、别名与转正门槛
@@ -197,6 +198,27 @@ async function main() {
     if (report.failed) {
       console.error('请检查 links.md 中的待收藏网址，排除原因后运行 lazynote link 重试。')
       process.exitCode = 1
+    }
+    return
+  }
+  if (command === 'tag' && (file === '--drafts' || file === '--missing' || file === '--outdated')) {
+    /** Only a single trailing confirmation flag may send a batch.
+     * @type {boolean} */
+    const apply = process.argv[4] === '--apply'
+    if (process.argv.length !== (apply ? 5 : 4))
+      throw new Error(usage)
+    /** Batch work never loads a collector or reads URLs from documents.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./batch-tag.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { batchTag }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./batch-tag.js'),
+    ])
+    /** A preview has no provider and returns no execution report.
+     * @type {import('./shared.js').OperationReport|null} */
+    const report = await batchTag(new Workspace(workspaceRoot(), apply ? await tagServices('tag') : {}), file, apply)
+    if (report) {
+      printReport('批量打标签', report)
+      if (report.failed)
+        process.exitCode = 1
     }
     return
   }

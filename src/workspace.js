@@ -209,6 +209,22 @@ function resourceTagText(record) {
   ].filter(Boolean).join('\n\n')
 }
 
+/** Exclude a leading YAML block, including an original header inside an archived blog.
+ * @param {string} content Selected classifier material.
+ * @returns {string} Prose eligible for the model.
+ */
+function tagProse(content) {
+  return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+}
+
+/** Preview only files with enough material for the single-file classifier.
+ * @param {import('./shared.js').NoteRecord} record Live document or bookmark.
+ * @returns {boolean} Whether a request could include nonblank prose.
+ */
+export function hasTagText(record) {
+  return Boolean(tagProse(record.kind === 'link' ? resourceTagText(record) : record.content).trim())
+}
+
 /** Check URL identity without letting unrelated invalid inbox entries prevent a capture.
  * @param {string|null|undefined} value Pending or indexed address.
  * @param {string} url Normalized target URL.
@@ -1805,9 +1821,9 @@ export class Workspace {
     /** Only a human or collected title is evidence, never a fallback path or URL.
      * @type {string} */
     const title = record.kind === 'link' ? record.collectedTitle ?? '' : typeof metadata.title === 'string' ? metadata.title : ''
-    /** Ignore leading YAML even when the article was archived with its original header inside the body.
+    /** Only the prose reviewed for classification may be sent.
      * @type {string} */
-    const prose = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+    const prose = tagProse(content)
     if (!prose.trim())
       throw new WorkspaceError('请先补充正文或公开简介，再运行 tag')
     /** The model sees no path, previous terms, identity, or custom metadata.
@@ -1906,9 +1922,11 @@ export class Workspace {
 
   /** Classify exactly one authored file; never crawl its embedded URLs or write archives.
    * @param {string} file Relative source path or unique Markdown basename.
+   * @param {{id:string,revision:string}} [expected] Approved identity and exact bytes for a queued batch item.
    * @returns {Promise<import('./shared.js').OperationReport>} Single-file result.
+   * @throws {WorkspaceError} The file cannot be selected or changed since its batch preview.
    */
-  async tag(file) {
+  async tag(file, expected) {
     /** Resolve and reject invalid requests without creating private storage or holding a lock during scans.
      * @type {import('./shared.js').State} */
     const initial = await this.state()
@@ -1934,6 +1952,8 @@ export class Workspace {
           : owner.kind === 'link'
             ? this.bookmarkMaterial(owner, selected.raw, taxonomy)
             : this.articleMaterial(owner, selected.raw, taxonomy)
+        if (expected && (selected.id !== expected.id || record.revision !== expected.revision))
+          throw new WorkspaceError('预览后来源发生变化，未发送，请核对文件后重试', 409)
         if (record.categoryLocked && record.tagsLocked) {
           report.skipped++
           return report
