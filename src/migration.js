@@ -3,6 +3,7 @@ import { link, lstat, mkdir, readdir, unlink } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { parse as parseEnv } from 'dotenv'
 import { parse, stringify } from 'yaml'
+import { readTaxonomy, taxonomyIndex, termKey } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
 import { relocateReferences } from './workflow.js'
 import { sourceMarker } from './workspace.js'
@@ -10,6 +11,7 @@ import { sourceMarker } from './workspace.js'
 /** @typedef {import('./workspace.js').Workspace} Workspace */
 /** @typedef {import('./shared.js').StoredRecord} RecordEntry */
 /** @typedef {{source:string,raw:string,id:string}} Original */
+/** @typedef {{spellings:Map<string,string>,disabled:Set<string>,dictionary:Map<string,import('./taxonomy.js').Term>}} TagReview */
 
 /** Only this existing file can change in place. All other destinations must be new.
  * @type {string} */
@@ -24,13 +26,13 @@ const reserved = new Set([
 
 /** Diagnose, but never rewrite or merge, user spellings and poorly formed tags.
  * @param {string[]} lines User-facing report.
- * @param {Map<string,string>} spellings First spelling per comparable term across records.
+ * @param {TagReview} review Existing vocabulary and first spelling of each term.
  * @param {string} path Article or bookmark location.
  * @param {string|null} raw Live Markdown, if present.
  * @param {string[]} [indexed] Tags retained only by the old index.
  * @returns {void} Appends evidence without mutating metadata.
  */
-function diagnose(lines, spellings, path, raw, indexed = []) {
+function diagnose(lines, review, path, raw, indexed = []) {
   /** Markdown headers take precedence over cached tags.
    * @type {string|undefined} */
   const header = raw?.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1]
@@ -61,16 +63,23 @@ function diagnose(lines, spellings, path, raw, indexed = []) {
     }
     /** Suggest spelling variants, without changing the vocabulary.
      * @type {string} */
-    const key = tag.normalize('NFKC').trim().toLowerCase()
+    const key = termKey(tag)
+    /** Declared aliases inform the preview but are not written to the Markdown.
+     * @type {string|undefined} */
+    const canonical = review.dictionary.get(key)?.name
+    if (canonical && canonical !== tag)
+      lines.push(`历史标签：${path} 已有别名 ${tag} → ${canonical}，未改原文`)
+    if (review.disabled.has(key))
+      lines.push(`历史标签：${path} 使用禁用词 ${tag}`)
     /** The first spelling is evidence, not a chosen canonical name.
      * @type {string|undefined} */
-    const first = spellings.get(key)
+    const first = review.spellings.get(key)
     if (seen.has(key) || (first && first !== tag))
       lines.push(`历史标签：${path} 疑似重复 ${first} / ${tag}`)
     if (tag !== tag.trim() || [...tag].length > 24 || /^(个人记录|笔记|教程)$/.test(key))
       lines.push(`历史标签：${path} 请检查低质量词 ${tag}`)
     if (!first)
-      spellings.set(key, tag)
+      review.spellings.set(key, tag)
     seen.add(key)
   }
 }
@@ -215,13 +224,20 @@ export async function migrate(workspace, apply = false) {
       conflicts.push(`目录冲突：${path}`)
     }
   }
+  /** Read-only lookup; migration never promotes or normalizes terms.
+   * @type {import('./taxonomy.js').Taxonomy} */
+  const taxonomy = await readTaxonomy(workspace)
   /** Track spelling variants across old drafts and archives.
-   * @type {Map<string,string>} */
-  const spellings = new Map()
+   * @type {TagReview} */
+  const review = {
+    spellings: new Map(),
+    dictionary: taxonomyIndex(taxonomy).tags,
+    disabled: new Set(taxonomy.disabled.map(termKey)),
+  }
   for (/** Only owned archives supply historical terms; never move or refresh them.
    * @type {import('./shared.js').StoredRecord} */ const record of Object.values(state.records)) {
     if (record.archivePath && ['article', 'link'].includes(record.kind))
-      diagnose(lines, spellings, record.archivePath, await workspace.read(record.archivePath), record.tags)
+      diagnose(lines, review, record.archivePath, await workspace.read(record.archivePath), record.tags)
     else if (record.kind === 'article' && !record.archivePath)
       owners.set(record.source, record)
   }
@@ -247,7 +263,7 @@ export async function migrate(workspace, apply = false) {
      * @type {string} */
     const destination = `drafts/${name}`
     lines.push(`草稿：${name} → ${destination}`)
-    diagnose(lines, spellings, name, raw, owners.get(name)?.tags)
+    diagnose(lines, review, name, raw, owners.get(name)?.tags)
     try {
       if (owners.has(destination) || await inspect(workspace, destination)) {
         conflicts.push(`目标冲突：${destination}，请先核对双方并改名`)
@@ -266,7 +282,7 @@ export async function migrate(workspace, apply = false) {
       const moved = relocateReferences(raw, '../')
       originals.push({ source: name, raw, id })
       additions.set(destination, moved)
-      state.records[id] = workspace.record(state, id, 'article', destination, moved)
+      state.records[id] = workspace.record(state, id, 'article', destination, moved, undefined, taxonomy)
     }
     catch (error) {
       conflicts.push(`迁移冲突：${name} → ${destination}：${error.message}`)

@@ -110,11 +110,15 @@ test('应用迁移保留首次日期、身份、历史和可恢复副本，重�
     await writeFile(join(root, '未打标签.md'), '# 继续写')
     await writeFile(join(root, 'links.md'), 'https://example.org/pending\n')
     await writeFile(join(root, '.env'), env)
-    await writeFile(join(root, 'config/taxonomy.yml'), 'tags: [] # 保留\n')
+    /** Existing aliases and disabled words must be reported, never applied to source.
+     * @type {string} */
+    const taxonomy = 'tags: [{name: Vue.js, slug: vue-js, aliases: [Vue]}]\ndisabled: [教程] # 保留\n'
+    await writeFile(join(root, 'config/taxonomy.yml'), taxonomy)
     /** The recovery directory must be discoverable without reading a private log.
      * @type {string} */
     const report = await migrate(root, '--apply')
-    expect(report).toMatch(/历史标签.*旧文.md.*教程/)
+    expect(report).toMatch(/历史标签.*旧文.md.*禁用.*教程/)
+    expect(report).toMatch(/历史标签.*草稿.md.*别名.*Vue.*Vue\.js/)
     expect(report).not.toContain('private-key')
     /** Backup path is printed relative to the workspace.
      * @type {string|undefined} */
@@ -129,14 +133,14 @@ test('应用迁移保留首次日期、身份、历史和可恢复副本，重�
     await expect(readFile(join(root, '草稿.md'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(root, archivePath), 'utf8')).toBe(archive)
     expect(await readFile(join(root, '.env'), 'utf8')).toBe(env)
-    expect(await readFile(join(root, 'config/taxonomy.yml'), 'utf8')).toBe('tags: [] # 保留\n')
+    expect(await readFile(join(root, 'config/taxonomy.yml'), 'utf8')).toBe(taxonomy)
     expect(parse(await readFile(join(root, 'config/settings.yml'), 'utf8')).timeZone).toBe('Asia/Shanghai')
     expect(parse(await readFile(join(root, 'config/models.yml'), 'utf8'))).toEqual({
       default: 'openai', models: [{ id: 'openai', name: 'OpenAI', apiKeyEnv: 'OPENAI_API_KEY', model: 'sample', baseURL: 'https://example.org/v1' }],
     })
     expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('https://example.org/pending\n')
     expect((await new Workspace(root).snapshot()).records).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id, source: 'drafts/草稿.md', createdAt: '2019-09-01T00:00:00Z', tags: ['Vue', 'vue'] }),
+      expect.objectContaining({ id, source: 'drafts/草稿.md', createdAt: '2019-09-01T00:00:00Z', tags: ['Vue.js'] }),
       expect.objectContaining({ id: blog, archivePath, date: '2020-02-29', archivedAt: '2020-02-29T12:00:00Z' }),
     ]))
     expect(await migrate(root, '--apply')).toContain('无需迁移')
