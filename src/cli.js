@@ -234,7 +234,6 @@ async function main() {
     /** Read-only comparison never installs files or a workflow.
      * @type {boolean} */
     const preview = process.argv[4] === '--preview'
-    console.log('请审查笔记和博客的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
     /** Only the approved set and its diff are listed, never source bytes.
      * @type {Awaited<ReturnType<typeof previewPublication>>} */
     const result = await (preview ? previewPublication : publishSite)(workspace, file)

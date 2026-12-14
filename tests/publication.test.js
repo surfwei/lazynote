@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Workspace } from '../src/workspace.js'
+import { previewPublication } from '../src/publication.js'
 
 /** Disposable workspace and independent publication checkout.
  * @type {string} */
@@ -115,7 +116,7 @@ test('allowlisting does not override private archives; only public bookmark fiel
   const result = await contents(checkout)
   expect(result).toContain('https://example.com/book')
   expect(result).toContain('Entry 4')
-  expect(result).not.toMatch(/FORBIDDEN|Entry [2356]/)
+  expect(result).not.toMatch(/FORBIDDEN|Entry [2356]|aabbccdd-1111-2222-3333-000000000004/)
 })
 
 test('preview diffs full sources without writing; missing and damaged rules retract notes but preserve unrelated files', /** Compare against the previously exported checkout, never a private cache.
@@ -202,7 +203,51 @@ test('public links and raster attachments are closed over the selected notes; ex
   await mkdir(join(root, 'notes/vault'))
   await writeFile(join(root, 'notes/vault/target.md'), '---\nprivate: true\n---\nFORBIDDEN')
   await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('notes/guide.md') })
-  await writeFile(join(root, 'notes/guide.md'), '[unambiguous](target.md)')
+  await writeFile(join(root, 'notes/guide.md'), '[unambiguous](target) [[./target|same folder]]')
   await publish()
   expect(await contents(checkout)).not.toMatch(/IMAGE_ONE|IMAGE_TWO|FORBIDDEN|COVER/)
+})
+
+test('existing public-checkout users can review withdrawals from their older export before replacement', /** Legacy metadata predates the per-file review inventory.
+ * @returns {Promise<void>} Previously selected paths and URLs are visible and retractable.
+ */ async () => {
+  await writeFile(join(checkout, '.lazynote-site'), 'LazyNote publication v2\n')
+  await mkdir(join(checkout, 'blogs/2024/02'), { recursive: true })
+  await mkdir(join(checkout, 'links/2024/02'), { recursive: true })
+  await writeFile(join(checkout, 'blogs/2024/02/former.md'), 'RETRACTED')
+  await writeFile(join(checkout, 'blogs/2024/02/index.json'), '[{\"kind\":\"article\",\"title\":\"Former\"}]')
+  await writeFile(join(checkout, 'links/2024/02/index.json'), '[{\"kind\":\"link\",\"title\":\"Old\",\"url\":\"https://example.com/old\",\"tags\":[]}]')
+  /** No previous version's path should disappear silently from the review.
+   * @type {{stdout:string}} */
+  const { stdout } = await publish('--preview')
+  expect(stdout).toMatch(/撤下.*blogs\/2024\/02\/former.md/)
+  expect(stdout).toMatch(/撤下.*https:\/\/example.com\/old/)
+  await publish()
+  expect(await contents(checkout)).not.toMatch(/RETRACTED|example.com\/old/)
+})
+
+test('settings can preview exactly the command scope without a checkout or a writable workspace', /** A no-checkout preview must not create a checkout, touch the index or execute a workflow.
+ * @returns {Promise<void>} The settings consumer can review both scope and source risks.
+ */ async () => {
+  await writeFile(join(root, 'notes/new.md'), '# Latest')
+  await writeFile(join(root, 'notes/old.md'), '---\nprivate: true\n---\nFORBIDDEN')
+  /** Independently inspect all files before the read-only operation.
+   * @type {string} */
+  const before = await contents(base)
+  /** Public settings contract with no external path.
+   * @type {Awaited<ReturnType<typeof previewPublication>>} */
+  const preview = await previewPublication(new Workspace(root))
+  expect(preview.selected).toEqual(['notes/new.md'])
+  expect(preview.warnings.join('\n')).toMatch(/整份原文.*元数据.*注释.*附件/)
+  expect(await contents(base)).toBe(before)
+  expect((await publish('--preview')).stdout).toContain('新增：notes/new.md')
+})
+
+test('invalid UTF-8 in an exclusion path cannot silently make a matching note public', /** Decoding corruption must not become a different, valid glob.
+ * @returns {Promise<void>} Only a valid empty list opts in every eligible note.
+ */ async () => {
+  await writeFile(join(root, 'notes/secret.md'), 'FORBIDDEN')
+  await writeFile(join(root, 'config/publish.yml'), Buffer.concat([Buffer.from('exclude: [sec'), Buffer.from([0xff]), Buffer.from('ret.md]')]))
+  await publish()
+  expect(await contents(checkout)).not.toContain('FORBIDDEN')
 })

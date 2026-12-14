@@ -43,6 +43,36 @@ async function fingerprint(root, children, files, prefix = '') {
   }
 }
 
+/** Reconstruct scope for an already shape-checked v2 export, before source fingerprints existed.
+ * @param {string} root Verified checkout.
+ * @param {import('node:fs').Dirent[]} children Existing managed roots.
+ * @returns {Promise<Record<string,string>>} Previous raw blog files and public bookmark projections.
+ */
+export async function legacyEntries(root, children) {
+  /** Read only verified directories; never follow a path from a JSON index.
+   * @type {Record<string,string>} */
+  const result = Object.create(null)
+  for (/** v2 already validated the year/month layout and ruled out symlinks.
+   * @type {import('node:fs').Dirent} */ const child of children) {
+    if (!['blogs', 'links'].includes(child.name))
+      continue
+    /** Known archive subtree.
+     * @type {string} */
+    const directory = join(root, child.name)
+    for (/** Directory, monthly index or archived Markdown.
+     * @type {string} */ const path of await readdir(directory, { recursive: true })) {
+      if (child.name === 'blogs' && path.endsWith('.md'))
+        result[`blogs/${path.replaceAll('\\', '/')}`] = digest(await readFile(join(directory, path)))
+      else if (child.name === 'links' && path.endsWith('index.json')) {
+        for (/** Use exactly the fields in today's public summary.
+         * @type {import('./publication.js').Bookmark} */ const item of JSON.parse(await readFile(join(directory, path), 'utf8')))
+          result[item.url] = digest(JSON.stringify([item.title, item.tags, item.url]))
+      }
+    }
+  }
+  return result
+}
+
 /** Match every file about to be removed with the previous successful export.
  * @param {string} root Independent checkout.
  * @param {import('node:fs').Dirent[]} children Only managed roots, including the ownership marker.
@@ -70,9 +100,10 @@ export async function previousEntries(root, children, marker) {
 /** Show exactly what leaves the workspace, using only approved bookmark fields as identifiers.
  * @param {Selection} selection Validated public records.
  * @param {Record<string,string>} previous Digest per previously selected item.
+ * @param {string[]} warnings Local notices for operator review only.
  * @returns {{entries:Record<string,string>,report:{articles:number,notes:number,bookmarks:number,selected:string[],added:string[],changed:string[],removed:string[],warnings:string[]}}} Local report plus safe manifest entries.
  */
-export function publicationDiff(selection, previous) {
+export function publicationDiff(selection, previous, warnings) {
   /** Public paths and bookmark URLs only; no private source path or omission reason is persisted.
    * @type {Record<string,string>} */
   const entries = Object.create(null)
@@ -105,7 +136,7 @@ export function publicationDiff(selection, previous) {
   }
   return { entries, report: {
     articles: selection.articles.length, notes: selection.notes.length, bookmarks: selection.bookmarks.length,
-    selected, added, changed, removed, warnings: selection.warnings,
+    selected, added, changed, removed, warnings,
   } }
 }
 

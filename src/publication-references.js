@@ -1,6 +1,7 @@
 import { posix } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import { publicResourceLink } from './collector.js'
+import { createReferences } from './references.js'
 
 /** @typedef {import('./publication.js').Article} Article */
 /** @typedef {import('./publication.js').Bookmark} Bookmark */
@@ -42,36 +43,6 @@ function checkTokens(tokens, check) {
   }
 }
 
-/** Include private candidates in ambiguity checks only; a same-name public article is not permission.
- * @param {Article[]} documents Selected articles and notes.
- * @param {NoteRecord[]} records Live local records, including unselected drafts and archives.
- * @returns {Map<string,string|null>} Unique local path or an ambiguous target.
- */
-function wikiNames(documents, records) {
-  /** Qualified names and unqualified titles share one disambiguation table.
-   * @type {Map<string,string|null>} */
-  const names = new Map()
-  /** Add each path once, even when the title is also the filename.
-   * @param {string} path Actual document path.
-   * @param {string} title Human-readable title or alias.
-   * @returns {void} Conflicting paths remain ambiguous.
-   */
-  function index(path, title) {
-    for (/** A WikiLink may use a qualified name, filename, stem or explicit title.
-     * @type {string} */ const name of [path, path.replace(/\.md$/i, ''), posix.basename(path), posix.basename(path).replace(/\.md$/i, ''), title]) {
-      if (name)
-        names.set(name, names.has(name) && names.get(name) !== path ? null : path)
-    }
-  }
-  for (/** Consult current names, never copying a private record into a public artifact.
-   * @type {NoteRecord} */ const item of records)
-    index(item.archivePath || item.source, item.title)
-  for (/** Also include selected archives not yet synchronized into the local index.
-   * @type {Article} */ const item of documents)
-    index(item.path, item.title)
-  return names
-}
-
 /** Validate every exported byte stream before rendering or opening the checkout for writes.
  * @param {Article[]} documents Authorized full sources.
  * @param {Bookmark[]} bookmarks Authorized bookmark summaries only.
@@ -88,9 +59,18 @@ export function checkPublicReferences(documents, bookmarks, records) {
   for (/** A link to a bookmark's private archive path is not a link to its public URL.
    * @type {Article} */ const item of documents)
     selected.add(item.path)
-  /** Lazy because most workspaces have no WikiLinks.
-   * @type {Map<string,string|null>|undefined} */
-  let names
+  /** Resolve against private names too, so a public homonym cannot mask a private target.
+   * @type {Map<string,import('./references.js').DocumentRecord>} */
+  const candidates = new Map()
+  for (/** Never use archived provenance as a document path.
+   * @type {NoteRecord} */ const record of records)
+    candidates.set(record.archivePath || record.source, record)
+  for (/** Include allowlisted archives even before the first index sync.
+   * @type {Article} */ const item of documents)
+    candidates.set(item.path, { id: item.id, source: item.path, title: item.title, content: item.body })
+  /** This index checks visibility only; it never becomes the public backlink graph.
+   * @type {ReturnType<typeof createReferences>} */
+  const references = createReferences([...candidates.values()])
   /** Evaluate the original, not just the fragment that will reach an HTML renderer.
    * @param {string} path Source owning this text.
    * @param {string} text Complete exported text, including metadata and comments.
@@ -112,7 +92,24 @@ export function checkPublicReferences(documents, bookmarks, records) {
       /** Resolve exactly one selected target, never a fallback filesystem lookup.
        * @type {string} */
       const target = localReference(path, href)
-      if (!selected.has(target) && !needed.has(target))
+      if (!needed.has(target) && !selected.has(target))
+        checkTarget(href, 'markdown')
+    }
+    /** Resolve using the reader's grammar, then require an approved full source.
+     * @param {string} target Authored wiki name or Markdown link.
+     * @param {'wiki'|'markdown'} syntax Resolution rules.
+     * @returns {void} Ambiguity, missing files and private targets are all blocking.
+     */
+    function checkTarget(target, syntax) {
+      /** A bookmark summary has no public local path.
+       * @type {import('./references.js').DocumentRecord|undefined} */
+      const origin = candidates.get(path)
+      if (!origin)
+        throw new Error('收藏摘要不能公开内部引用')
+      /** Reuse extensionless paths, title aliases and ambiguity rules.
+       * @type {import('./references.js').Resolution} */
+      const match = references.resolve(origin, target, syntax)
+      if (match.status !== 'resolved' || !selected.has(match.record.archivePath || match.record.source))
         throw new Error('仅允许指向已公开的来源')
     }
     try {
@@ -139,12 +136,11 @@ export function checkPublicReferences(documents, bookmarks, records) {
       checkTokens(parser.parse(text, {}), check)
       for (/** Include aliases, comments, code examples and metadata containing WikiLinks.
        * @type {RegExpExecArray} */ const [, target] of text.matchAll(/\[\[([^\]\r\n]+)\]\]/g)) {
-        names ??= wikiNames(documents, records)
         /** Only a unique, visible target is safe in raw source.
          * @type {string} */
         const key = target.split(/[|#]/, 1)[0].trim()
-        if (key && !selected.has(names.get(key)))
-          throw new Error('双链未公开、缺失或重名')
+        if (key)
+          checkTarget(key, 'wiki')
       }
       for (/** Even unused reference definitions and HTML attributes remain in the original file.
        * @type {RegExpExecArray} */ const match of text.matchAll(/(?:\]\(\s*|^\s*\[[^\]\n]+\]:\s*|\b(?:src|href)\s*=\s*["']?)(?:<([^>\n]+)>|([^\s)"'<>]+))/gim))
@@ -171,6 +167,6 @@ export function checkPublicReferences(documents, bookmarks, records) {
     inspect(document.path, document.original.toString('utf8'), document)
   for (/** Never inspect captured text or use it to authorize attachments.
    * @type {Bookmark} */ const item of bookmarks)
-    inspect(item.path, [item.title, ...item.tags].join('\n'))
+    inspect('publish.txt 收藏标题或标签', [item.title, ...item.tags].join('\n'))
   return needed
 }
