@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import dayjs from 'dayjs'
 import timezone from 'dayjs/plugin/timezone.js'
@@ -7,11 +7,17 @@ import utc from 'dayjs/plugin/utc.js'
 import lockfile from 'proper-lockfile'
 import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
+import { isWorkspaceRoot } from './config.js'
+import { documentId, documentPaths, isLocalDocument, reconcileDocuments, sourceMarker } from './documents.js'
+import { frontMatter, startsFrontMatter } from './front-matter.js'
 import { readModelConfig } from './models.js'
 import { parseSettings } from './settings.js'
 import { readTaxonomy, taxonomyFields, taxonomyIndex, termKey } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
 import { normalizeLink, relocateReferences } from './workflow.js'
+import { hash, isMissing, WorkspaceError } from './workspace-files.js'
+
+export { WorkspaceError }
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -19,14 +25,6 @@ dayjs.extend(timezone)
 /** Identity comment pattern used to recover stable record UUIDs from source Markdown.
  * @type {RegExp} */
 const markerPattern = /<!-- lazynote:([a-f0-9-]{36}) -->/
-/** Compute exact source revision and history digests.
- * @type {(text: string) => string}
- * @param {string} text Unmodified UTF-8 source text.
- * @returns {string} Lowercase hexadecimal SHA-256 digest.
- */
-function hash(text) {
-  return createHash('sha256').update(text).digest('hex')
-}
 /** Extract a safe message from a stage failure.
  * @type {(error: unknown) => string}
  * @param {unknown} error Collection, classification, or persistence failure.
@@ -37,28 +35,6 @@ function message(error) {
     ? error.message
     : '操作失败'
 }
-/** Distinguish missing files from other filesystem failures.
- * @type {(error: unknown) => boolean}
- * @param {unknown} error Filesystem failure to inspect.
- * @returns {boolean} Whether the failure reports ENOENT.
- */
-function isMissing(error) {
-  return (/** @type {NodeJS.ErrnoException} */ (error)).code === 'ENOENT'
-}
-
-export class WorkspaceError extends Error {
-  /** Attach an HTTP-safe status to a workspace failure.
- * @param {string} message User-facing workspace failure message.
- * @param {number} [status] HTTP response status; defaults to a bad request.
- */
-  constructor(message, status = 400) {
-    super(message)
-    /** HTTP status exposed for this safe workspace failure.
-     * @type {number} */
-    this.status = status
-  }
-}
-
 /** Format an instant in the workspace time zone.
  * @param {Date | string} instant Absolute instant whose workspace calendar date is needed.
  * @param {string} timeZone IANA time zone stored in the workspace index.
@@ -66,20 +42,6 @@ export class WorkspaceError extends Error {
  */
 export function localDate(instant, timeZone) {
   return dayjs(instant).tz(timeZone).format('YYYY-MM-DD')
-}
-
-/** Read the same unambiguous source identity during explicit selection and local discovery.
- * @param {string} raw Unmodified Markdown.
- * @returns {string|undefined} Optional authored marker UUID.
- * @throws {WorkspaceError} A file cannot claim multiple identities.
- */
-export function sourceMarker(raw) {
-  /** Stop at the second marker even for a malformed file containing many.
-   * @type {(RegExpExecArray|undefined)[]} */
-  const [first, duplicate] = raw.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->/g)
-  if (duplicate)
-    throw new WorkspaceError('文章包含重复标识')
-  return first?.[1]
 }
 
 /** Remove article identity comments without changing authored prose.
@@ -106,7 +68,7 @@ function withMarker(content, id) {
 export function articleMetadata(content) {
   /** Optional opening YAML front-matter block extracted from article Markdown.
  * @type {RegExpMatchArray | null} */
-  const front = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  const front = content.match(frontMatter)
   if (!front)
     return {}
   try {
@@ -128,8 +90,8 @@ export function articleMetadata(content) {
 export function withArticleMetadata(raw, values) {
   /** Existing metadata block including its closing newline, but not body whitespace.
    * @type {RegExpMatchArray | null} */
-  const front = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if (!front && /^---\r?\n/.test(raw))
+  const front = raw.match(frontMatter)
+  if (!front && startsFrontMatter.test(raw))
     throw new WorkspaceError('文章 YAML 头部未闭合，未改写')
   /** YAML document retains user comments and unsupported application-specific fields.
    * @type {import('yaml').Document} */
@@ -145,9 +107,10 @@ export function withArticleMetadata(raw, values) {
   const newline = raw.includes('\r\n')
     ? '\r\n'
     : '\n'
-  return `---${newline}${document.toString().replace(/\n/g, newline)}---${newline}${front
-    ? raw.slice(front[0].length)
-    : raw}`
+  /** Keep the original preamble outside the updated header, not in the body.
+   * @type {string} */
+  const prefix = front ? raw.slice(0, raw.indexOf('---')) : raw.startsWith('\uFEFF') ? '\uFEFF' : ''
+  return `${prefix}---${newline}${document.toString().replace(/\n/g, newline)}---${newline}${raw.slice(front?.[0].length ?? prefix.length)}`
 }
 
 /** Freeze every locally available value that contributes to generated archive bytes.
@@ -214,7 +177,7 @@ function resourceTagText(record) {
  * @returns {string} Prose eligible for the model.
  */
 function tagProse(content) {
-  return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+  return content.replace(frontMatter, '')
 }
 
 /** Preview only files with enough material for the single-file classifier.
@@ -288,7 +251,7 @@ function projectArchive(workspace, stored, raw, taxonomy, mtimeMs) {
     ? workspace.articleMaterial(stored, raw, taxonomy)
     : workspace.bookmarkMaterial(stored, raw, taxonomy)
   if (current.revision !== stored.revision)
-    current.updatedAt = new Date(mtimeMs).toISOString()
+    current.updatedAt = dayjs(mtimeMs).toISOString()
   return current
 }
 
@@ -306,221 +269,6 @@ function toPublic(record) {
     ...dto
   } = record
   return dto
-}
-
-/** Discover ordinary Markdown under a selected workspace tree without following links.
- * @param {Workspace} workspace Root and path guards.
- * @param {string} directory Slash-separated workspace-relative directory.
- * @param {import('./shared.js').OperationReport} report Unsafe or inaccessible subtrees.
- * @returns {AsyncGenerator<string>} Workspace-relative Markdown paths.
- */
-export async function* documentPaths(workspace, directory, report) {
-  /** Only inspect children after guarding every directory component.
-   * @type {import('node:fs').Dirent[]} */
-  let entries
-  try {
-    entries = await readdir(await workspace.safePath(directory), { withFileTypes: true })
-  }
-  catch (error) {
-    if (!isMissing(error))
-      workspace.failure(report, directory, directory, error)
-    return
-  }
-  for (/** Ordinary entry; never traverse links or internal directories.
-   * @type {import('node:fs').Dirent} */
-    const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name.includes('\\'))
-      continue
-    /** Persist forward slashes on every platform.
-     * @type {string} */
-    const source = `${directory}/${entry.name}`
-    if (entry.isSymbolicLink())
-      workspace.failure(report, source, source, new WorkspaceError('内容路径不能使用符号链接'))
-    else if (entry.isDirectory())
-      yield* documentPaths(workspace, source, report)
-    else if (entry.isFile() && /\.md$/i.test(entry.name))
-      yield source
-  }
-}
-
-/** Supply a deterministic UUIDv8 for a marker-free document before the first sync.
- * @param {string} source Workspace-relative path.
- * @param {import('./shared.js').State} state Existing owners, including documents moved away from this path.
- * @returns {string} Stable reading route even across processes.
- */
-function documentId(source, state) {
-  for (/** Never reuse another record's UUID when its old path becomes occupied again.
-   * @type {number} */
-    let attempt = 0; ; attempt++) {
-    /** SHA-256 path digest with UUID version and variant bits.
-     * @type {string} */
-    const hex = hash(`${source}\0${attempt}`)
-    /** Local reading route, not a publication identifier.
-     * @type {string} */
-    const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
-    if (!state.records[id])
-      return id
-  }
-}
-
-/** Identify locally managed documents without taking ownership of old root drafts or archives.
- * @param {import('./shared.js').StoredRecord} record Indexed entry.
- * @returns {boolean} Whether the record belongs to the recursive document scan.
- */
-function isLocalDocument(record) {
-  return !record.archivePath && ((record.kind === 'note' && record.source.startsWith('notes/'))
-    || (record.kind === 'article' && record.source.startsWith('drafts/')))
-}
-
-/** @typedef {{source:string,raw:string,revision:string,marker?:string,modified:string}} LocalSource */
-
-/** Apply live documents to this in-memory view only. The caller decides whether to persist it.
- * @param {Workspace} workspace Reader and authoring rules.
- * @param {import('./shared.js').State} state Freshly loaded private index.
- * @param {import('./taxonomy.js').Taxonomy} taxonomy Current validated dictionary.
- * @param {{added:number,removed:number}} [changes] Optional breakdown of changed documents for the command summary.
- * @returns {Promise<import('./shared.js').OperationReport>} Changed and unchanged documents.
- */
-export async function reconcileDocuments(workspace, state, taxonomy, changes) {
-  /** A changed alias also changes the search view of an otherwise unchanged file.
-   * @type {string} */
-  const taxonomyRevision = hash(JSON.stringify(taxonomy))
-  /** Reuse cached terms only when the dictionary matches.
-   * @type {boolean} */
-  const sameTaxonomy = taxonomyRevision === state.documentTaxonomyRevision
-  state.documentTaxonomyRevision = taxonomyRevision
-  /** Outcome for this scan only.
-   * @type {import('./shared.js').OperationReport} */
-  const report = workspace.report()
-  /** Reserve source paths before trying to recognize moves by content.
-   * @type {Map<string, import('./shared.js').StoredRecord>} */
-  const absent = new Map()
-  for (/** Legacy, archive and bookmark ownership is outside this scan.
-   * @type {import('./shared.js').StoredRecord} */
-    const record of Object.values(state.records)) {
-    if (isLocalDocument(record))
-      absent.set(record.source, record)
-  }
-  /** Reuse the leaf stat already obtained by the safe path check, not a second filesystem pass.
-   * @type {{mtimeMs?:number}} */
-  const file = {}
-  /** Defer only unmatched paths until all existing paths have been seen.
-   * @type {LocalSource[]} */
-  const additions = []
-  /** A copied document cannot uniquely identify which new path is the original.
-   * @type {Map<string, boolean>} */
-  const unique = new Map()
-  for (/** Each local tree has exactly one content kind.
-   * @type {string} */
-    const directory of ['notes', 'drafts']) {
-    for await (/** Read the current file, not stale indexed text.
-     * @type {string} */
-      const source of documentPaths(workspace, directory, report)) {
-      try {
-        /** Markdown is never written back by this pass.
-         * @type {string|null} */
-        const raw = await workspace.read(source, file)
-        if (!raw?.trim())
-          continue
-        /** Preserve the UUID and first-seen time during in-place edits.
-         * @type {import('./shared.js').StoredRecord|undefined} */
-        const owner = absent.get(source)
-        /** Compare complete revisions before re-parsing metadata.
-         * @type {string} */
-        const revision = hash(raw)
-        if (sameTaxonomy && owner?.revision === revision && owner.sourceAvailable) {
-          absent.delete(source)
-          report.skipped++
-          continue
-        }
-        /** A marker can identify a renamed and edited draft without touching its bytes.
-         * @type {string|undefined} */
-        const marker = sourceMarker(raw)
-        /** A scan or dictionary change is not an edit. First-seen time stays independent.
-         * @type {string} */
-        const modified = owner?.revision === revision ? owner.updatedAt : new Date(file.mtimeMs).toISOString()
-        if (!owner) {
-          additions.push({ source, raw, revision, marker, modified })
-          unique.set(marker ?? revision, !unique.has(marker ?? revision))
-          continue
-        }
-        if (marker && marker !== owner.id)
-          throw new WorkspaceError('文章标识与现有来源冲突')
-        state.records[owner.id] = workspace.record(state, owner.id, owner.kind, source, raw, revision, taxonomy)
-        state.records[owner.id].updatedAt = modified
-        absent.delete(source)
-        report.processed++
-      }
-      catch (error) {
-        workspace.failure(report, source, source, error)
-      }
-    }
-  }
-  if (report.failed) {
-    /** Failure to inspect a path is not evidence of removal. Never serve its old bytes either.
-     * @type {Set<string>} */
-    const blocked = new Set(report.errors.map(/** Recover an affected file or directory.
-     * @param {{id:string}} error Source diagnostic.
-     * @returns {string} Relative path.
-     */ error => error.id))
-    for (/** Owners below an unreadable path keep their identities for the next sync.
-     * @type {import('./shared.js').StoredRecord} */
-      const owner of absent.values()) {
-      for (/** Relative ancestors, including the document itself.
-       * @type {string} */
-        let path = owner.source; path !== '.'; path = dirname(path)) {
-        if (blocked.has(path)) {
-          owner.sourceAvailable = false
-          absent.delete(owner.source)
-          break
-        }
-      }
-    }
-  }
-  /** Only a one-to-one exact revision match is evidence for a marker-free move.
-   * @type {Map<string, import('./shared.js').StoredRecord|null>} */
-  const moves = new Map()
-  for (/** Multiple disappeared copies make the match ambiguous.
-   * @type {import('./shared.js').StoredRecord} */
-    const owner of absent.values()) {
-    if (unique.get(owner.revision))
-      moves.set(owner.revision, moves.has(owner.revision) ? null : owner)
-  }
-  for (/** New document or uniquely moved original.
-   * @type {LocalSource} */
-    const { source, raw, revision, marker, modified } of additions) {
-    /** An explicit identity has priority over matching by exact content.
-     * @type {import('./shared.js').StoredRecord|null|undefined} */
-    const moved = marker ? state.records[marker] : moves.get(revision)
-    if (marker && (!unique.get(marker) || (moved && absent.get(moved.source) !== moved))) {
-      // Keep the missing owner for recovery, but never serve stale prose or guess which copy won.
-      if (moved && absent.get(moved.source) === moved) {
-        moved.sourceAvailable = false
-        absent.delete(moved.source)
-      }
-      workspace.failure(report, source, source, new WorkspaceError('文章标识已由其他来源使用'))
-      continue
-    }
-    if (moved)
-      absent.delete(moved.source)
-    else if (changes)
-      changes.added++
-    /** Independent copies get their own identities.
-     * @type {string} */
-    const id = marker ?? moved?.id ?? documentId(source, state)
-    state.records[id] = workspace.record(state, id, source.startsWith('notes/') ? 'note' : 'article', source, raw, revision, taxonomy)
-    state.records[id].updatedAt = modified
-    report.processed++
-  }
-  for (/** Remove only the search index entry; immutable history is independent.
-   * @type {import('./shared.js').StoredRecord} */
-    const owner of absent.values()) {
-    delete state.records[owner.id]
-    if (changes)
-      changes.removed++
-    report.processed++
-  }
-  return report
 }
 
 export class Workspace {
@@ -618,6 +366,9 @@ export class Workspace {
     /** Current path prefix checked for symbolic links one component at a time.
  * @type {string} */
     let current = this.root
+    /** Private migration backups intentionally mirror .lazynote/state.json inside their own tree.
+     * @type {boolean} */
+    const contentPath = !rel.startsWith(`.lazynote${sep}`)
     for (/** Next path component appended before the symlink inspection.
  * @type {string} */
       const segment of rel.split(sep)) {
@@ -628,6 +379,8 @@ export class Workspace {
         const stats = await lstat(current)
         if (stats.isSymbolicLink())
           throw new WorkspaceError('内容路径不能使用符号链接')
+        if (contentPath && current !== absolute && stats.isDirectory() && await isWorkspaceRoot(current))
+          throw new WorkspaceError('内容路径不能跨越嵌套工作区')
         if (file && current === absolute)
           file.mtimeMs = stats.mtimeMs
       }
@@ -943,10 +696,13 @@ export class Workspace {
       throw new WorkspaceError(`归档所有权不匹配，未改写：${record.archivePath}`, 409)
     /** Metadata boundary excludes marker-looking text inside YAML values.
      * @type {RegExpMatchArray|null} */
-    const front = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n(?:\r?\n)?/)
+    const front = raw.match(frontMatter)
     /** Authored material begins immediately after the metadata.
      * @type {number} */
-    const contentStart = front?.[0].length ?? 0
+    const boundary = front?.[0].length ?? 0
+    /** Exclude the generated separator line, preserving any further authored text.
+     * @type {number} */
+    const contentStart = boundary + (raw.startsWith('\r\n', boundary) ? 2 : raw[boundary] === '\n' ? 1 : 0)
     /** Opening body marker must stand alone, after the leading metadata.
      * @type {number} */
     const markerStart = raw.indexOf('<!-- lazynote:body -->\n', contentStart)
@@ -994,9 +750,15 @@ export class Workspace {
     /** Classifier freshness follows the prose, not edits to the outer header.
      * @type {string} */
     const digest = hash(content)
+    /** The editable outer header is authoritative, not the embedded draft or an older index.
+     * @type {Record<string,unknown>} */
+    const metadata = articleMetadata(raw)
     return {
       ...stored,
-      ...taxonomyFields(articleMetadata(raw), taxonomy),
+      title: typeof metadata.title === 'string' && metadata.title.trim()
+        ? metadata.title
+        : basename(stored.archivePath).replace(/\.md$/i, ''),
+      ...taxonomyFields(metadata, taxonomy),
       content,
       hash: digest,
       revision: hash(raw),
@@ -1975,7 +1737,7 @@ export class Workspace {
     /** Validate metadata before sharing any prose; a broken header might conceal locks or private values.
      * @type {Record<string,unknown>} */
     const metadata = articleMetadata(raw)
-    if (/^---\r?\n/.test(raw) && !Object.keys(metadata).length)
+    if (startsFrontMatter.test(raw) && !Object.keys(metadata).length)
       withArticleMetadata(raw, {})
     if (!fresh)
       await this.generateClassification(record, content, metadata, taxonomy)
@@ -2179,6 +1941,8 @@ export class Workspace {
    * @returns {Promise<import('./shared.js').OperationReport>} Refresh outcomes.
    */
   async archive() {
+    if (!await isWorkspaceRoot(this.root))
+      throw new WorkspaceError('未找到工作区，请先运行 lazynote init')
     return this.lock('write', /** Handle the selected workflow values.
  * @returns {Promise<import('./shared.js').OperationReport>} Operation result.
  */

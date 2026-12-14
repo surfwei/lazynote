@@ -37,6 +37,8 @@ test('sync never initializes a directory or falls back from an explicitly select
       await writeFile(join(root, 'links.md'), 'not a URL\n')
       await expect(run(root, ['sync'])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('lazynote init') })
       expect(await readdir(root)).toEqual(['links.md'])
+      await expect(run(root, ['archive'])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('lazynote init') })
+      expect(await readdir(root)).toEqual(['links.md'])
       await new Workspace(root).initialize()
       /** An explicit missing root must never cause parent discovery.
        * @type {string} */
@@ -70,7 +72,7 @@ test('nested sync refreshes only the selected workspace, promotes live topics an
        * @type {Workspace} */
       const workspace = new Workspace(root)
       await workspace.initialize()
-      await mkdir(cwd)
+      await mkdir(join(cwd, '.lazynote/write.lock'), { recursive: true })
       await writeFile(join(root, 'config/models.yml'), 'invalid: [\n')
       await writeFile(join(root, 'drafts/blog.md'), '---\ntags: [数据库]\n---\n# Blog\n')
       await run(root, ['blog', 'blog'])

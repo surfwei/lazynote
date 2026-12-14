@@ -36,6 +36,7 @@
  * @property {string} timeZone IANA time zone captured when the workspace index is first created.
  * @property {Record<string, StoredRecord>} records Records keyed by stable UUID, including marker-free local documents.
  * @property {string} [documentTaxonomyRevision] Dictionary revision used when indexing notes and drafts.
+ * @property {Record<string,true>} [retiredDocumentIds] Deleted route identities unavailable for path-based assignment.
  */
 
 /**

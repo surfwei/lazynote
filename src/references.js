@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import { isMap, parseDocument } from 'yaml'
+import { frontMatter } from './front-matter.js'
 
 /** @typedef {Pick<import('./shared.js').NoteRecord, 'id'|'source'|'title'|'content'> & Partial<Pick<import('./shared.js').NoteRecord, 'archivePath'|'kind'|'collectedContent'|'resourceType'>>} DocumentRecord */
 /** @typedef {{status:'resolved', record:DocumentRecord}|{status:'missing'|'ambiguous'}} Resolution */
@@ -12,7 +13,7 @@ import { isMap, parseDocument } from 'yaml'
 export function articleBody(content) {
   /** Only a document-leading, closed metadata block can be removed.
    * @type {RegExpMatchArray|null} */
-  const front = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  const front = content.match(frontMatter)
   if (!front)
     return content
   /** Inspect the YAML node without resolving aliases or constructing arbitrary application objects.
