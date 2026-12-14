@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { shallowRef } from 'vue'
 
 /** The authorized entry opens General first. Share its validated appearance without a second workspace scan.
@@ -18,18 +19,26 @@ if (capability)
  * @returns {Promise<object>} Unwrapped response, or a recoverable status error.
  */
 export async function settingApi(method, path, body) {
-  /** No implicit delegation to another local service.
-   * @type {Response} */
-  const response = await fetch(`/api/${path}`, {
-    method, redirect: 'error', credentials: 'omit',
-    headers: { Authorization: `Bearer ${capability}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  /** The management origin must never forward its capability to a redirect target.
+   * @type {import('axios').AxiosResponse<{code:number,data:object,message:string}>} */
+  let response
+  try {
+    response = await axios.request({
+      method, url: `${location.origin}/api/${path}`, data: body,
+      adapter: 'fetch', fetchOptions: { redirect: 'error' }, withCredentials: false,
+      headers: { Authorization: `Bearer ${capability}` },
+      timeout: 60000, validateStatus: null,
+    })
+  }
+  catch {
+    // Axios errors include the request headers. Do not surface them to callers.
+    throw new Error('未收到设置服务响应，请检查终端，重载核对保存结果后再试。')
+  }
   /** Only API envelopes are rendered to users.
    * @type {{code:number,data:object,message:string}} */
-  const result = await response.json()
-  if (!response.ok || result.code)
-    throw Object.assign(new Error(result.message), { status: response.status })
+  const result = response.data
+  if (response.status !== 200 || result?.code !== 0)
+    throw Object.assign(new Error(result?.message || '设置服务响应无效'), { status: response.status })
   if (path === 'settings') {
     /** Keep the shell independent of each form's mutable draft.
      * @type {import('../../appearance.js').Appearance} */

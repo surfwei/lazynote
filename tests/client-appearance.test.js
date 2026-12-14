@@ -83,16 +83,8 @@ test('设置中心只采用已读取或已保存的外观，无效输入与过�
   /** Resolve same-origin calls as in a browser while still using the real transport.
    * @type {URL} */
   const address = new URL(`http://127.0.0.1:${(/** @type {import('node:net').AddressInfo} */ (server.address())).port}/#token=${token}`)
-  /** Keep the original network boundary for requests using relative URLs.
-   * @type {typeof fetch} */
-  const send = fetch
   vi.stubGlobal('location', address)
   vi.stubGlobal('history', { replaceState: vi.fn() })
-  vi.stubGlobal('fetch', /** Resolve a browser-relative request on this isolated origin.
-   * @param {string} path Local API path.
-   * @param {RequestInit} options Headers and form payload.
-   * @returns {Promise<Response>} Actual response.
-   */ (path, options) => send(new URL(path, address), options))
   try {
     /** Load after the listener capability is available.
      * @type {typeof import('../src/client/api/modules/setting.api.js')} */
