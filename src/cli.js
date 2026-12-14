@@ -18,6 +18,7 @@ const usage = `用法：lazynote <命令>
   blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
   archive       仅刷新已归档文章的本地正文和标签
   taxonomy      查看主分类、规范标签、别名与转正门槛
+  tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   update        按安装来源升级 LazyNote 自身
@@ -147,6 +148,17 @@ async function main() {
       import('./config.js'), import('./workspace.js'), import('./taxonomy.js'),
     ])
     console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
+    return
+  }
+  if (command === 'tags') {
+    if (process.argv.length !== 3 && !(process.argv.length === 4 && (file === 'pending' || file === 'check')))
+      throw new Error(usage)
+    /** Read the live workspace without running any collection or promotion workflow.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./candidates.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { readTagReport, tagSummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./candidates.js'),
+    ])
+    console.log(tagSummary(await readTagReport(new Workspace(workspaceRoot())), file))
     return
   }
   if (command === 'add') {
