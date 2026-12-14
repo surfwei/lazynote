@@ -120,6 +120,104 @@ test('指定文章打标签幂等，博客成功移走原稿，归档刷新不�
     }
   }, 20_000)
 
+test('CLI add records a single URL in the selected workspace without processing pending input', /** Capture preserves hand-written lines even with invalid model configuration.
+ * @returns {Promise<void>} Checks user-visible destination, source bytes and absence of any collection.
+ */ async () => {
+    /** The caller and its selected workspace are distinct.
+     * @type {string} */
+    const root = await mkdtemp(join(tmpdir(), 'lazynote-add-'))
+    /** Explicit worktree target, independent of the isolated command directory.
+     * @type {string} */
+    const selected = await mkdtemp(join(root, 'workspace-'))
+    /** CLI arguments must not depend on valid model credentials.
+     * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
+    const options = {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, LAZYNOTE_ROOT: selected, OPENAI_API_KEY: 'fixture', OPENAI_MODEL: 'fixture', OPENAI_BASE_URL: 'invalid' },
+    }
+    try {
+      /** An incomplete final line still needs its own delimiter before the captured URL.
+       * @type {string} */
+      const original = 'https://example.org/pending\r\n\r\n手写内容'
+      await writeFile(join(selected, 'links.md'), original)
+      /** Preserve the exact URL including its query, fragment and shell metacharacters.
+       * @type {string} */
+      const url = 'https://example.org/保存?q=one&v=two#section'
+      expect((await execute(commandPath, ['add', url], options)).stdout).toContain(join(selected, 'links.md'))
+      expect(await readFile(join(selected, 'links.md'), 'utf8')).toBe(`${original}\r\n${url}\r\n`)
+      await expect(readFile(join(selected, '.lazynote/state.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+test('CLI add reads the clipboard only when requested and rejects invalid captures without writing', /** Substitute only the OS clipboard program in this isolated process.
+ * @returns {Promise<void>} Verifies clipboard privacy, validation, explicit URL handling and recovery diagnostics.
+ */ async () => {
+    /** Clipboard fixtures never consult a real display or clipboard.
+     * @type {string} */
+    const root = await mkdtemp(join(tmpdir(), 'lazynote-clipboard-'))
+    /** Simulate paste via the normal operating-system adapter, including an inaccessible clipboard.
+     * @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, WAYLAND_DISPLAY: 'fixture', LAZYNOTE_ROOT: root }
+    /** Isolated command invocation.
+     * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
+    const options = { cwd: root, env, encoding: 'utf8' }
+    try {
+      await writeFile(join(root, 'links.md'), '')
+      await writeFile(join(root, process.platform === 'darwin' ? 'pbpaste' : 'wl-paste'),
+        '#!/bin/sh\n: > pasted\n[ -n "$PASTE_TEXT" ] || exit 1\nprintf "%s" "$PASTE_TEXT"\n', { mode: 0o700 })
+      await execute(commandPath, ['add', 'https://example.org/explicit'], options)
+      for (/** Invalid arguments must not be reinterpreted as a clipboard request.
+       * @type {string[]} */
+        const args of [[''], ['--unknown'], ['ftp://example.org/'], ['https://user:secret@example.org'], ['https://a.org', 'https://b.org']])
+        await expect(execute(commandPath, ['add', ...args], options)).rejects.toMatchObject({ code: 1 })
+      await expect(readFile(join(root, 'pasted'))).rejects.toMatchObject({ code: 'ENOENT' })
+      env.PASTE_TEXT = 'https://example.org/first\nhttps://example.org/second'
+      await expect(execute(commandPath, ['add'], options)).rejects.toMatchObject({ code: 1 })
+      env.PASTE_TEXT = ''
+      await expect(execute(commandPath, ['add'], options)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('剪贴板') })
+      env.PASTE_TEXT = ' https://example.org/pasted \r\n'
+      await execute(commandPath, ['add'], options)
+      expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('https://example.org/explicit\nhttps://example.org/pasted\n')
+      // A malformed model endpoint must not lose a URL before immediate collection starts.
+      env.PASTE_TEXT = 'http://127.0.0.1/clipboard'
+      env.OPENAI_API_KEY = 'fixture'
+      env.OPENAI_MODEL = 'fixture'
+      env.OPENAI_BASE_URL = 'http://127.0.0.1/v1?invalid=1'
+      await expect(execute(commandPath, ['add', '--now'], options)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('lazynote link') })
+      expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('https://example.org/explicit\nhttps://example.org/pasted\nhttp://127.0.0.1/clipboard\n')
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+test('CLI add --now reports a blocked destination and leaves only the new URL to retry', /** The public address guard rejects loopback without fetching pending entries.
+ * @returns {Promise<void>} Verifies a nonzero exit, ordinary recovery command, exact source and no partial record.
+ */ async () => {
+    /** Neither the existing malformed line nor the local URL requires network access.
+     * @type {string} */
+    const root = await mkdtemp(join(tmpdir(), 'lazynote-add-now-'))
+    try {
+      await writeFile(join(root, 'links.md'), '手写说明\n')
+      await expect(execute(commandPath, ['add', 'http://127.0.0.1/private', '--now'], {
+        cwd: root, env: { PATH: process.env.PATH, LAZYNOTE_ROOT: root }, encoding: 'utf8',
+      })).rejects.toMatchObject({
+        code: 1,
+        stdout: expect.stringContaining('未完成 1 条'),
+        stderr: expect.stringContaining('lazynote link'),
+      })
+      expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('手写说明\nhttp://127.0.0.1/private\n')
+      expect((await new Workspace(root).snapshot()).records).toEqual([])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
 test('CLI link reports required-stage failures without saving or consuming URLs and stored retry leaves pending input alone', /** Exercise real arguments, exit status and terminal outcomes with only collection isolated.
  * @returns {Promise<void>} Unconfigured tags and failed metadata are hard failures, not successful saves with warnings.
  */ async () => {

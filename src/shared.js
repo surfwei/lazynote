@@ -33,7 +33,7 @@
  * @typedef {object} State
  * @property {2} version Supported on-disk index version.
  * @property {string} timeZone IANA time zone captured when the workspace index is first created.
- * @property {Record<string, StoredRecord>} records Records keyed by their stable marker UUIDs.
+ * @property {Record<string, StoredRecord>} records Records keyed by stable UUID, including marker-free local documents.
  */
 
 /**
@@ -61,7 +61,7 @@
  */
 
 /** Explicit workflow categories.
- * @typedef {'article' | 'link'} RecordKind
+ * @typedef {'article' | 'link' | 'note'} RecordKind
  */
 
 /** Classification lifecycle for the current source and collected-body revision.
@@ -83,17 +83,18 @@
 /**
  * Public readonly record combining current source content with independent stage results.
  * @typedef {object} NoteRecord
- * @property {string} id Stable UUID persisted in a LazyNote source marker.
- * @property {RecordKind} kind Source-derived record category controlling display and archive placement.
- * @property {string} title Article filename or collected bookmark title.
+ * @property {string} id Stable UUID from the index or source marker; reading never adds a marker.
+ * @property {RecordKind} kind A note is independent; an article without an archivePath is a draft.
+ * @property {string} title Authored title, Markdown filename stem or collected bookmark title.
  * @property {string} content Exact source Markdown with identity markers removed and other whitespace preserved.
- * @property {string} source Workspace-relative source Markdown path.
+ * @property {string} source Slash-separated path relative to the workspace root, including notes/ or drafts/ for local documents.
  * @property {string} revision SHA-256 digest of the complete current source file, including its persisted markers.
  * @property {boolean} sourceAvailable Whether this record was found during the latest source synchronization.
  * @property {string} createdAt ISO timestamp of first indexing, retained across edits and renames.
  * @property {string} updatedAt ISO timestamp of the latest content or source-path change.
  * @property {string} date First-seen draft date or first successful bookmark/blog archival date.
- * @property {string[]} tags Last successfully assigned topic tags; source edits do not erase prior tags.
+ * @property {string|null} [category] Authored primary category, or null for an uncategorized document.
+ * @property {string[]} tags Current topics; authored documents take them directly from their file header.
  * @property {TagStatus} tagStatus Topic-classification outcome, independent of metadata and article-body collection.
  * @property {string | null} tagError Latest classification failure; never a metadata or article-body error.
  * @property {ArchiveStatus} archiveStatus Whether the frozen archive matches current locally available material.

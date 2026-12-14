@@ -15,7 +15,8 @@
     "README.md",
     "docs/usage.md",
     ".env.example",
-    "public/LXGW-WenKai-GB-LICENSE.txt"
+    "public/IBM-Plex-LICENSE.txt",
+    "public/IBM-Plex-Mono-LICENSE.txt"
   ],
   "scripts": {
     "test": "bun run --bun vitest run",

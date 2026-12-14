@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import dayjs from 'dayjs'
 import timezone from 'dayjs/plugin/timezone.js'
@@ -64,6 +64,20 @@ export class WorkspaceError extends Error {
  */
 export function localDate(instant, timeZone) {
   return dayjs(instant).tz(timeZone).format('YYYY-MM-DD')
+}
+
+/** Read the same unambiguous source identity during explicit selection and local discovery.
+ * @param {string} raw Unmodified Markdown.
+ * @returns {string|undefined} Optional authored marker UUID.
+ * @throws {WorkspaceError} A file cannot claim multiple identities.
+ */
+function sourceMarker(raw) {
+  /** Stop at the second marker even for a malformed file containing many.
+   * @type {(RegExpExecArray|undefined)[]} */
+  const [first, duplicate] = raw.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->/g)
+  if (duplicate)
+    throw new WorkspaceError('文章包含重复标识')
+  return first?.[1]
 }
 
 /** Remove article identity comments without changing authored prose.
@@ -192,24 +206,25 @@ function resourceTagText(record) {
   ].filter(Boolean).join('\n\n')
 }
 
+/** Check URL identity without letting unrelated invalid inbox entries prevent a capture.
+ * @param {string|null|undefined} value Pending or indexed address.
+ * @param {string} url Normalized target URL.
+ * @returns {boolean} Whether this is the same resource address.
+ */
+function matchesLink(value, url) {
+  try {
+    return Boolean(value && (value === url || normalizeLink(value) === url))
+  }
+  catch { return false }
+}
+
 /** Compare original and validated redirect URLs using the intake normalization rules.
  * @param {import('./shared.js').StoredRecord} record Indexed bookmark candidate.
  * @param {string} url Already normalized input or redirect URL.
  * @returns {boolean} Whether either stored URL identifies the same bookmark.
  */
 function matchesResource(record, url) {
-  return record.kind === 'link' && [record.url, record.resolvedUrl].some(/** Ignore absent or invalid persisted URL values.
-   * @param {string|null|undefined} value Candidate identity.
-   * @returns {boolean} Whether normalization matches the requested identity.
-   */ (value) => {
-      try {
-        return value
-          ? normalizeLink(value) === url
-          : false
-      }
-      catch { return false }
-    },
-  )
+  return record.kind === 'link' && (matchesLink(record.url, url) || matchesLink(record.resolvedUrl, url))
 }
 
 /** Identify classification input without treating filename-only article renames as new text.
@@ -235,6 +250,200 @@ function toPublic(record) {
     ...dto
   } = record
   return dto
+}
+
+/** Discover ordinary Markdown only under the two local authoring trees.
+ * @param {Workspace} workspace Root and path guards.
+ * @param {string} directory Slash-separated workspace-relative directory.
+ * @param {import('./shared.js').OperationReport} report Unsafe or inaccessible subtrees.
+ * @returns {AsyncGenerator<string>} Workspace-relative Markdown paths.
+ */
+async function* documentPaths(workspace, directory, report) {
+  /** Only inspect children after guarding every directory component.
+   * @type {import('node:fs').Dirent[]} */
+  let entries
+  try {
+    entries = await readdir(await workspace.safePath(directory), { withFileTypes: true })
+  }
+  catch (error) {
+    if (!isMissing(error))
+      workspace.failure(report, directory, directory, error)
+    return
+  }
+  for (/** Ordinary entry; never traverse links or internal directories.
+   * @type {import('node:fs').Dirent} */
+    const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name.includes('\\'))
+      continue
+    /** Persist forward slashes on every platform.
+     * @type {string} */
+    const source = `${directory}/${entry.name}`
+    if (entry.isSymbolicLink())
+      workspace.failure(report, source, source, new WorkspaceError('内容路径不能使用符号链接'))
+    else if (entry.isDirectory())
+      yield* documentPaths(workspace, source, report)
+    else if (entry.isFile() && /\.md$/i.test(entry.name))
+      yield source
+  }
+}
+
+/** Supply a deterministic UUIDv8 for a marker-free document before the first sync.
+ * @param {string} source Workspace-relative path.
+ * @param {import('./shared.js').State} state Existing owners, including documents moved away from this path.
+ * @returns {string} Stable reading route even across processes.
+ */
+function documentId(source, state) {
+  for (/** Never reuse another record's UUID when its old path becomes occupied again.
+   * @type {number} */
+    let attempt = 0; ; attempt++) {
+    /** SHA-256 path digest with UUID version and variant bits.
+     * @type {string} */
+    const hex = hash(`${source}\0${attempt}`)
+    /** Local reading route, not a publication identifier.
+     * @type {string} */
+    const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+    if (!state.records[id])
+      return id
+  }
+}
+
+/** Identify locally managed documents without taking ownership of old root drafts or archives.
+ * @param {import('./shared.js').StoredRecord} record Indexed entry.
+ * @returns {boolean} Whether the record belongs to the recursive document scan.
+ */
+function isLocalDocument(record) {
+  return !record.archivePath && ((record.kind === 'note' && record.source.startsWith('notes/'))
+    || (record.kind === 'article' && record.source.startsWith('drafts/')))
+}
+
+/** @typedef {{source:string,raw:string,revision:string,marker?:string}} LocalSource */
+
+/** Apply live documents to this in-memory view only. The caller decides whether to persist it.
+ * @param {Workspace} workspace Reader and authoring rules.
+ * @param {import('./shared.js').State} state Freshly loaded private index.
+ * @returns {Promise<import('./shared.js').OperationReport>} Changed and unchanged documents.
+ */
+async function reconcileDocuments(workspace, state) {
+  /** Outcome for this scan only.
+   * @type {import('./shared.js').OperationReport} */
+  const report = workspace.report()
+  /** Reserve source paths before trying to recognize moves by content.
+   * @type {Map<string, import('./shared.js').StoredRecord>} */
+  const absent = new Map()
+  for (/** Legacy, archive and bookmark ownership is outside this scan.
+   * @type {import('./shared.js').StoredRecord} */
+    const record of Object.values(state.records)) {
+    if (isLocalDocument(record))
+      absent.set(record.source, record)
+  }
+  /** Defer only unmatched paths until all existing paths have been seen.
+   * @type {LocalSource[]} */
+  const additions = []
+  /** A copied document cannot uniquely identify which new path is the original.
+   * @type {Map<string, boolean>} */
+  const unique = new Map()
+  for (/** Each local tree has exactly one content kind.
+   * @type {string} */
+    const directory of ['notes', 'drafts']) {
+    for await (/** Read the current file, not stale indexed text.
+     * @type {string} */
+      const source of documentPaths(workspace, directory, report)) {
+      try {
+        /** Markdown is never written back by this pass.
+         * @type {string|null} */
+        const raw = await workspace.read(source)
+        if (!raw?.trim())
+          continue
+        /** Preserve the UUID and first-seen time during in-place edits.
+         * @type {import('./shared.js').StoredRecord|undefined} */
+        const owner = absent.get(source)
+        /** Compare complete revisions before re-parsing metadata.
+         * @type {string} */
+        const revision = hash(raw)
+        if (owner?.revision === revision && owner.sourceAvailable) {
+          absent.delete(source)
+          report.skipped++
+          continue
+        }
+        /** A marker can identify a renamed and edited draft without touching its bytes.
+         * @type {string|undefined} */
+        const marker = sourceMarker(raw)
+        if (!owner) {
+          additions.push({ source, raw, revision, marker })
+          unique.set(marker ?? revision, !unique.has(marker ?? revision))
+          continue
+        }
+        if (marker && marker !== owner.id)
+          throw new WorkspaceError('文章标识与现有来源冲突')
+        state.records[owner.id] = workspace.record(state, owner.id, owner.kind, source, raw, revision)
+        absent.delete(source)
+        report.processed++
+      }
+      catch (error) {
+        workspace.failure(report, source, source, error)
+      }
+    }
+  }
+  if (report.failed) {
+    /** Failure to inspect a path is not evidence of removal. Never serve its old bytes either.
+     * @type {Set<string>} */
+    const blocked = new Set(report.errors.map(/** Recover an affected file or directory.
+     * @param {{id:string}} error Source diagnostic.
+     * @returns {string} Relative path.
+     */ error => error.id))
+    for (/** Owners below an unreadable path keep their identities for the next sync.
+     * @type {import('./shared.js').StoredRecord} */
+      const owner of absent.values()) {
+      for (/** Relative ancestors, including the document itself.
+       * @type {string} */
+        let path = owner.source; path !== '.'; path = dirname(path)) {
+        if (blocked.has(path)) {
+          owner.sourceAvailable = false
+          absent.delete(owner.source)
+          break
+        }
+      }
+    }
+  }
+  /** Only a one-to-one exact revision match is evidence for a marker-free move.
+   * @type {Map<string, import('./shared.js').StoredRecord|null>} */
+  const moves = new Map()
+  for (/** Multiple disappeared copies make the match ambiguous.
+   * @type {import('./shared.js').StoredRecord} */
+    const owner of absent.values()) {
+    if (unique.get(owner.revision))
+      moves.set(owner.revision, moves.has(owner.revision) ? null : owner)
+  }
+  for (/** New document or uniquely moved original.
+   * @type {LocalSource} */
+    const { source, raw, revision, marker } of additions) {
+    /** An explicit identity has priority over matching by exact content.
+     * @type {import('./shared.js').StoredRecord|null|undefined} */
+    const moved = marker ? state.records[marker] : moves.get(revision)
+    if (marker && (!unique.get(marker) || (moved && absent.get(moved.source) !== moved))) {
+      // Keep the missing owner for recovery, but never serve stale prose or guess which copy won.
+      if (moved && absent.get(moved.source) === moved) {
+        moved.sourceAvailable = false
+        absent.delete(moved.source)
+      }
+      workspace.failure(report, source, source, new WorkspaceError('文章标识已由其他来源使用'))
+      continue
+    }
+    if (moved)
+      absent.delete(moved.source)
+    /** Independent copies get their own identities.
+     * @type {string} */
+    const id = marker ?? moved?.id ?? documentId(source, state)
+    state.records[id] = workspace.record(state, id, source.startsWith('notes/') ? 'note' : 'article', source, raw, revision)
+    report.processed++
+  }
+  for (/** Remove only the search index entry; immutable history is independent.
+   * @type {import('./shared.js').StoredRecord} */
+    const owner of absent.values()) {
+    delete state.records[owner.id]
+    report.processed++
+  }
+  return report
 }
 
 export class Workspace {
@@ -555,9 +764,10 @@ export class Workspace {
    * @param {import('./shared.js').RecordKind} kind Category.
    * @param {string} source Source path.
    * @param {string} raw Exact source Markdown.
+   * @param {string} [revision] Complete source digest, if already computed during scanning.
    * @returns {import('./shared.js').StoredRecord} Current material.
    */
-  record(state, id, kind, source, raw) {
+  record(state, id, kind, source, raw, revision = hash(raw)) {
     /** Current previous value.
  * @type {import('./shared.js').StoredRecord}
  */
@@ -572,22 +782,25 @@ export class Workspace {
     const now = this.now().toISOString()
     /** Marker-free source digest used for freshness and persistence.
      * @type {string} */
-    const contentHash = hash(content)
+    const contentHash = content === raw ? revision : hash(content)
     /** Whether the authored content differs from the previous revision.
      * @type {boolean} */
     const changed = previous?.hash !== contentHash
-    /** Authored tags from the current file header.
-     * @type {unknown} */
-    const manual = articleMetadata(content).tags
-    /** Keep existing tags and include valid authored tags without duplicates.
+    /** Local files are authoritative, including when the author removes the entire header.
+     * @type {boolean} */
+    const local = kind === 'note' || (kind === 'article' && source.startsWith('drafts/'))
+    /** Keep all other authored fields in the unmodified Markdown.
+     * @type {Record<string, unknown>} */
+    const { title, category, tags: manual } = articleMetadata(content)
+    /** Manual topics do not have the model's output limit.
      * @type {string[]} */
     const tags = XEUtils.uniq([
-      ...(previous?.tags || []),
+      ...(local ? [] : previous?.tags || []),
       ...(Array.isArray(manual)
         ? manual.filter(/** Only string entries describe topics.
          * @param {unknown} value Authored metadata entry.
          * @returns {value is string} Whether the entry can be used as a tag.
-         */ value => typeof value === 'string')
+         */ value => typeof value === 'string' && Boolean(value.trim()))
         : []),
     ])
     return {
@@ -595,8 +808,11 @@ export class Workspace {
       kind,
       source,
       content,
-      title: kind === 'article' ? basename(source, '.md') : '',
-      revision: hash(raw),
+      title: local && typeof title === 'string' && title.trim()
+        ? title.trim()
+        : kind === 'link' ? '' : basename(source).replace(/\.md$/i, ''),
+      ...(local ? { category: typeof category === 'string' && category.trim() ? category.trim() : null } : {}),
+      revision,
       sourceAvailable: true,
       createdAt: previous?.createdAt || now,
       updatedAt: changed || previous?.source !== source
@@ -871,18 +1087,12 @@ export class Workspace {
     const raw = await this.read(source)
     if (raw === null || !raw.trim())
       throw new WorkspaceError('指定的 Markdown 文件不存在或为空')
-    /** Current markers value.
- * @type {RegExpExecArray[]}
- */
-    const markers = [
-      ...raw.matchAll(/<!-- lazynote:([a-f0-9-]{36}) -->/g),
-    ]
-    if (markers.length > 1)
-      throw new WorkspaceError('文章包含重复标识')
-    /** Current id value.
- * @type {any}
- */
-    const id = owned?.id || markers[0]?.[1] || Object.values(state.records).find(/** Handle the selected workflow values.
+    /** Validate source markers even when selecting a known archive.
+     * @type {string|undefined} */
+    const marker = sourceMarker(raw)
+    /** Existing archive, tagged original, or path owner, before assigning a new identity.
+     * @type {string} */
+    const id = owned?.id || marker || Object.values(state.records).find(/** Handle the selected workflow values.
  * @param {import('./shared.js').StoredRecord} record Selected record value.
  * @returns {boolean} Operation result.
  */
@@ -902,6 +1112,25 @@ export class Workspace {
     }
   }
 
+  /** Reconcile local notes and drafts under the shared write lock, without rewriting sources.
+   * @returns {Promise<import('./shared.js').OperationReport>} Local changes and per-document failures.
+   */
+  async syncDocuments() {
+    return this.lock('write', /** Persist one complete local view only when it changed.
+     * @returns {Promise<import('./shared.js').OperationReport>} Scan outcomes.
+     */ async () => {
+        /** Latest index, including unrelated archives.
+         * @type {import('./shared.js').State} */
+        const state = await this.state()
+        /** Document changes only; no archive or collection work.
+         * @type {import('./shared.js').OperationReport} */
+        const report = await reconcileDocuments(this, state)
+        if (report.processed)
+          await this.saveState(state)
+        return report
+      })
+  }
+
   /** Read indexed content without consuming intake files or changing the workspace.
    * @returns {Promise<import('./shared.js').WorkspaceSnapshot>} Readonly view.
    */
@@ -912,9 +1141,15 @@ export class Workspace {
     /** Eligible tracked records, refreshed only in memory.
      * @type {import('./shared.js').NoteRecord[]} */
     const records = []
+    await reconcileDocuments(this, state)
     for (/** Indexed record; unsupported kinds remain untouched on disk.
      * @type {import('./shared.js').StoredRecord} */
       const stored of Object.values(state.records)) {
+      if (isLocalDocument(stored)) {
+        if (stored.sourceAvailable)
+          records.push(toPublic(stored))
+        continue
+      }
       if (stored.kind !== 'article' && stored.kind !== 'link')
         continue
       /** Current tracked material; this copy is never persisted by GET.
@@ -1311,6 +1546,72 @@ export class Workspace {
       this.failure(report, file, file, error)
     }
     return report
+  }
+
+  /** Capture one URL without normalizing away the user's spelling or touching other entries.
+   * @param {string} input Address supplied by the user.
+   * @param {{now?:boolean}} [options] Optionally collect only this entry after recording it.
+   * @returns {Promise<import('./shared.js').OperationReport|null>} Single-entry outcome, or null when only recording.
+   * @throws {Error} Rejects invalid input, missing workspaces and concurrent edits.
+   */
+  async add(input, { now = false } = {}) {
+    /** Trim the pasted text, but keep its query and fragment intact.
+     * @type {string} */
+    const line = input.trim()
+    /** Collection and pending intake share the same validated identity.
+     * @type {string} */
+    const url = normalizeLink(line)
+    /** An absent inbox is not permission to initialize an arbitrary directory.
+     * @type {string|null} */
+    const raw = await this.read('links.md')
+    if (raw === null)
+      throw new WorkspaceError('此目录没有 links.md，请选择工作区或先运行 lazynote init')
+    /** Reuse a failed capture rather than appending a second copy on every attempt.
+     * @type {RegExpExecArray|undefined} */
+    const pending = raw.matchAll(/[^\n]+(?:\n|$)/g).find(/** Compare only the URL, preserving the exact original line.
+     * @param {RegExpExecArray} entry One pending line with its delimiter.
+     * @returns {boolean} Whether this is the requested entry.
+     */ entry => matchesLink(entry[0].trim(), url))
+    /** Retain the editor's line endings, including an unterminated last entry.
+     * @type {string} */
+    const newline = raw.includes('\r\n') ? '\r\n' : '\n'
+    /** Separate the captured entry from an existing unterminated line.
+     * @type {string} */
+    const separator = raw && !raw.endsWith('\n') ? newline : ''
+    /** Capture first, so a failed or interrupted attempt still has an ordinary pending source.
+     * @type {string} */
+    const expected = pending ? raw : `${raw}${separator}${line}${newline}`
+    return this.lock('link', /** Do not let another intake pass consume the target during collection.
+     * @returns {Promise<import('./shared.js').OperationReport|null>} Immediate collection outcome when requested.
+     */ async () => {
+        await this.lock('write', /** Guard against edits made between selection and capture.
+         * @returns {Promise<void>} Persists only this new entry.
+         */ () => this.replaceSource('links.md', raw, expected))
+        if (!now)
+          return null
+        /** Only the requested URL participates in the ordinary bookmark commit checks.
+         * @type {import('./shared.js').OperationReport} */
+        const report = this.report()
+        try {
+          /** Durable bookmark identity also accounts for previously collected redirects.
+           * @type {{changed:boolean}} */
+          const result = await this.saveBookmark(url, expected)
+          /** Remove the selected existing line or precisely the appended bytes, including their separator.
+           * @type {string} */
+          const remaining = pending ? raw.slice(0, pending.index) + raw.slice(pending.index + pending[0].length) : raw
+          await this.lock('write', /** Never undo an edit that landed while collecting.
+           * @returns {Promise<void>} Cleans up only after both archive and index succeed.
+           */ () => this.replaceSource('links.md', expected, remaining))
+          if (result.changed)
+            report.processed++
+          else
+            report.skipped++
+        }
+        catch (error) {
+          this.failure(report, 'links.md', 'links.md', error)
+        }
+        return report
+      })
   }
 
   /** Save pending input URLs, or retry only incomplete stored bookmarks without touching links.md.
