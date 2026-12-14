@@ -1,14 +1,23 @@
-import { readTaxonomy, taxonomyIndex, termKey } from './taxonomy.js'
+import { parseDocument } from 'yaml'
+import { readTaxonomy, taxonomyIndex, termKey, validateTaxonomy } from './taxonomy.js'
 
 /** @typedef {{name:string,status:'formal'|'pending'|'disabled',slug:string|null,aliases:string[],count:number,sources:string[],issues:string[]}} TagUsage */
 /** @typedef {{threshold:number,tags:TagUsage[]}} TagReport */
+
+/** Exclude control sequences and punctuation-only labels from the dictionary.
+ * @param {string} name Authored topic.
+ * @returns {boolean} Whether the topic can form a single-line entry and a readable address.
+ */
+function validName(name) {
+  return !/[\p{Cc}\p{Cf}]/u.test(name) && /[\p{L}\p{N}]/u.test(name)
+}
 
 /** Identify weak topics without filtering them out of the author's files or search.
  * @param {string} name Display spelling.
  * @returns {string[]} Suggestions for manual review.
  */
 function qualityIssues(name) {
-  if (/[\p{Cc}\p{Cf}]/u.test(name) || !/[\p{L}\p{N}]/u.test(name))
+  if (!validName(name))
     return ['低质量：含控制符或缺少有效文字']
   if (/^(?:笔记|文章|教程|指南|个人记录|知识|技术|其他|其它|杂项|未分类)$/u.test(name))
     return ['低质量：主题过于宽泛']
@@ -88,6 +97,79 @@ export function countTags(records, taxonomy) {
  */
 export async function readTagReport(workspace) {
   return countTags((await workspace.snapshot()).records, await readTaxonomy(workspace))
+}
+
+/** Reserve a path once, disambiguating technical names such as C, C++ and C#.
+ * @param {string} name New canonical name.
+ * @param {Set<string>} reserved Slugs of existing entries and earlier promotions.
+ * @returns {string} New stable slug.
+ */
+function reserveSlug(name, reserved) {
+  /** Use only letter and number runs, including non-Latin scripts.
+   * @type {string} */
+  const base = termKey(name).match(/[\p{L}\p{N}]+/gu).join('-')
+  /** Suffix collisions rather than overwriting a different term.
+   * @type {string} */
+  let slug = base
+  for (/** The unsuffixed name represents the first spelling.
+   * @type {number} */ let i = 2; reserved.has(slug); i++)
+    slug = `${base}-${i}`
+  reserved.add(slug)
+  return slug
+}
+
+/** Promote eligible concepts as one revision of the dictionary, never rewriting a source.
+ * @param {import('./workspace.js').Workspace} workspace Local workspace, not already locked.
+ * @returns {Promise<import('./shared.js').OperationReport & {promoted:string[]}>} Newly registered names and sync counters.
+ */
+export async function promoteTags(workspace) {
+  return workspace.lock('write', /** Recount under the same lock as the dictionary update.
+   * @returns {Promise<import('./shared.js').OperationReport & {promoted:string[]}>} Completed promotion stage.
+   */ async () => {
+    /** Capture the revision before scanning so an editor's concurrent change takes precedence.
+     * @type {string} */
+    const path = 'config/taxonomy.yml'
+    /** Before migration the dictionary can be absent.
+     * @type {string|null} */
+    const original = await workspace.read(path)
+    /** Recount current records rather than incrementing a persistent counter.
+     * @type {TagReport} */
+    const { tags, threshold } = await readTagReport(workspace)
+    /** Include the promoted names for the sync summary.
+     * @type {import('./shared.js').OperationReport & {promoted:string[]}} */
+    const report = { ...workspace.report(), promoted: [] }
+    /** The configured namespace and newly assigned slugs must remain disjoint.
+     * @type {Set<string>} */
+    const reserved = new Set()
+    for (/** Neither disabled spellings nor existing entries can be promoted.
+     * @type {TagUsage} */ const tag of tags) {
+      if (tag.slug)
+        reserved.add(termKey(tag.slug))
+      if (tag.status === 'pending' && tag.count >= threshold && validName(tag.name))
+        report.promoted.push(tag.name)
+      else
+        report.skipped++
+    }
+    if (!report.promoted.length)
+      return report
+    /** Preserve comments, descriptions, category order and explicit aliases.
+     * @type {import('yaml').Document} */
+    const document = parseDocument(original ?? '{}')
+    if (!document.has('tags'))
+      document.set('tags', document.createNode([]))
+    for (/** New entries start with no inferred synonyms.
+     * @type {string} */ const name of report.promoted)
+      document.addIn(['tags'], document.createNode({ name, slug: reserveSlug(name, reserved), aliases: [] }))
+    validateTaxonomy(document.toJS({ maxAliasCount: 0 }))
+    if (original === null)
+      await workspace.exclusive(path, document.toString())
+    else {
+      await workspace.preserve('taxonomy', original)
+      await workspace.replaceSource(path, original, document.toString())
+    }
+    report.processed = report.promoted.length
+    return report
+  })
 }
 
 /** Show counts without promoting anything during inspection.
