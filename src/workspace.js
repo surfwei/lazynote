@@ -103,7 +103,7 @@ function withMarker(content, id) {
  * @param {string} content Article Markdown that may begin with YAML front matter.
  * @returns {Record<string, unknown>} Parsed mapping, or an empty mapping when front matter is absent or invalid.
  */
-function articleMetadata(content) {
+export function articleMetadata(content) {
   /** Optional opening YAML front-matter block extracted from article Markdown.
  * @type {RegExpMatchArray | null} */
   const front = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
@@ -125,7 +125,7 @@ function articleMetadata(content) {
  * @param {Record<string, unknown>} values Metadata fields to set.
  * @returns {string} Markdown with a single updated leading metadata block.
  */
-function withArticleMetadata(raw, values) {
+export function withArticleMetadata(raw, values) {
   /** Existing metadata block including its closing newline, but not body whitespace.
    * @type {RegExpMatchArray | null} */
   const front = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
@@ -154,7 +154,7 @@ function withArticleMetadata(raw, values) {
  * @param {import('./shared.js').NoteRecord} record Current record whose explicit archive material is needed.
  * @returns {import('./shared.js').ArchivedProjection} Independent archive material, including a copied tag list.
  */
-function archiveProjection(record) {
+export function archiveProjection(record) {
   return {
     kind: record.kind,
     source: record.source,
@@ -235,7 +235,7 @@ function matchesResource(record, url) {
  * @param {string | null} collectedContent Last successfully collected public body for the current URL.
  * @returns {string} Digest of both text inputs used by classification.
  */
-function tagDigest(content, collectedContent) {
+export function tagDigest(content, collectedContent) {
   return hash(JSON.stringify([content, collectedContent]))
 }
 
@@ -1228,9 +1228,11 @@ export class Workspace {
   }
 
   /** Read indexed content without consuming intake files or changing the workspace.
+   * @param {{strict?:boolean,taxonomy?:import('./taxonomy.js').Taxonomy}} [options] Require a complete scan for batch changes and reuse its validated dictionary.
    * @returns {Promise<import('./shared.js').WorkspaceSnapshot>} Readonly view.
+   * @throws {WorkspaceError} Strict scans refuse an incomplete set of document identities.
    */
-  async snapshot() {
+  async snapshot(options = {}) {
     /** Persisted index may contain entries from older versions that are not supported for browsing.
      * @type {import('./shared.js').State} */
     const state = await this.state()
@@ -1239,8 +1241,12 @@ export class Workspace {
     const records = []
     /** Use one shared dictionary for live documents and already-owned archives.
      * @type {import('./taxonomy.js').Taxonomy} */
-    const taxonomy = await readTaxonomy(this)
-    await reconcileDocuments(this, state, taxonomy)
+    const taxonomy = options.taxonomy ?? await readTaxonomy(this)
+    /** The reader can omit conflicted sources; a bulk edit must not silently miss them.
+     * @type {import('./shared.js').OperationReport} */
+    const scan = await reconcileDocuments(this, state, taxonomy)
+    if (options.strict && scan.failed)
+      throw new WorkspaceError(`文稿扫描冲突：${scan.errors[0].title}，请检查来源后重新预览`, 409)
     for (/** Indexed record; unsupported kinds remain untouched on disk.
      * @type {import('./shared.js').StoredRecord} */
       const stored of Object.values(state.records)) {
