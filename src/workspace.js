@@ -9,6 +9,7 @@ import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
 import { modelConfigPath, readModelConfig } from './config.js'
 import { parseSettings } from './settings.js'
+import { readTaxonomy, taxonomyFields } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
 import { normalizeLink, relocateReferences } from './workflow.js'
 
