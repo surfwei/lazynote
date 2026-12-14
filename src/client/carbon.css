@@ -17,9 +17,15 @@
   font-display: swap;
 }
 :root {
-  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --mono: 'IBM Plex Mono', ui-monospace, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace;
+  --reading-size: 1.125rem;
+  --reading-width: 760px;
+  --space: 1rem;
+  --row-height: 2.75rem;
+  --overlay-shadow: 0 4px 16px rgb(0 0 0 / 24%);
   --gutter: clamp(1rem, 3vw, 2.5rem);
   --primary: #0f62fe;
+  --primary-hover: #0043ce;
   --on-primary: white;
   --ink: #161616;
   --muted: #525252;
@@ -32,11 +38,24 @@
   --accent-wash: #d0e2ff;
   --accent-rule: #0f62fe;
   --danger: #ba1b23;
-  color-scheme: light;
+  --code-string: #005d5d;
+  --code-type: #6929c4;
+  color-scheme: light dark;
   font-family: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   background: var(--canvas);
   color: var(--ink);
   accent-color: var(--primary);
+}
+:root[data-density='compact'] {
+  --space: .625rem;
+}
+@media (pointer: fine) {
+  :root[data-density='compact'] {
+    --row-height: 2.25rem;
+  }
+}
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -51,6 +70,8 @@
   --accent-wash: #002d9c;
   --accent-rule: #78a9ff;
   --danger: #ff8389;
+  --code-string: #3ddbd9;
+  --code-type: #d4bbff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
@@ -66,7 +87,13 @@
     --accent-wash: #002d9c;
     --accent-rule: #78a9ff;
     --danger: #ff8389;
+    --code-string: #3ddbd9;
+    --code-type: #d4bbff;
   }
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 @media (forced-colors: active) {
   :root:root:root {

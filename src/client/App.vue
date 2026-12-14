@@ -71,11 +71,14 @@ if (!isPublic)
 </template>
 
 <style scoped>
-.search-trigger { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; padding-inline: 8px; font-size: 16px; }
+.search-trigger { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; padding-inline: 8px; font-size: 1rem; }
 .search-trigger:hover { background: #393939; }
-.search-trigger kbd { font-size: 14px; color: #c6c6c6; }
+.search-trigger kbd { font-size: .875rem; color: #c6c6c6; }
 @media (width < 480px) {
   .search-trigger kbd { display: none; }
   .header-actions { gap: 8px; }
+}
+@media (width < 22rem) {
+  .readonly-label { display: none; }
 }
 </style>

@@ -1,35 +1,38 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { tabs } from './tabs.js'
 
-/** The active destination stays visible on the collapsed switcher.
- * @type {import('vue-router').RouteLocationNormalizedLoaded} */
-const route = useRoute()
-/** The desktop sidebar remains visible regardless of this narrow-screen preference.
+/** Desktop always shows navigation; on narrow screens leave space for the active form.
  * @type {import('vue').Ref<boolean>} */
 const expanded = ref(false)
-/** Move keyboard focus past the collapsed menu after navigation.
- * @type {import('vue').Ref<HTMLElement|null>} */
-const panel = ref(null)
-watch(route, /** Wait until the new panel is mounted.
- * @returns {void} Closes the compact navigation and focuses the panel.
+/** Keep focus out of the hidden navigation after selecting another form.
+ * @type {import('vue').TemplateRef<HTMLElement>} */
+const content = useTemplateRef('content')
+/** A confirmed navigation also covers keyboard history traversal.
+ * @type {import('vue-router').RouteLocationNormalizedLoaded} */
+const route = useRoute()
+watch(/** Observe actual page changes, not clicks that open another tab.
+ * @returns {string} Active settings path.
+ */ () => route.path, /** Reveal the start of the new form.
+ * @returns {void}
  */ () => {
   expanded.value = false
-  panel.value?.focus({ preventScroll: true })
-  window.scrollTo(0, 0)
+  content.value?.focus()
 }, { flush: 'post' })
 </script>
 
 <template>
-  <header class="setting-bar"><strong>懒记</strong> <span>设置中心</span></header>
-  <div class="setting-shell">
-    <button type="button" class="setting-switcher" :aria-expanded="expanded" aria-controls="setting-nav" @click="expanded = !expanded">
-      设置分组 · {{ route.name }} <span>{{ expanded ? '收起' : '展开' }}</span>
+  <header class="setting-bar">
+    <strong>懒记</strong> <span>设置中心</span>
+    <button type="button" aria-controls="setting-nav" :aria-expanded="expanded" @click="expanded = !expanded">
+      {{ expanded ? '收起分组' : '设置分组' }}
     </button>
-    <nav id="setting-nav" :class="{ expanded }" aria-label="设置分组">
+  </header>
+  <div class="setting-shell">
+    <nav id="setting-nav" aria-label="设置分组" :class="{ expanded }">
       <RouterLink v-for="tab in tabs" :key="tab.path" :to="tab.path">{{ tab.name }}</RouterLink>
     </nav>
-    <main ref="panel" tabindex="-1"><RouterView /></main>
+    <main ref="content" tabindex="-1"><RouterView /></main>
   </div>
 </template>
