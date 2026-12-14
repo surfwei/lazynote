@@ -17,6 +17,7 @@ const usage = `用法：lazynote <命令>
   tag 文件.md   为指定原稿或已归档文章生成标签，不归档
   blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
   archive       仅刷新已归档文章的本地正文和标签
+  taxonomy      查看主分类、规范标签、别名与转正门槛
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   update        按安装来源升级 LazyNote 自身
@@ -137,6 +138,17 @@ async function main() {
   /** The refresh flag accepts exactly one non-option Markdown archive path.
    * @type {string|undefined} */
   const refreshFile = refresh ? process.argv[4] : undefined
+  if (command === 'taxonomy') {
+    if (process.argv.length !== 3)
+      throw new Error(usage)
+    /** No model or network integrations are needed to inspect the dictionary.
+     * @type {[typeof import('./config.js'), typeof import('./workspace.js'), typeof import('./taxonomy.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { readTaxonomy, taxonomySummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./taxonomy.js'),
+    ])
+    console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
+    return
+  }
   if (command === 'add') {
     /** Immediate collection is opt-in, with or without a URL argument.
      * @type {boolean} */

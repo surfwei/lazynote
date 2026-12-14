@@ -11,6 +11,7 @@
   },
   "files": [
     "src/*.js",
+    "extension/",
     "dist/",
     "README.md",
     "docs/usage.md",
