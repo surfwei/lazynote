@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import dayjs from 'dayjs'
 import timezone from 'dayjs/plugin/timezone.js'
@@ -669,32 +669,57 @@ export class Workspace {
 
   /** Replace safe content atomically using a private temporary file.
  * @param {string} path Workspace-relative destination guarded against traversal and symlinks.
- * @param {string} content Exact UTF-8 contents to write.
+ * @param {string|null} content Exact UTF-8 contents, or null to roll back an exclusive creation.
+ * @param {string|null} [expected] Require these exact bytes after staging, or null for exclusive creation.
  * @returns {Promise<void>} Resolves after atomic replacement and temporary-file cleanup.
+ * @throws {WorkspaceError} An editor changed the destination while the replacement was being prepared.
  */
-  async atomic(path, content) {
+  async atomic(path, content, expected) {
     /** Validated absolute destination for the atomic content replacement.
  * @type {string} */
     const destination = await this.safePath(path)
-    await mkdir(dirname(destination), { recursive: true })
-    /** Unique private sibling file written before the final atomic rename.
- * @type {string} */
-    const temporary = `${destination}.tmp-${randomUUID()}`
+    if (content === null && typeof expected !== 'string')
+      throw new WorkspaceError('移除文件前必须核对原内容')
+    /** Only a replacement needs a staged sibling. Never unlink an unverified destination.
+     * @type {string|null} */
+    let temporary = content === null ? null : `${destination}.tmp-${randomUUID()}`
     try {
-      await writeFile(temporary, content, { flag: 'wx', mode: 0o600 })
-      await rename(temporary, destination)
+      if (temporary) {
+        await mkdir(dirname(destination), { recursive: true })
+        await writeFile(temporary, content, { flag: 'wx', mode: 0o600 })
+        if (expected !== undefined)
+          await this.safePath(path)
+      }
+      if (expected !== undefined) {
+        /** Compare raw bytes, not UTF-8 decoded with replacement characters.
+         * @type {boolean} */
+        let matches = false
+        try {
+          if (expected === null) {
+            // Unlike rename, link cannot overwrite a file created during the save.
+            await link(temporary, destination)
+            return
+          }
+          matches = Buffer.from(expected).equals(await readFile(destination))
+        }
+        catch (error) {
+          if (expected === null ? error.code !== 'EEXIST' : !isMissing(error))
+            throw error
+        }
+        if (!matches)
+          throw new WorkspaceError('文件已被修改。请保留输入，重新载入后再核对。', 409)
+      }
+      if (temporary) {
+        await rename(temporary, destination)
+        temporary = null
+      }
+      else {
+        await unlink(destination)
+      }
     }
     finally {
-      await unlink(temporary).catch(/** Ignore already-removed temporary files but propagate every other cleanup failure.
- * @param {unknown} error Failure encountered while removing the private temporary file.
- * @returns {void} Returns only when the temporary file is already absent.
- * @throws {Error} Rethrows cleanup failures other than ENOENT.
- */
-        (error) => {
-          if (!isMissing(error))
-            throw error
-        },
-      )
+      if (temporary)
+        await rm(temporary, { force: true })
     }
   }
 

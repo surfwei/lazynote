@@ -1,9 +1,10 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { parseDocument } from 'yaml'
 import { healthRoutes } from './setting-health.js'
 import { modelRoutes } from './setting-models.js'
 import { publishRoutes } from './setting-publish.js'
+import { revision } from './setting-revision.js'
 import { parseSettings } from './settings.js'
 import { taxonomyRoutes } from './setting-taxonomy.js'
 import { WorkspaceError } from './workspace.js'
@@ -13,14 +14,6 @@ import { WorkspaceError } from './workspace.js'
 /** General preferences are the only file this form can access.
  * @type {string} */
 const file = 'config/settings.yml'
-
-/** Distinguish a missing file from an edited, empty file.
- * @param {string|null} raw Exact disk contents.
- * @returns {string} Opaque optimistic revision.
- */
-function revision(raw) {
-  return createHash('sha256').update(JSON.stringify(raw)).digest('hex')
-}
 
 /** Project statistics without returning the index or private content.
  * @param {Workspace} workspace Bound startup directory.
@@ -83,7 +76,7 @@ async function update(workspace, body) {
     catch (error) {
       throw new WorkspaceError(error.message)
     }
-    await workspace.atomic(file, text)
+    await workspace.atomic(file, text, raw)
     return { settings, revision: revision(text) }
   })
 }

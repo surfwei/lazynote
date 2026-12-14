@@ -1,11 +1,44 @@
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { createSettingApplication } from '../src/setting-api.js'
 import { Workspace } from '../src/workspace.js'
+
+vi.mock('node:fs/promises', /** Keep real disk I/O and allow an editor to run just after a write.
+ * @param {Function} original Native filesystem module loader.
+ * @returns {Promise<object>} Real filesystem with an interceptable write boundary.
+ */ async (original) => {
+  /** Unmodified filesystem calls, also available through the default import.
+   * @type {typeof import('node:fs/promises')} */
+  const native = await original()
+  return { ...native, writeFile: vi.fn(native.writeFile) }
+})
+
+/** Finish an independent editor save while a replacement is staged, without timers.
+ * @param {string} file Absolute destination.
+ * @param {() => Promise<void>} edit Editor action.
+ * @returns {void} Restore ordinary writes at test teardown.
+ */
+function duringSave(file, edit) {
+  vi.mocked(writeFile).mockImplementation(/** Pause after the temporary sibling is durable to the reader.
+   * @param {string} path File being written.
+   * @param {string} data Actual save data.
+   * @param {object} options File creation options.
+   * @returns {Promise<void>} Both operations complete before installation resumes.
+   */ async (path, data, options) => {
+    await fs.writeFile(path, data, options)
+    if (path.startsWith(`${file}.tmp-`))
+      await edit()
+  })
+  onTestFinished(/** Remove the test-specific editor.
+   * @returns {void} Other tests use normal disk writes.
+   */ () => {
+    vi.mocked(writeFile).mockReset()
+  })
+}
 
 /** Run the actual management API without requiring browser assets.
  * @returns {Promise<{root:string,url:string,headers:Record<string,string>}>} Isolated workspace and its authenticated settings endpoint.
@@ -89,4 +122,113 @@ test('设置按修订保存，拒绝冲突、未知字段和任意路径', /** S
   await writeFile(join(root, 'config/settings.yml'), 'home: blogs\n')
   expect((await save({ home: 'tags' })).status).toBe(409)
   expect(await (await fetch(url, { headers })).json()).toMatchObject({ data: { settings: { home: 'blogs' } } })
+})
+
+test.each([
+  ['settings', 'config/settings.yml', { settings: { home: 'notes' } }],
+  ['models', 'config/models.yml', { profiles: { models: [] } }],
+  ['models/prompt', 'config/prompts/taxonomy.md', { prompt: '优先使用规范名称' }],
+  ['taxonomy', 'config/taxonomy.yml', { taxonomy: { threshold: 5 } }],
+])('%s 保存过程中直接修改文件，保留外部修订并提示重载', /** Editor changes after validation must still win.
+ * @param {string} route Protected endpoint.
+ * @param {string} path Independent file.
+ * @param {object} changes Valid form submission.
+ * @returns {Promise<void>} Exact disk bytes remain the editor's.
+ */ async (route, path, changes) => {
+  /** Authenticated client in a private workspace.
+   * @type {Awaited<ReturnType<typeof startSetting>>} */
+  const { root, url, headers } = await startSetting()
+  /** Real settings form and current revision.
+   * @type {URL} */
+  const endpoint = new URL(route, url)
+  /** Revision captured before the save.
+   * @type {object} */
+  const { data } = await (await fetch(endpoint, { headers })).json()
+  /** Only a comment changes; parsing the same fields is insufficient.
+   * @type {string} */
+  const file = join(root, path)
+  /** Exact new editor text.
+   * @type {string} */
+  const edited = `# 编辑器\r\n${await readFile(file, 'utf8')}`
+  duringSave(file, /** Write independently of the workspace lock.
+   * @returns {Promise<void>} Editor save.
+   */ () => fs.writeFile(file, edited))
+  /** Submit through the protected HTTP endpoint.
+   * @type {Response} */
+  const response = await fetch(endpoint, { headers, method: 'PUT', body: JSON.stringify({ revision: data.revision, ...changes }) })
+  expect(response.status).toBe(409)
+  expect((await response.json()).message).toContain('重新载入')
+  expect(await readFile(file, 'utf8')).toBe(edited)
+})
+
+test('发布保存后段发生冲突，保留两处编辑器改动并恢复其余文件', /** One editor changes both an installed rule and the staged manifest's destination.
+ * @returns {Promise<void>} Only the service's own unmodified changes are rolled back.
+ */ async () => {
+  /** Real three-file save in an isolated workspace.
+   * @type {Awaited<ReturnType<typeof startSetting>>} */
+  const { root, url, headers } = await startSetting()
+  /** One revision covers all three editable files and general preferences.
+   * @type {URL} */
+  const endpoint = new URL('publish', url)
+  /** Original settings.
+   * @type {object} */
+  const { data } = await (await fetch(endpoint, { headers })).json()
+  /** Installation of this file should be undone even when rules cannot be restored.
+   * @type {string} */
+  const seo = await readFile(join(root, 'config/seo.yml'), 'utf8')
+  /** Editor-owned rules.
+   * @type {string} */
+  const rules = join(root, 'config/publish.yml')
+  /** Last file in the submitted save.
+   * @type {string} */
+  const manifest = join(root, 'publish.txt')
+  duringSave(manifest, /** Change both destinations before the save continues.
+   * @returns {Promise<void>} Complete independent writes.
+   */ async () => {
+    await fs.writeFile(rules, 'exclude: [private/]\n')
+    await fs.writeFile(manifest, '# editor\n')
+  })
+  /** Every submitted field differs from the original.
+   * @type {object} */
+  const body = { ...data, seo: { ...data.seo, title: '站点' }, exclude: ['notes.md'], manifest: '# form\n' }
+  expect((await fetch(endpoint, { headers, method: 'PUT', body: JSON.stringify(body) })).status).toBe(409)
+  expect(await readFile(manifest, 'utf8')).toBe('# editor\n')
+  expect(await readFile(rules, 'utf8')).toBe('exclude: [private/]\n')
+  expect(await readFile(join(root, 'config/seo.yml'), 'utf8')).toBe(seo)
+})
+
+test('发布回滚不能删除解码后相同但字节不同的新文件', /** Simulate an editor writing non-UTF-8 bytes to a newly created SEO file.
+ * @returns {Promise<void>} A failed multi-file save does not unlink another writer's bytes.
+ */ async () => {
+  /** Older workspace without SEO configuration.
+   * @type {Awaited<ReturnType<typeof startSetting>>} */
+  const { root, url, headers } = await startSetting()
+  /** Missing at the approved revision.
+   * @type {string} */
+  const seo = join(root, 'config/seo.yml')
+  await rm(seo)
+  /** Protected publication endpoint.
+   * @type {URL} */
+  const endpoint = new URL('publish', url)
+  /** Protected publication form.
+   * @type {object} */
+  const { data } = await (await fetch(endpoint, { headers })).json()
+  /** Exact external edit, not its lossy UTF-8 projection.
+   * @type {Buffer} */
+  let edited
+  /** Trigger a conflict on the last file.
+   * @type {string} */
+  const manifest = join(root, 'publish.txt')
+  duringSave(manifest, /** A malformed byte decodes to the same replacement character.
+   * @returns {Promise<void>} Both files now belong to the editor.
+   */ async () => {
+    edited = Buffer.from((await readFile(seo, 'utf8')).replace('\uFFFD', '\xFF'), 'latin1')
+    await fs.writeFile(seo, edited)
+    await fs.writeFile(manifest, '# editor\n')
+  })
+  /** Use ASCII elsewhere so only the replacement character's encoding changes.
+   * @type {object} */
+  const body = { ...data, seo: { ...data.seo, title: '\uFFFD' }, manifest: '# form\n' }
+  expect((await fetch(endpoint, { headers, method: 'PUT', body: JSON.stringify(body) })).status).toBe(409)
+  expect(await readFile(seo)).toEqual(edited)
 })

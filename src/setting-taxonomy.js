@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto'
 import { parseDocument } from 'yaml'
 import { countTags } from './candidates.js'
+import { revision } from './setting-revision.js'
 import { applyTagChanges, previewTagChanges } from './tag-governance.js'
 import { validateTaxonomy } from './taxonomy.js'
 import { WorkspaceError } from './workspace.js'
@@ -10,14 +10,6 @@ import { WorkspaceError } from './workspace.js'
 /** The only file editable by the taxonomy form.
  * @type {string} */
 const file = 'config/taxonomy.yml'
-
-/** Include comments and distinguish an absent file from an empty file.
- * @param {string|null} raw Exact source revision.
- * @returns {string} Optimistic concurrency token.
- */
-function revision(raw) {
-  return createHash('sha256').update(JSON.stringify(raw)).digest('hex')
-}
 
 /** Share the CLI schema and expose only its validation diagnostics.
  * @param {unknown} value Parsed configuration or form input.
@@ -99,11 +91,10 @@ async function update(workspace, body) {
     /** Keep an exact prior version for recovery.
      * @type {string} */
     const text = document.toString()
-    if (raw === null)
-      await workspace.exclusive(file, text)
-    else if (text !== raw) {
-      await workspace.preserve('taxonomy', raw)
-      await workspace.replaceSource(file, raw, text)
+    if (text !== raw) {
+      if (raw !== null)
+        await workspace.preserve('taxonomy', raw)
+      await workspace.atomic(file, text, raw)
     }
     return { revision: revision(text) }
   })
