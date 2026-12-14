@@ -1,3 +1,5 @@
+@import './carbon.css';
+
 /* Explicit browser baseline: the interface and rendered Markdown share no framework reset. */
 *,
 *::before,
@@ -59,7 +61,7 @@ img, video {
   height: auto;
 }
 code, kbd, samp, pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-family: var(--mono);
   font-size: 1em;
   font-feature-settings: normal;
   font-variation-settings: normal;
@@ -76,34 +78,8 @@ progress { vertical-align: baseline; }
 textarea { resize: vertical; }
 [hidden]:where(:not([hidden="until-found"])) { display: none !important; }
 
-@font-face {
-  font-family: WenKai;
-  src: url("./fonts/LXGWWenKaiGB-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: WenKai;
-  src: url("./fonts/LXGWWenKaiGB-Medium.woff2") format("woff2");
-  font-weight: 500;
-  font-display: swap;
-}
 :root {
-  font-family: WenKai, "PingFang SC", sans-serif;
   font-size: 112.5%;
-  color: var(--ink);
-  background: var(--canvas);
-  font-synthesis: none;
-  --ink: #242321;
-  --muted: #625d54;
-  --canvas: #edeae2;
-  --paper: #faf8f0;
-  --paper-inset: #f0ece2;
-  --rule: #d7d0c2;
-  --accent: #2d459c;
-  --accent-hover: #233678;
-  --accent-wash: #e4e9f8;
-  --accent-rule: #9ba9d5;
   --page-gutter: max(32px, calc((100vw - 1440px) / 2));
 }
 * {
@@ -196,24 +172,32 @@ p {
   display: grid;
   height: 100dvh;
   overflow: hidden;
-  grid-template-rows: 64px minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 .app-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--page-gutter);
-  background: var(--paper);
-  border-bottom: 1px solid var(--rule);
+  padding-inline: var(--gutter);
+  background: #161616;
+  color: #fff;
+  border-bottom: 1px solid #393939;
+}
+.app-header :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 .brand {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
   text-decoration: none;
-  font-size: 28px;
-  font-weight: 500;
-  letter-spacing: -1px;
+  font-size: 20px;
+  font-weight: 600;
 }
 .brand span {
-  color: var(--accent);
+  color: #78a9ff;
 }
 .header-actions {
   display: flex;
@@ -221,7 +205,7 @@ p {
   gap: 1rem;
 }
 .readonly-label {
-  color: var(--muted);
+  color: #c6c6c6;
   font-size: 14px;
 }
 .main-workspace {
@@ -840,7 +824,7 @@ p {
   font-size: 14px;
 }
 .markdown code {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: 0.88em;
   padding: 2px 5px;
   background: var(--paper-inset);
@@ -928,7 +912,7 @@ p {
   margin-bottom: 18px;
 }
 .reader-details code {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: inherit;
   overflow-wrap: anywhere;
 }
@@ -998,9 +982,6 @@ p {
 @media (max-width: 720px) {
   :root {
     --page-gutter: 20px;
-  }
-  .app-shell {
-    grid-template-rows: 56px minmax(0, 1fr);
   }
   .workspace-content {
     width: calc(100% - 40px);
