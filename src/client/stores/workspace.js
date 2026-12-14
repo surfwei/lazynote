@@ -5,6 +5,8 @@ import { defineStore } from 'pinia'
 import { computed, ref, toRef, watch } from 'vue'
 import XEUtils from 'xe-utils'
 import { readWorkspace } from '../api/modules/workspace.api.js'
+import { formatDay } from '../locale.js'
+import { preferences } from '../preferences.js'
 import { useErrors } from './errors.js'
 
 dayjs.extend(utc)
@@ -471,13 +473,13 @@ function createWorkspace() {
       = `${record.title}\n${record.content}\n${record.collectedTitle || ''}\n${record.collectedContent || ''}\n${record.description || ''}\n${record.siteName || ''}\n${record.author || ''}\n${record.url || ''}\n${record.resolvedUrl || ''}\n${record.tags.join(' ')}`.toLocaleLowerCase()
     return text.includes(keyword)
   }
-  /** Match the snapshot's Chinese topic ordering.
+  /** Order tied topics using the workspace language.
    * @param {string} left First topic.
    * @param {string} right Second topic.
    * @returns {number} Locale ordering.
    */
   function compareTags(left, right) {
-    return left.localeCompare(right, 'zh-CN')
+    return left.localeCompare(right, preferences.value?.language ?? 'zh-CN')
   }
   /** Read the active category's filter presentation without changing article constraints.
    * @returns {import('../types.js').TagView} In-memory disclosure and tag-name search.
@@ -688,6 +690,9 @@ export function localDay(value, zone) {
  * @returns {string} Compact local display date.
  */
 export function displayDate(value, zone) {
-  return localDay(value, zone).replaceAll('-', '.') || value
+  /** Convert instants before formatting; explicit calendar days must not shift.
+   * @type {string} */
+  const day = localDay(value, zone)
+  return day ? formatDay(day) : '日期未知'
 }
 export { useWorkspace }

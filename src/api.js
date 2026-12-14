@@ -61,10 +61,17 @@ export function createApplication(workspace) {
     })
   app.get('/api/workspace', /**
    * Return the current workspace using the standard response envelope.
-   * @param {import('express').Request} _req Incoming request.
+   * @param {import('express').Request} req Incoming request.
    * @param {import('express').Response} res Outgoing response.
    * @returns {Promise<void>} Completes the snapshot response.
-   */ async (_req, res) => {
+   */ async (req, res) => {
+      /** An old tab may still have another directory's local history and scroll positions.
+       * @type {string|undefined} */
+      const expected = req.get('X-LazyNote-Workspace')
+      if (expected && expected !== await workspaceId(workspace.root)) {
+        res.status(409).json({ code: 409, data: null, message: '此地址已切换工作区，请重新加载网页后再阅读。' })
+        return
+      }
       res.json({
         code: 0,
         data: await workspace.snapshot(),

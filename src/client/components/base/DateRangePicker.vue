@@ -1,6 +1,7 @@
 <script setup>
 import dayjs from 'dayjs'
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { formatDay } from '../../locale.js'
 import BaseIcon from './BaseIcon.vue'
 
 /** Committed inclusive boundaries and workspace-local current day.
@@ -109,7 +110,7 @@ const todayIso = computed(/** Resolve the local current calendar date.
 const display = computed(/** Format committed endpoints without exposing draft state.
  * @returns {string} Range text or selection prompt.
  */ () => parseDate(props.start) && parseDate(props.end)
-    ? `${props.start.replaceAll('-', '.')} → ${props.end.replaceAll('-', '.')}`
+    ? `${formatDay(props.start)} → ${formatDay(props.end)}`
     : '选择日期范围',
 )
 /** Ordered highlighted bounds: draft replaces the entire committed highlight.

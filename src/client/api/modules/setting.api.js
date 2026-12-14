@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { shallowRef } from 'vue'
+import { applyLocale } from '../../locale.js'
 
 /** The authorized entry opens General first. Share its validated appearance without a second workspace scan.
  * @type {import('vue').ShallowRef<import('../../appearance.js').Appearance|null>} */
@@ -40,6 +41,7 @@ export async function settingApi(method, path, body) {
   if (response.status !== 200 || result?.code !== 0)
     throw Object.assign(new Error(result?.message || '设置服务响应无效'), { status: response.status })
   if (path === 'settings') {
+    applyLocale(result.data.settings)
     /** Keep the shell independent of each form's mutable draft.
      * @type {import('../../appearance.js').Appearance} */
     const { theme, density, fontSize, lineWidth } = result.data.settings
