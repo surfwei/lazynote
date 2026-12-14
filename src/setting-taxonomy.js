@@ -67,7 +67,7 @@ async function overview(workspace) {
   const { taxonomy } = parseFile(raw)
   /** No model needed for usage counts.
    * @type {{records:import('./shared.js').NoteRecord[]}} */
-  const { records } = await workspace.snapshot({ taxonomy, checkModel: false })
+  const { records } = await workspace.liveRecords({ taxonomy })
   return { revision: revision(raw), taxonomy, usage: countTags(records, taxonomy).tags }
 }
 
