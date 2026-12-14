@@ -168,6 +168,8 @@ lazynote publish "$HOME/Documents/public-notes"
 
 公开站点生成有正文和真实内链的静态 HTML、分类、标签、年月归档及站点地图。站点地址和索引许可在设置中心或 `config/seo.yml` 中配置。仅公开集合参与搜索、推荐和统计。
 
+`topics` 下用 `categories/<slug>` 指定分类，用 `tags/<slug>` 指定标签。例如 `tags/js: {description: JavaScript 笔记, index: true}` 只授权对应标签。旧配置只写 `js` 时，须在整个词典中唯一才能生效。分类与标签同名时，两页都不会继承这条说明或许可，请在设置中心明确选择类型再保存。
+
 选中博客的 Markdown 源文件及其元数据、注释都可在公开仓库阅读。确认整份原文、图片、收藏标签和网址都能公开，并检查暂存的完整变更。仅在独立的发布检出目录暂存，不要从原始工作区执行 `git add .`：
 
 ```sh
