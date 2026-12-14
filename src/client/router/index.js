@@ -4,17 +4,16 @@ import ReaderPage from '../features/workspace/ReaderPage.vue'
 import TopicPage from '../features/workspace/TopicPage.vue'
 import WorkspacePage from '../features/workspace/WorkspacePage.vue'
 import { preferences } from '../preferences.js'
-import { homeRoute, isPublic } from '../public-mode.js'
 /** Keep at most twenty route positions in memory; never persist private navigation state.
  * @type {Map<string,{top:number,focusId?:string}>}
  */
 const positions = new Map()
 
-/** Resolve after preferences load, never replacing direct links or the public blog.
+/** Resolve after preferences load, never replacing direct links.
  * @returns {{name:string}} Validated startup destination or the shell's own home.
  */
 function defaultEntry() {
-  return { name: isPublic ? homeRoute : preferences.value?.home ?? homeRoute }
+  return { name: preferences.value?.home ?? 'home' }
 }
 
 /** Route the card workspace while leaving all scrolling in the layout-owned main element.
@@ -24,13 +23,11 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', redirect: defaultEntry },
-    ...isPublic ? [] : [
-      { path: '/home', name: 'home', component: HomePage, meta: { home: true } },
-      { path: '/notes', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
-      { path: '/categories', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
-      { path: '/tags', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
-      { path: '/archives', name: 'archives', component: WorkspacePage, meta: { category: 'archives' } },
-    ],
+    { path: '/home', name: 'home', component: HomePage, meta: { home: true } },
+    { path: '/notes', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
+    { path: '/categories', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
+    { path: '/tags', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
+    { path: '/archives', name: 'archives', component: WorkspacePage, meta: { category: 'archives' } },
     {
       path: '/links',
       name: 'links',
@@ -43,13 +40,13 @@ const router = createRouter({
       component: WorkspacePage,
       meta: { category: 'article' },
     },
-    ...isPublic ? [] : [{
+    {
       path: '/topics/:tag',
       name: 'topic',
       component: TopicPage,
       props: true,
       meta: { topic: true },
-    }],
+    },
     { path: '/record/:id', name: 'record', component: ReaderPage },
     { path: '/:pathMatch(.*)*', redirect: defaultEntry },
   ],
@@ -73,7 +70,7 @@ function restoreScroll(to, from, saved) {
    */
   function restore() {
     // Local records resume once the title and body have actually mounted, including on direct visits.
-    if (isPublic || to.name !== 'record')
+    if (to.name !== 'record')
       document.querySelector('[data-scroll-root]')?.scrollTo({ top })
     if (saved && from.meta.topic && typeof from.params.tag === 'string')
       document.getElementById(`topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
@@ -101,7 +98,7 @@ function restoreScroll(to, from, saved) {
  * @returns {boolean} Continue navigation.
  */
 function saveScroll(to, from) {
-  if (!isPublic && from.name === 'record')
+  if (from.name === 'record')
     return true
   /** A record can occur in more than one home section. Restore the actual link, even after advancing in the reader.
    * @type {string|undefined} */

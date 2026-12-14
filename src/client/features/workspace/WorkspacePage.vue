@@ -6,7 +6,6 @@ import BaseIcon from '../../components/base/BaseIcon.vue'
 import DateRangePicker from '../../components/base/DateRangePicker.vue'
 import FilterSelect from '../../components/base/FilterSelect.vue'
 import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
-import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
 import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
@@ -40,7 +39,7 @@ const labels = {
 /** The side index shows only categories available in the active workspace.
  * @type {import('../../types.js').Navigation[]}
  */
-const navigation = isPublic ? ['article', 'link'] : ['note', 'article', 'link', 'categories', 'tags', 'archives']
+const navigation = ['note', 'article', 'link', 'categories', 'tags', 'archives']
 watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
 /** An empty collection needs guidance, while an empty intersection needs a reset.
  * @type {import('vue').ComputedRef<boolean>} */
@@ -201,15 +200,15 @@ onBeforeUnmount(dispose)
       </nav>
       <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
         <template #search>
-          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="`搜索${kinds[store.nav]?.label || '当前列表'}…`"></label>
+          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" :placeholder="`搜索${kinds[store.nav]?.label || '当前列表'}…`"></label>
         </template>
         <div class="linked-filters">
-          <div v-if="!isPublic || store.nav === 'article'" class="date-filters" role="group" :aria-label="isPublic || store.nav === 'note' ? '日期' : '归档日期'">
+          <div class="date-filters" role="group" :aria-label="store.nav === 'note' ? '日期' : '归档日期'">
             <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-            <span v-if="!isPublic && store.nav !== 'link' && store.nav !== 'note' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
+            <span v-if="store.nav !== 'link' && store.nav !== 'note' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
           </div>
-          <FilterSelect v-if="!isPublic && store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
-          <fieldset v-if="!isPublic && store.nav === 'article'" class="archive-filters">
+          <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
+          <fieldset v-if="store.nav === 'article'" class="archive-filters">
             <legend class="sr-only">博客归档状态</legend>
             <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
             <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
@@ -223,7 +222,7 @@ onBeforeUnmount(dispose)
         <div class="collection-intro">
           <h1>{{ labels[store.nav] }}</h1>
           <span v-if="store.snapshot" role="status">{{ store.filtered.length }} 条 · 每页 24 条</span>
-          <p v-if="!isPublic && store.nav !== 'categories' && store.nav !== 'tags'" class="workflow-note">
+          <p v-if="store.nav !== 'categories' && store.nav !== 'tags'" class="workflow-note">
             <template v-if="store.nav === 'link'">
               在 <code>links.md</code> 每行写一个网址。收藏：<code>lazynote link</code>
             </template>
@@ -259,7 +258,7 @@ onBeforeUnmount(dispose)
           />
         </div>
       </header>
-      <TopicLinks v-if="!isPublic" heading="常用主题" />
+      <TopicLinks heading="常用主题" />
       <div v-if="store.error" class="notice notice-error" role="alert">
         <span>{{ store.snapshot ? "刷新失败，保留上次内容。" : "读取失败。" }} {{ store.error }}</span><button class="text-button" @click="store.retry">
           重试
@@ -271,7 +270,7 @@ onBeforeUnmount(dispose)
         </button>
       </div>
       <div v-if="store.loading && store.elapsed >= 3" class="notice" role="status">
-        <span>{{ isPublic ? '正在读取公开内容…' : '正在读取本地文件…' }}</span><template v-if="store.elapsed >= 8">
+        <span>正在读取本地文件…</span><template v-if="store.elapsed >= 8">
           <button class="text-button" @click="store.cancel">
             取消读取
           </button><button class="text-button" @click="store.retry">
@@ -284,7 +283,7 @@ onBeforeUnmount(dispose)
       v-if="!store.snapshot && store.loading"
       class="skeleton-grid"
       role="status"
-      :aria-label="isPublic ? '正在读取公开内容' : '正在读取本地文件'"
+      aria-label="正在读取本地文件"
     >
       <article v-for="n in 6" :key="n" class="skeleton-card">
         <div class="skeleton-line short" />
@@ -301,8 +300,8 @@ onBeforeUnmount(dispose)
       </button>
     </section>
     <section v-else-if="!store.filtered.length && !hasFilters" class="results-empty">
-      <h2>{{ isPublic ? '还没有公开内容' : `暂无${labels[store.nav]}记录` }}</h2>
-      <button class="text-button" @click="store.refresh">{{ isPublic ? '刷新内容' : '刷新文件' }}</button>
+      <h2>{{ `暂无${labels[store.nav]}记录` }}</h2>
+      <button class="text-button" @click="store.refresh">刷新文件</button>
     </section>
     <section v-else-if="!store.filtered.length" class="results-empty">
       <h2>没有匹配内容</h2>

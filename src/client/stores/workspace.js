@@ -5,7 +5,6 @@ import { defineStore } from 'pinia'
 import { computed, ref, toRef, watch } from 'vue'
 import XEUtils from 'xe-utils'
 import { readWorkspace } from '../api/modules/workspace.api.js'
-import { isPublic } from '../public-mode.js'
 import { useErrors } from './errors.js'
 
 dayjs.extend(utc)
@@ -63,7 +62,7 @@ function createWorkspace() {
   /** Selected content category, independent of source-file contents.
    * @type {import('vue').Ref<import('../types.js').Navigation>}
    */
-  const nav = ref(isPublic ? 'article' : 'link')
+  const nav = ref('link')
   /** Full-text keyword, retained across file refreshes.
    * @type {import('vue').Ref<string>}
    */
@@ -210,7 +209,7 @@ function createWorkspace() {
   watch(resourceFilter, resetLinkPage, { flush: 'sync' })
   watch(pageCount, clampPage, { flush: 'sync' })
 
-  /** Return changed publication filters to their first result.
+  /** Return changed list filters to their first result.
    * @returns {void}
    */
   function resetBlogPage() {
@@ -356,7 +355,7 @@ function createWorkspace() {
      * @type {import('../../shared.js').NoteRecord} */ const record of records.value) {
       /** Preserve authored calendar days and convert instants in the workspace's zone.
        * @type {string} */
-      const date = record.archivedAt || (isPublic || record.kind === 'note' || record.archivePath ? record.date : '')
+      const date = record.archivedAt || (record.kind === 'note' || record.archivePath ? record.date : '')
       if (date) {
         /** A malformed instant has no usable period.
          * @type {string} */

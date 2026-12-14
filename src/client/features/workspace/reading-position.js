@@ -2,7 +2,6 @@ import { onMounted, shallowRef, watch } from 'vue'
 import { useEventListener } from 'vue-hooks-plus'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { preferences } from '../../preferences.js'
-import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
 import { readingHistory } from '../../stores/home.js'
 import { readingPosition } from '../../stores/reading.js'
@@ -80,17 +79,15 @@ export function useReadingPosition() {
    * @returns {void}
    */ () => { root.value = document.querySelector('[data-scroll-root]') })
   useEventListener('scroll', updateTop, { target: root, passive: true })
-  if (!isPublic) {
-    watch([() => root.value, () => store.selected?.id], resume, { flush: 'post' })
-    onBeforeRouteUpdate(remember)
-    onBeforeRouteLeave(remember)
-    useEventListener('visibilitychange', /** Mobile browsers may suspend the tab without a pagehide event.
-     * @returns {void}
-     */ () => {
-      if (document.hidden)
-        remember()
-    }, { target: document })
-    useEventListener('pagehide', remember, { target: window })
-  }
+  watch([() => root.value, () => store.selected?.id], resume, { flush: 'post' })
+  onBeforeRouteUpdate(remember)
+  onBeforeRouteLeave(remember)
+  useEventListener('visibilitychange', /** Mobile browsers may suspend the tab without a pagehide event.
+   * @returns {void}
+   */ () => {
+    if (document.hidden)
+      remember()
+  }, { target: document })
+  useEventListener('pagehide', remember, { target: window })
   return { showTop, backToTop }
 }

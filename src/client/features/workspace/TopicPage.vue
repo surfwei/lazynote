@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { topicArchive, topicPage } from '../../../topics.js'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { kinds } from '../../presentation.js'
-import { homeRoute } from '../../public-mode.js'
 import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
@@ -65,7 +64,7 @@ function goBack() {
   if (router.options.history.state.back)
     router.back()
   else
-    void router.replace({ name: homeRoute })
+    void router.replace({ name: 'home' })
 }
 /** Keep browser and keyboard context aligned after navigation, not on background refreshes.
  * @returns {void}
@@ -123,7 +122,7 @@ onBeforeUnmount(store.cancel)
       <TopicLinks heading="相近主题" :tags="archive.related.slice(0, 6)" />
       <section v-if="!results.total" class="results-empty">
         <h2>这个主题下还没有记录</h2>
-        <RouterLink class="text-button" :to="{ name: homeRoute }">返回首页</RouterLink>
+        <RouterLink class="text-button" :to="{ name: 'home' }">返回首页</RouterLink>
       </section>
       <section v-for="group in results.groups" :key="group.kind" class="topic-section" :aria-busy="store.loading">
         <h2>{{ kinds[group.kind].label }}</h2>
