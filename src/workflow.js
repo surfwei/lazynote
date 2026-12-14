@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { isScalar, parseDocument } from 'yaml'
 
 /** Markdown structure is used only to locate code and verify relocated references.
  * @type {InstanceType<typeof MarkdownIt>}
@@ -22,13 +23,18 @@ export function normalizeLink(line) {
   return url.href
 }
 
-/** Rewrite local Markdown/HTML attachment targets for a root-to-monthly move.
+/** Rewrite local Markdown/HTML attachments and cover paths without rewriting prose.
  * @param {string} text Authored Markdown.
  * @param {string} prefix Relative route back to the content root.
+ * @param {string} [sourceDirectory] Slash-separated original directory relative to that root.
+ * @param {Set<string>} [paths] Collect decoded local targets for filesystem symlink validation.
  * @returns {string} Markdown whose relative references retain the same targets.
  * @throws {Error} Rejects ambiguous local reference syntax before destructive changes.
  */
-export function relocateReferences(text, prefix) {
+export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
+  /** Source directory names are filesystem text, not yet URL encoded.
+   * @type {string[]} */
+  const directory = sourceDirectory === '.' ? [] : sourceDirectory.split('/').map(encodeURIComponent)
   /** Relocate one reference, leaving explicit protocols and fragment links alone.
    * @param {string} target Original target.
    * @returns {string} Relocated target.
@@ -36,17 +42,40 @@ export function relocateReferences(text, prefix) {
   function move(target) {
     if (!target || /^(?:[a-z][a-z\d+.-]*:|\/|#)/i.test(target))
       return target
-      /** Current decoded value.
- * @type {string}
- */
-    let decoded
-    try {
-      decoded = decodeURIComponent(target)
+    /** Preserve query and fragment bytes outside the filesystem path.
+     * @type {string} */
+    const path = target.split(/[?#]/, 1)[0]
+    if (!path)
+      return target
+    if (path.includes('//'))
+      throw new Error('附件引用包含不明确的空路径段')
+    /** Resolve parent segments only as far as the workspace root.
+     * @type {string[]} */
+    const parts = [...directory]
+    for (/** Keep the original encoding of non-navigation segments.
+     * @type {string} */ const part of path.split('/')) {
+      /** Reject encoded separators and ambiguous navigation before rewriting.
+       * @type {string} */
+      let decoded
+      try { decoded = decodeURIComponent(part) }
+      catch { throw new Error('附件引用编码无效，请先修正引用') }
+      if (/[\/\\\0]/.test(decoded) || (decoded.startsWith('.') && part !== '.' && part !== '..'))
+        throw new Error('附件引用包含不安全或不明确的路径')
+      if (part === '..') {
+        if (!parts.length)
+          throw new Error('附件引用包含不安全的上级路径，请先改为工作区内路径')
+        paths?.add(decodeURIComponent(parts.join('/')))
+        parts.pop()
+      }
+      else if (part !== '.')
+        parts.push(part)
     }
-    catch { throw new Error('附件引用编码无效，请先修正引用') }
-    if (decoded.includes('\\') || /(?:^|\/)\.\.(?:\/|$)/.test(decoded) || decoded.includes('\0'))
-      throw new Error('附件引用包含不安全的上级路径，请先改为工作区内路径')
-    return prefix + target.replace(/^\.\//, '')
+    /** Reuse normalized paths for both output and filesystem checks.
+     * @type {string} */
+    const relative = parts.join('/')
+    if (relative)
+      paths?.add(decodeURIComponent(relative))
+    return prefix + relative + target.slice(path.length)
   }
   /** Current offsets value.
  * @type {number[]}
@@ -86,6 +115,35 @@ export function relocateReferences(text, prefix) {
   /** Nonoverlapping replacements applied from right to left.
    * @type {{start: number; end: number; value: string}[]} */
   const changes = []
+  if (front) {
+    /** Only the cover scalar is relocated; leave comments, dates and custom metadata alone.
+     * @type {number} */
+    const offset = text.indexOf('\n') + 1
+    /** Parse exactly the YAML, with ranges relative to its first line.
+     * @type {import('yaml').Document} */
+    const metadata = parseDocument(front[0].slice(offset).replace(/---(?:\r?\n)?$/, ''))
+    if (metadata.errors.length)
+      throw new Error('文章 YAML 头部无效，无法安全重定位附件')
+    /** Alias or composite covers cannot be changed without potentially changing other fields.
+     * @type {unknown} */
+    const cover = metadata.get('cover', true)
+    if (cover !== undefined) {
+      if (!isScalar(cover) || !cover.range || (cover.value !== null && typeof cover.value !== 'string') || cover.anchor)
+        throw new Error('封面附件引用不明确，请指定单个路径')
+      if (cover.value) {
+        /** Replace exactly one scalar, retaining its original inline comment.
+         * @type {string} */
+        const next = move(cover.value)
+        if (next !== cover.value) {
+          changes.push({
+            start: offset + cover.range[0],
+            end: offset + cover.range[1],
+            value: cover.type === 'PLAIN' ? next : JSON.stringify(next),
+          })
+        }
+      }
+    }
+  }
   /** Identify literal source offsets that must not be rewritten.
    * @param {number} position Source offset.
    * @returns {boolean} Whether rewriting is forbidden.
