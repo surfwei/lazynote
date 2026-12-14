@@ -124,15 +124,17 @@ const vue = {
   },
 }
 
-try {
-  await mkdir(staging, { recursive: true })
-  // Copy every public asset verbatim, including the full offline Mermaid browser bundle.
-  await cp(join(root, 'public'), staging, { recursive: true })
+/** Bundle isolated entry points so Web and published sites cannot import management code.
+ * @param {string} directory Standalone frontend output root.
+ * @param {string} source Entry module relative to the repository.
+ * @returns {Promise<string[]>} Inventory of emitted asset paths for this entry only.
+ */
+async function buildFrontend(directory, source) {
   /** Production browser bundle and its complete emitted asset list.
    * @type {import('bun').BuildOutput} */
   const result = await Bun.build({
-    entrypoints: [join(root, 'src/client/main.js')],
-    outdir: staging,
+    entrypoints: [join(root, source)],
+    outdir: directory,
     target: 'browser',
     format: 'esm',
     splitting: true,
@@ -164,7 +166,7 @@ try {
    * @param {string} path Absolute emitted file path.
    * @returns {string} Root-relative URL.
    * @type {(path:string)=>string} */
-  const assetUrl = path => `/${relative(staging, path).split('\\').join('/')}`
+  const assetUrl = path => `/${relative(directory, path).split('\\').join('/')}`
   /** HTML source with local entry references rewritten after bundling.
    * @type {string} */
   let html = await readFile(join(root, 'index.html'), 'utf8')
@@ -181,12 +183,21 @@ try {
   html = html.replace('</head>', `${css.map(/** Link every stylesheet without runtime style injection.
    * @param {import('bun').BuildArtifact} file Emitted stylesheet.
    * @returns {string} Local stylesheet link. */ file => `  <link rel="stylesheet" href="${assetUrl(file.path)}" />`).join('\n')}\n  </head>`)
-  await Bun.write(join(staging, 'index.html'), html)
-  // Do not discard the last successful build on a compiler or asset failure.
-  await Bun.write(join(staging, 'publication-assets.json'), JSON.stringify(result.outputs.map(/** List installation-owned assets for static publication.
+  await Bun.write(join(directory, 'index.html'), html)
+  return result.outputs.map(/** List installation-owned assets for static publication.
    * @param {import('bun').BuildArtifact} file Emitted file.
    * @returns {string} Asset path relative to the frontend build.
-   */ file => assetUrl(file.path).slice(1))))
+   */ file => assetUrl(file.path).slice(1))
+}
+
+try {
+  await mkdir(staging, { recursive: true })
+  await cp(join(root, 'public'), staging, { recursive: true })
+  /** Never include the setting bundle in the reader's export manifest.
+   * @type {string[]} */
+  const assets = await buildFrontend(staging, 'src/client/main.js')
+  await Bun.write(join(staging, 'publication-assets.json'), JSON.stringify(assets))
+  await buildFrontend(join(staging, 'setting'), 'src/client/settings/main.js')
   await rm(output, { recursive: true, force: true })
   await rename(staging, output)
 }

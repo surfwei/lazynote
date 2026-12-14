@@ -21,6 +21,7 @@ const usage = `用法：lazynote <命令>
   taxonomy      查看主分类、规范标签、别名与转正门槛
   tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
+  setting [--port 端口] [--open]  单独启动设置中心，默认从 4320 开始；请勿分享授权地址
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   publish 仓库目录 --preview  只读预览新增、变更和撤下范围
   update        按安装来源升级 LazyNote 自身
@@ -224,12 +225,12 @@ async function main() {
     if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--template'))
       throw new Error(usage)
   }
-  else if (command === 'web') {
-    /** Load frontend tooling only for web, leaving tag and archive independent from the web server.
+  else if (command === 'web' || command === 'setting') {
+    /** Load frontend tooling only for the explicitly selected local service.
      * @type {typeof import('./server.js')}
      */
     const { start } = await import('./server.js')
-    await start(process.argv.slice(3))
+    await start(command, process.argv.slice(3))
     return
   }
   else if (command !== 'archive' || process.argv.length !== 3) {

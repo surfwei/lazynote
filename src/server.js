@@ -3,47 +3,48 @@ import { extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { createApplication } from './api.js'
+import { createSettingApplication } from './setting-api.js'
 import { workspaceRoot } from './config.js'
 import { startLocalService } from './local-service.js'
 import { Workspace } from './workspace.js'
 
-/** Serve the installed production frontend and readonly API on loopback.
+/** Serve one installed frontend and its corresponding API on loopback.
+ * @param {'web'|'setting'} kind Explicit service, never derived from HTTP input.
  * @param {string[]} args Explicit web options.
  * @returns {Promise<void>} Resolves after the loopback server is listening and shutdown handlers are installed.
  * @throws {Error} Rejects missing built assets, workspace failures, or listener startup failures.
  */
-export async function start(args) {
+export async function start(kind, args) {
   /** Bun flattens the compiled entry into its virtual root; npm retains the src directory.
    * @type {boolean} */
   const compiled = import.meta.url.startsWith('file:///$bunfs/')
   /** Installation-owned frontend, never the caller's content directory or original build machine.
    * @type {string} */
-  const frontendRoot = fileURLToPath(new URL(compiled ? './dist/' : '../dist/', import.meta.url))
+  const frontendRoot = join(fileURLToPath(new URL(compiled ? './dist/' : '../dist/', import.meta.url)), kind === 'setting' ? 'setting' : '')
   try {
     await access(join(frontendRoot, 'index.html'))
   }
   catch {
     throw new Error('缺少网页构建产物：源码安装请在安装目录执行 bun run build；npm 或原生安装请重新安装完整的 LazyNote 发行包')
   }
-  /** Content workspace exposed only through readonly browser routes.
- * @type {import('./workspace.js').Workspace} */
+  /** Both services bind to the explicitly selected directory only.
+   * @type {Workspace} */
   const workspace = new Workspace(workspaceRoot())
-  await startLocalService(workspace, 'web', args, /** Assemble the readonly frontend only for a new listener.
-   * @returns {import('express').Express} Application with no management routes.
-   */ () => webApplication(workspace, frontendRoot, compiled))
-  console.log('按需另开终端执行：lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
+  await startLocalService(workspace, kind, args, /** Never mount management endpoints in Web.
+   * @param {string} token Listener-specific management capability.
+   * @returns {import('express').Express} One API plus its own frontend.
+   */ token => withFrontend(kind === 'web' ? createApplication(workspace) : createSettingApplication(workspace, token), frontendRoot, compiled))
+  if (kind === 'web')
+    console.log('按需另开终端执行：lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
 }
 
 /** Restrict static responses to the installed or embedded frontend.
- * @param {import('./workspace.js').Workspace} workspace Selected workspace.
+ * @param {import('express').Express} app Already protected local API.
  * @param {string} frontendRoot Installation-owned built assets.
  * @param {boolean} compiled Whether the installation is an embedded Bun executable.
- * @returns {import('express').Express} Protected reader application.
+ * @returns {import('express').Express} Local service.
  */
-function webApplication(workspace, frontendRoot, compiled) {
-  /** Same-origin readonly API application receiving frontend middleware after its protected routes.
- * @type {import('express').Express} */
-  const app = createApplication(workspace)
+function withFrontend(app, frontendRoot, compiled) {
   app.use(/** Keep diagrams and code local even while a renderer creates temporary DOM.
    * @param {import('express').Request} _request Static frontend request.
    * @param {import('express').Response} response Frontend response carrying the browser policy.
@@ -51,6 +52,12 @@ function webApplication(workspace, frontendRoot, compiled) {
    * @returns {void} Applies the same policy to source and native installations.
    */
     (_request, response, next) => {
+      // Only canonical public asset paths; in particular Web must never serve dist/setting.
+      if (!/^\/(?:index\.html|(?:assets|vendor)\/[\w.-]+(?:\/[\w.-]+)*|[\w.-]+\.txt)?$/.test(_request.path)
+        || _request.path.split('/').includes('..')) {
+        response.sendStatus(404)
+        return
+      }
       // Carbon icons use local data-URI masks; network images remain prohibited.
       response.setHeader('Content-Security-Policy', 'default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src data:; font-src \'self\'; connect-src \'self\'; object-src \'none\'; frame-src \'none\'; base-uri \'none\'')
       next()
