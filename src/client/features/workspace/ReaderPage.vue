@@ -6,16 +6,25 @@ import BaseIcon from '../../components/base/BaseIcon.vue'
 import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl, titleOf } from '../../presentation.js'
 import { sanitizePublicMarkup } from '../../public-markup.js'
 import { homeRoute, isPublic } from '../../public-mode.js'
+import { useReading } from '../../stores/reading.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
 import MarkdownContent from './components/MarkdownContent.vue'
 import ReaderBacklinks from './components/ReaderBacklinks.vue'
+import ReaderCopy from './components/ReaderCopy.vue'
 import ReaderTopics from './components/ReaderTopics.vue'
 import RecordTags from './components/RecordTags.vue'
+import { useReadingPosition } from './reading-position.js'
 
 /** Shared readonly snapshot and retrieval actions.
  * @type {ReturnType<typeof useWorkspace>}
  */
 const store = useWorkspace()
+/** The original results remain independent of refreshed files and list pagination.
+ * @type {ReturnType<typeof useReading>} */
+const reading = useReading()
+/** Restore the rendered record, not the list that happens to precede it.
+ * @type {ReturnType<typeof useReadingPosition>} */
+const { showTop, backToTop } = useReadingPosition()
 /** Current record route.
  * @type {ReturnType<typeof useRoute>}
  */
@@ -36,6 +45,12 @@ const references = computed(/** Index the full workspace, not just filtered card
  */
 function readerHref(target) {
   return router.resolve({ name: 'record', params: { id: target.id } }).href
+}
+/** Share the canonical reader route, never transient query parameters or private filter state.
+ * @returns {string} Absolute address usable in a new browser tab.
+ */
+function readerLink() {
+  return new URL(readerHref(store.selected), window.location.origin + window.location.pathname).href
 }
 /** Supply both ordinary and collected Markdown with the same lookup.
  * @type {import('vue').ComputedRef<import('../../../references.js').ReferenceContext>}
@@ -177,6 +192,7 @@ function quotePath(path) {
  */
 function dispose() {
   generation += 1
+  reading.start([])
   store.cancel()
   if (document.title === pageTitle)
     document.title = originalTitle
@@ -216,7 +232,7 @@ onBeforeUnmount(dispose)
         </template>
       </div>
       <template v-if="store.selected">
-        <h1 id="reader-title">
+        <h1 id="reader-title" tabindex="-1">
           {{ titleOf(store.selected) }}
         </h1>
         <div class="reader-meta">
@@ -230,17 +246,21 @@ onBeforeUnmount(dispose)
           </template>
         </div>
         <RecordTags class="reader-tags" :tags="store.selected.tags" :active-tags="store.nav === store.selected.kind ? store.selectedTags : []" @select="openTag" />
+        <div :key="store.selected.id" class="reader-origin">
+          <ReaderCopy label="复制链接" :text="readerLink" />
+          <template v-if="store.selected.kind === 'link' && safeUrl(store.selected.url)">
+            <a class="original-link" :href="safeUrl(store.selected.url)" :title="store.selected.url" target="_blank" rel="noopener noreferrer">
+              阅读原文<BaseIcon name="arrow" />
+            </a>
+            <ReaderCopy label="复制原网址" :text="() => store.selected.url" />
+          </template>
+        </div>
         <div v-if="!isPublic && store.selected.kind === 'link' && (store.selected.siteName || store.selected.author)" class="reader-byline">
           <span v-if="store.selected.siteName">{{ store.selected.siteName }}</span>
           <span v-if="store.selected.author">{{ store.selected.author }}</span>
         </div>
         <p v-if="!isPublic && store.selected.kind === 'link' && store.selected.description" class="reader-lead">
           {{ store.selected.description }}
-        </p>
-        <p v-if="store.selected.kind === 'link' && store.selected.url" class="reader-origin">
-          <a class="original-link" :href="safeUrl(store.selected.url) || undefined" :title="store.selected.url" target="_blank" rel="noopener noreferrer">
-            阅读原文<BaseIcon name="arrow" />
-          </a>
         </p>
         <template v-if="isPublic">
           <div v-if="store.selected.kind === 'article'" ref="publishedBody" class="markdown published-markdown" />
@@ -266,6 +286,7 @@ onBeforeUnmount(dispose)
         <template v-if="store.selected.kind !== 'link'">
           <MarkdownContent
             v-if="store.selected.content.trim()"
+            :key="store.selected.id"
             :content="store.selected.content"
             :context="referenceContext"
           />
@@ -274,7 +295,7 @@ onBeforeUnmount(dispose)
           </p>
         </template>
         <section v-if="store.selected.kind === 'link' && store.selected.resourceType === 'article'" class="collected-section" aria-label="收藏文章正文">
-          <MarkdownContent v-if="store.selected.collectedContent?.trim()" :content="store.selected.collectedContent" :context="referenceContext" />
+          <MarkdownContent v-if="store.selected.collectedContent?.trim()" :key="store.selected.id" :content="store.selected.collectedContent" :context="referenceContext" />
           <p v-else class="notice" :class="{ 'notice-error': store.selected.collectionStatus === 'error' }" role="status">
             已收藏，正文未保存{{ store.selected.collectionError ? `：${store.selected.collectionError}` : "" }}。运行 <code>lazynote link --retry</code> 补全正文。
           </p>
@@ -285,6 +306,17 @@ onBeforeUnmount(dispose)
         <p v-if="store.selected.kind === 'link' && (!store.selected.resourceType || store.selected.resourceType === 'unknown')" class="reader-hint">
           资源类型待识别，已保留原链接及可用元信息。
         </p>
+        <nav v-if="reading.cursor" class="reader-sequence" aria-label="连续阅读">
+          <RouterLink v-if="reading.cursor.previous" replace rel="prev" :to="{ name: 'record', params: { id: reading.cursor.previous } }">
+            <BaseIcon name="previous" />上一篇
+          </RouterLink>
+          <span v-else>已是首篇</span>
+          <span>{{ reading.cursor.index }} / {{ reading.cursor.total }}</span>
+          <RouterLink v-if="reading.cursor.next" replace rel="next" :to="{ name: 'record', params: { id: reading.cursor.next } }">
+            下一篇<BaseIcon name="next" />
+          </RouterLink>
+          <span v-else>已是末篇</span>
+        </nav>
         <ReaderBacklinks :records="references.backlinks(store.selected)" />
         <ReaderTopics />
         <footer class="source-footer">
@@ -390,10 +422,18 @@ onBeforeUnmount(dispose)
         </button>
       </section>
     </section>
+    <button v-if="showTop" type="button" class="back-top icon-button" aria-label="返回顶部" @click="backToTop">
+      <BaseIcon name="top" />
+    </button>
   </article>
 </template>
 
 <style scoped>
+.reader-origin, .reader-sequence { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.reader-origin a, .reader-sequence a { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent); }
+.reader-sequence { justify-content: space-between; margin-block: 1.5rem; border-block: 1px solid var(--rule); color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.reader-sequence a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.back-top { min-block-size: 44px; min-inline-size: 44px; }
 .published-markdown :deep(img) { max-inline-size: 100%; block-size: auto; }
 .published-markdown :deep(.table-scroll) { max-inline-size: 100%; overflow-x: auto; margin-block: 16px; }
 .published-markdown :deep(.align-left) { text-align: left; }

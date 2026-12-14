@@ -21,6 +21,9 @@ const usage = `用法：lazynote <命令>
   archive       仅刷新已归档文章的本地正文和标签
   taxonomy      查看主分类、规范标签、别名与转正门槛
   tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
+  tags normalize [--apply [修订]]  预览确定别名与近义建议；仅应用确定别名
+  tags rename 原词 新词 [--apply [修订]]  预览改名，保留原地址
+  tags merge 原词 目标词 [--apply [修订]]  预览合并，保留目标地址及双方别名
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   publish 仓库目录 --preview  只读预览新增、变更和撤下范围
@@ -159,6 +162,42 @@ async function main() {
       import('./config.js'), import('./workspace.js'), import('./taxonomy.js'),
     ])
     console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
+    return
+  }
+  if (command === 'tags' && (file === 'normalize' || file === 'rename' || file === 'merge')) {
+    /** Only dictionary edits take two explicit terms.
+     * @type {number} */
+    const end = file === 'normalize' ? 4 : 6
+    /** Direct confirmation previews the current scope, or checks a previous revision.
+     * @type {boolean} */
+    const apply = process.argv[end] === '--apply'
+    if (process.argv.length !== end && !(apply && (process.argv.length === end + 1 || process.argv.length === end + 2)))
+      throw new Error(usage)
+    if (end === 6 && (process.argv[4].startsWith('-') || process.argv[5].startsWith('-')))
+      throw new Error(usage)
+    /** Never pass options or additional operands as part of the target name.
+     * @type {import('./tag-governance.js').TagRequest} */
+    const request = file === 'normalize' ? { action: file } : { action: file, from: process.argv[4], to: process.argv[5] }
+    /** Governance never initializes a workspace or contacts a model.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./tag-governance.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { previewTagChanges, applyTagChanges, governanceSummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./tag-governance.js'),
+    ])
+    /** All reads and writes target only this explicitly selected workspace.
+     * @type {Workspace} */
+    const workspace = new Workspace(workspaceRoot())
+    /** Match a supplied revision or bind explicit confirmation to a fresh preview.
+     * @type {string|undefined} */
+    let revision = process.argv[end + 1]
+    if (revision === undefined) {
+      /** Show the complete current scope before writing.
+       * @type {import('./tag-governance.js').TagPreview} */
+      const preview = await previewTagChanges(workspace, request)
+      console.log(governanceSummary(preview))
+      revision = preview.revision
+    }
+    if (apply)
+      console.log(governanceSummary(await applyTagChanges(workspace, request, revision), true))
     return
   }
   if (command === 'tags') {

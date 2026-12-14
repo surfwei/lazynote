@@ -8,7 +8,7 @@ import { readTaxonomy, taxonomyIndex, termKey, validateTaxonomy } from './taxono
  * @param {string} name Authored topic.
  * @returns {boolean} Whether the topic can form a single-line entry and a readable address.
  */
-function validName(name) {
+export function validName(name) {
   return !/[\p{Cc}\p{Cf}]/u.test(name) && /[\p{L}\p{N}]/u.test(name)
 }
 
@@ -104,7 +104,7 @@ export async function readTagReport(workspace) {
  * @param {Set<string>} reserved Slugs of existing entries and earlier promotions.
  * @returns {string} New stable slug.
  */
-function reserveSlug(name, reserved) {
+export function reserveSlug(name, reserved) {
   /** Use only letter and number runs, including non-Latin scripts.
    * @type {string} */
   const base = termKey(name).match(/[\p{L}\p{N}]+/gu).join('-')

@@ -61,7 +61,9 @@ function restoreScroll(to, from, saved) {
    * @returns {void}
    */
   function restore() {
-    document.querySelector('[data-scroll-root]')?.scrollTo({ top })
+    // Local records resume once the title and body have actually mounted, including on direct visits.
+    if (isPublic || to.name !== 'record')
+      document.querySelector('[data-scroll-root]')?.scrollTo({ top })
     if (saved && from.meta.topic && typeof from.params.tag === 'string')
       document.getElementById(`topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
     if (saved && (to.meta.category || to.meta.topic) && typeof from.params.id === 'string') {
@@ -69,7 +71,10 @@ function restoreScroll(to, from, saved) {
        * @returns {void} Restores keyboard context when the original card is still present.
        */
       function focusCard() {
-        document.getElementById(`record-${position?.recordId ?? from.params.id}`)?.focus({ preventScroll: true })
+        /** A refresh may have removed the card while the reader was open.
+         * @type {HTMLElement|null} */
+        const target = document.getElementById(`record-${position?.recordId ?? from.params.id}`) ?? document.querySelector('[data-scroll-root]')
+        target?.focus({ preventScroll: true })
       }
       requestAnimationFrame(focusCard)
     }
@@ -83,9 +88,11 @@ function restoreScroll(to, from, saved) {
  * @returns {boolean} Continue navigation.
  */
 function saveScroll(to, from) {
+  if (!isPublic && from.name === 'record')
+    return true
   positions.set(from.fullPath, {
     top: document.querySelector('[data-scroll-root]')?.scrollTop || 0,
-    recordId: from.meta.category && typeof to.params.id === 'string' ? to.params.id : undefined,
+    recordId: (from.meta.category || from.meta.topic) && typeof to.params.id === 'string' ? to.params.id : undefined,
   })
   if (positions.size > 20)
     positions.delete(positions.keys().next().value)
