@@ -61,7 +61,9 @@ test('中文主题与标准技术名均可写入标签，并消除重复项', /*
         /** Classifier configured against the local topic response fixture.
  * @type {import('../src/shared.js').Tagger} */
         const tagger = createTagger({ baseURL, apiKey: 'fixture-key', model: 'fixture-model' })
-        expect(await tagger({ title: '跨端开发规范', content: '使用 uni-app 和 TypeScript 开发多端应用。' })).toEqual(['前端开发', 'uni-app', 'TypeScript'])
+        expect(await tagger({ title: '跨端开发规范', content: '使用 uni-app 和 TypeScript 开发多端应用。' })).toEqual({
+          category: null, tags: ['前端开发', 'uni-app', 'TypeScript'],
+        })
       })
   })
 

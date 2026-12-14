@@ -6,6 +6,7 @@
  * @property {string} title Display title recorded at the last archive.
  * @property {string} date Calendar date recorded in archive metadata.
  * @property {string} body Exact marker-free source body retained by the last archive.
+ * @property {string|null} category Primary domain selected for the archived copy.
  * @property {string[]} tags Topic tags written by the last archive.
  * @property {string | null} url Public URL written by the last archive.
  * @property {string|null} [collectedTitle] Actual public or explicitly supplied bookmark title; null when only the URL is known.
@@ -25,7 +26,7 @@
 
 /**
  * Internal index record with independent classification freshness and a frozen archive projection.
- * @typedef {NoteRecord & {hash: string; taggedHash: string | null; archived: ArchivedProjection | null; resourceTypeOverride?: ResourceType; pendingArchiveRevision?: string|null}} StoredRecord
+ * @typedef {NoteRecord & {hash: string; taggedHash: string | null; generatedTags?: string[]; archived: ArchivedProjection | null; resourceTypeOverride?: ResourceType; pendingArchiveRevision?: string|null}} StoredRecord
  */
 
 /**
@@ -159,10 +160,16 @@
  */
 
 /**
+ * @typedef {{category:string|null,tags:string[]}} Classification
+ * @typedef {{taxonomy?:import('./taxonomy.js').Taxonomy,prompt?:string,categoryLocked?:boolean,tagsLocked?:boolean}} ClassificationOptions
+ */
+
+/**
  * Classify source material without generating filenames or changing source content.
  * @callback Tagger
  * @param {TagInput} input Untrusted source title and body to classify.
- * @returns {Promise<string[]>} Unique validated topic tags, including standard technical names.
+ * @param {ClassificationOptions} [options] Local dictionary, protected fields and classification preferences.
+ * @returns {Promise<Classification|string[]>} Full classification or topics from a topic-only provider.
  */
 
 /**

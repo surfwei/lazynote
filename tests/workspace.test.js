@@ -1157,7 +1157,7 @@ test('manual resource type, title and description are readonly snapshot inputs a
     expect(tagger).toHaveBeenLastCalledWith({
       title: '我的公开视频',
       content: expect.stringContaining('讲解图形渲染的公开视频。'),
-    })
+    }, expect.objectContaining({ categoryLocked: false, tagsLocked: false }))
     await store.archive()
     await store.link({ retry: true })
     expect((await store.snapshot()).records).toMatchObject([

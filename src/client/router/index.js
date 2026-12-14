@@ -1,9 +1,10 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import ReaderPage from '../features/workspace/ReaderPage.vue'
+import TopicPage from '../features/workspace/TopicPage.vue'
 import WorkspacePage from '../features/workspace/WorkspacePage.vue'
-import { homeRoute } from '../public-mode.js'
+import { homeRoute, isPublic } from '../public-mode.js'
 /** Keep at most twenty route positions in memory; never persist private navigation state.
- * @type {Map<string,number>}
+ * @type {Map<string,{top:number,recordId?:string}>}
  */
 const positions = new Map()
 /** Route the card workspace while leaving all scrolling in the layout-owned main element.
@@ -13,6 +14,12 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: '/', redirect: { name: homeRoute } },
+    ...isPublic ? [] : [
+      { path: '/notes', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
+      { path: '/categories', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
+      { path: '/tags', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
+      { path: '/archives', name: 'archives', component: WorkspacePage, meta: { category: 'archives' } },
+    ],
     {
       path: '/links',
       name: 'links',
@@ -25,6 +32,13 @@ const router = createRouter({
       component: WorkspacePage,
       meta: { category: 'article' },
     },
+    ...isPublic ? [] : [{
+      path: '/topics/:tag',
+      name: 'topic',
+      component: TopicPage,
+      props: true,
+      meta: { topic: true },
+    }],
     { path: '/record/:id', name: 'record', component: ReaderPage },
     { path: '/:pathMatch(.*)*', redirect: { name: homeRoute } },
   ],
@@ -37,23 +51,25 @@ const router = createRouter({
  * @returns {false} Prevent Vue Router from scrolling the document window.
  */
 function restoreScroll(to, from, saved) {
-  /** Remembered main-root position is only used for history traversal.
-   * @type {number}
-   */
-  const top = saved
-    ? positions.get(to.fullPath) || 0
-    : 0
+  /** Restore the originating card even if the reader advanced to a different page.
+   * @type {{top:number,recordId?:string}|undefined} */
+  const position = saved ? positions.get(to.fullPath) : undefined
+  /** Only a history traversal inherits scroll.
+   * @type {number} */
+  const top = position?.top ?? 0
   /** Wait for the routed content to mount before applying the layout position.
    * @returns {void}
    */
   function restore() {
     document.querySelector('[data-scroll-root]')?.scrollTo({ top })
-    if (saved && to.meta.category && typeof from.params.id === 'string') {
+    if (saved && from.meta.topic && typeof from.params.tag === 'string')
+      document.getElementById(`topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
+    if (saved && (to.meta.category || to.meta.topic) && typeof from.params.id === 'string') {
       /** Wait one additional frame for the restored list layout.
        * @returns {void} Restores keyboard context when the original card is still present.
        */
       function focusCard() {
-        document.getElementById(`record-${from.params.id}`)?.focus({ preventScroll: true })
+        document.getElementById(`record-${position?.recordId ?? from.params.id}`)?.focus({ preventScroll: true })
       }
       requestAnimationFrame(focusCard)
     }
@@ -67,7 +83,10 @@ function restoreScroll(to, from, saved) {
  * @returns {boolean} Continue navigation.
  */
 function saveScroll(to, from) {
-  positions.set(from.fullPath, document.querySelector('[data-scroll-root]')?.scrollTop || 0)
+  positions.set(from.fullPath, {
+    top: document.querySelector('[data-scroll-root]')?.scrollTop || 0,
+    recordId: from.meta.category && typeof to.params.id === 'string' ? to.params.id : undefined,
+  })
   if (positions.size > 20)
     positions.delete(positions.keys().next().value)
   return true

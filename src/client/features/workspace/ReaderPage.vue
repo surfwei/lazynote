@@ -9,6 +9,7 @@ import { homeRoute, isPublic } from '../../public-mode.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
 import MarkdownContent from './components/MarkdownContent.vue'
 import ReaderBacklinks from './components/ReaderBacklinks.vue'
+import ReaderTopics from './components/ReaderTopics.vue'
 import RecordTags from './components/RecordTags.vue'
 
 /** Shared readonly snapshot and retrieval actions.
@@ -139,7 +140,10 @@ function backToList() {
    * @type {unknown}
    */
   const back = router.options.history.state.back
-  if (!missingRecord.value && typeof back === 'string' && /^\/(?:links|blogs)(?:[?#]|$)/.test(back))
+  /** Both a filtered list and a topic own their original card context.
+   * @type {import('vue-router').RouteMeta|undefined} */
+  const origin = typeof back === 'string' ? router.resolve(back).meta : undefined
+  if (!missingRecord.value && (origin?.category || origin?.topic))
     router.back()
   else
     void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : homeRoute })
@@ -282,6 +286,7 @@ onBeforeUnmount(dispose)
           资源类型待识别，已保留原链接及可用元信息。
         </p>
         <ReaderBacklinks :records="references.backlinks(store.selected)" />
+        <ReaderTopics />
         <footer class="source-footer">
           <details :key="store.selected.id" class="reader-details" :open="store.selected.kind === 'article'">
             <summary>{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</summary>

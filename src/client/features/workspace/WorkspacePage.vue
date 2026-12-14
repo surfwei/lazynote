@@ -1,7 +1,7 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEventListener, useInterval } from 'vue-hooks-plus'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import DateRangePicker from '../../components/base/DateRangePicker.vue'
 import FilterSelect from '../../components/base/FilterSelect.vue'
@@ -9,8 +9,11 @@ import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
 import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
 import { useWorkspace } from '../../stores/workspace.js'
+import LibraryBrowse from './components/LibraryBrowse.vue'
+import NoteDirectory from './components/NoteDirectory.vue'
 import RecordCard from './components/RecordCard.vue'
 import ArticleFilters from './components/ArticleFilters.vue'
+import TopicLinks from './components/TopicLinks.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
 
 /** All user filters and request state live in the shared store.
@@ -21,11 +24,24 @@ const store = useWorkspace()
  * @type {ReturnType<typeof useRoute>}
  */
 const route = useRoute()
-watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
+/** Keep the names of mixed browsing sections separate from record kinds.
+ * @type {Record<import('../../types.js').Navigation,string>} */
+const labels = {
+  note: kinds.note.label, article: kinds.article.label, link: kinds.link.label,
+  categories: '分类', tags: '标签', archives: '时间归档',
+}
 /** The side index shows only categories available in the active workspace.
  * @type {import('../../types.js').Navigation[]}
  */
-const navigation = isPublic ? ['article', 'link'] : ['link', 'article']
+const navigation = isPublic ? ['article', 'link'] : ['note', 'article', 'link', 'categories', 'tags', 'archives']
+watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
+/** An empty collection needs guidance, while an empty intersection needs a reset.
+ * @type {import('vue').ComputedRef<boolean>} */
+const hasFilters = computed(/** Check only the active section's constraints.
+ * @returns {boolean} Whether clearing the current filters can change results.
+ */ () => Boolean(store.query || store.selectedTags.length || store.dateStart || store.dateEnd
+  || store.kindFilter || store.category !== '' || store.period
+  || (store.nav === 'link' && store.resourceFilter) || (store.nav === 'article' && store.blogFilter !== 'all')))
 /** Attach to App's shared list and reader scroll element.
  * @type {import('vue').Ref<HTMLElement|null>}
  */
@@ -56,14 +72,14 @@ let frame = 0
 watch(filterContext, revealFilteredResults, { flush: 'post' })
 
 /** Observe article constraints only; candidate-name search never moves article results.
- * @returns {string[]} Active category and its article-filter signature.
+ * @returns {(string|null)[]} Active category and its article-filter signature.
  */
 function filterContext() {
-  return [store.nav, store.query, JSON.stringify(store.selectedTags), store.dateStart, store.dateEnd, store.resourceFilter, store.blogFilter]
+  return [store.nav, store.query, JSON.stringify(store.selectedTags), store.dateStart, store.dateEnd, store.resourceFilter, store.blogFilter, store.category, store.kindFilter, store.period]
 }
 /** Reveal the first result without stealing filter focus or changing sidebar scroll.
- * @param {string[]} current New active constraints.
- * @param {string[]} previous Previous constraints.
+ * @param {(string|null)[]} current New active constraints.
+ * @param {(string|null)[]} previous Previous constraints.
  * @returns {void}
  */
 function revealFilteredResults(current, previous) {
@@ -79,19 +95,19 @@ function revealFilteredResults(current, previous) {
     root.value.scrollTo({ top: Math.max(0, top - root.value.clientHeight + 160) })
 }
 /** Read only route metadata so retained filters never decide the active page.
- * @returns {unknown} Declared category of the current list route.
+ * @returns {import('../../types.js').Navigation|undefined} Declared section of the current list route.
  */
 function routeCategory() {
   return route.meta.category
 }
 /** Select the routed category before rendering and leave reader titles to its own page.
- * @param {unknown} category Category declared by a canonical list route.
+ * @param {import('../../types.js').Navigation|undefined} category Section declared by a canonical list route.
  * @returns {void}
  */
 function selectCategory(category) {
-  if (category === 'link' || category === 'article') {
+  if (navigation.includes(category)) {
     store.nav = category
-    document.title = `${kinds[category].label} · 懒记`
+    document.title = `${labels[category]} · 懒记`
   }
 }
 /** Change pages through the shared scroll root and restore keyboard context.
@@ -145,14 +161,6 @@ function setDateRange(range) {
   store.dateStart = range.start
   store.dateEnd = range.end
 }
-/** Keep a shared list read alive between category pages, matching former tab switches.
- * @param {import('vue-router').RouteLocationNormalized} to Destination route.
- * @returns {void} Cancel only when leaving the list for an independent page.
- */
-function leaveWorkspace(to) {
-  if (!to.meta.category)
-    store.cancel()
-}
 /** Release DOM measurements, pending frames and requests on page removal.
  * @returns {void}
  */
@@ -165,17 +173,15 @@ useEventListener('scroll', scheduleScroll, { target: root, passive: true })
 useInterval(store.updateClock, 60000)
 onMounted(mount)
 onBeforeUnmount(dispose)
-onBeforeRouteLeave(leaveWorkspace)
-onBeforeRouteUpdate(store.cancel)
 </script>
 
 <template>
   <div class="workspace-content" :class="{ 'workspace-content--narrow': narrow }">
     <aside ref="sidebar" class="workspace-sidebar" aria-label="分类与筛选">
       <h2 class="workspace-side-title">
-        分类
+        浏览
       </h2>
-      <nav class="content-tabs" aria-label="内容类型">
+      <nav class="content-tabs" aria-label="内容浏览">
         <RouterLink
           v-for="key in navigation"
           :key="key"
@@ -183,18 +189,17 @@ onBeforeRouteUpdate(store.cancel)
           active-class="active"
           :aria-current="store.nav === key ? 'page' : undefined"
         >
-          <i class="record-icon" :class="kinds[key].icon" aria-hidden="true" />
-          {{ kinds[key].label }}
+          {{ labels[key] }}
         </RouterLink>
       </nav>
       <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
         <template #search>
-          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="store.nav === 'link' ? '搜索收藏…' : '搜索文章…'"></label>
+          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">{{ isPublic ? (store.nav === 'link' ? '搜索标题、网址或标签' : '搜索标题、正文或标签') : '搜索标题、正文、公开描述、站点、作者或标签' }}</span><input v-model="store.query" type="search" :placeholder="`搜索${kinds[store.nav]?.label || '当前列表'}…`"></label>
         </template>
         <div class="linked-filters">
-          <div v-if="!isPublic || store.nav === 'article'" class="date-filters" role="group" :aria-label="isPublic ? '日期' : '归档日期'">
+          <div v-if="!isPublic || store.nav === 'article'" class="date-filters" role="group" :aria-label="isPublic || store.nav === 'note' ? '日期' : '归档日期'">
             <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-            <span v-if="!isPublic && store.nav === 'article' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
+            <span v-if="!isPublic && store.nav !== 'link' && store.nav !== 'note' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
           </div>
           <FilterSelect v-if="!isPublic && store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
           <fieldset v-if="!isPublic && store.nav === 'article'" class="archive-filters">
@@ -209,20 +214,30 @@ onBeforeRouteUpdate(store.cancel)
     <div class="workspace-results">
       <header ref="heading" class="collection-heading" tabindex="-1">
         <div class="collection-intro">
-          <h1>{{ kinds[store.nav].label }}</h1>
+          <h1>{{ labels[store.nav] }}</h1>
           <span v-if="store.snapshot" role="status">{{ store.filtered.length }} 条 · 每页 24 条</span>
-          <p v-if="!isPublic" class="workflow-note">
+          <p v-if="!isPublic && store.nav !== 'categories' && store.nav !== 'tags'" class="workflow-note">
             <template v-if="store.nav === 'link'">
               在 <code>links.md</code> 每行写一个网址。收藏：<code>lazynote link</code>
             </template>
+            <template v-else-if="store.nav === 'article'">
+              在 <code>drafts/</code> 写草稿。归档：<code>lazynote blog 文件.md</code>
+            </template>
+            <template v-else-if="store.nav === 'note'">
+              在 <code>notes/</code> 中按目录存放 Markdown 笔记。
+            </template>
             <template v-else>
-              预览草稿：<code>lazynote tag 文件.md</code> · 归档：<code>lazynote blog 文件.md</code>
+              按笔记收录日期、博客和收藏归档日期浏览，不含草稿。
             </template>
           </p>
         </div>
         <div class="collection-actions">
+          <div v-if="store.nav === 'note'" role="group" aria-label="笔记视图" class="note-views">
+            <button type="button" :aria-pressed="store.noteView === 'tree'" @click="store.noteView = 'tree'">目录树</button>
+            <button type="button" :aria-pressed="store.noteView === 'cards'" @click="store.noteView = 'cards'">卡片</button>
+          </div>
           <button
-            v-if="store.query || store.selectedTags.length || (store.nav === 'link' && store.resourceFilter) || store.dateStart || store.dateEnd"
+            v-if="hasFilters"
             class="text-button"
             @click="store.clearFilters"
           >
@@ -237,6 +252,7 @@ onBeforeRouteUpdate(store.cancel)
           />
         </div>
       </header>
+      <TopicLinks v-if="!isPublic" heading="常用主题" />
       <div v-if="store.error" class="notice notice-error" role="alert">
         <span>{{ store.snapshot ? "刷新失败，保留上次内容。" : "读取失败。" }} {{ store.error }}</span><button class="text-button" @click="store.retry">
           重试
@@ -256,6 +272,7 @@ onBeforeRouteUpdate(store.cancel)
           </button>
         </template>
       </div>
+    <LibraryBrowse v-if="store.snapshot && !kinds[store.nav]" />
     <section
       v-if="!store.snapshot && store.loading"
       class="skeleton-grid"
@@ -276,17 +293,18 @@ onBeforeRouteUpdate(store.cancel)
         重新读取
       </button>
     </section>
-    <section v-else-if="!store.records.length" class="results-empty">
-      <h2>{{ isPublic ? '还没有公开内容' : '还没有记录' }}</h2>
+    <section v-else-if="!store.filtered.length && !hasFilters" class="results-empty">
+      <h2>{{ isPublic ? '还没有公开内容' : `暂无${labels[store.nav]}记录` }}</h2>
+      <button class="text-button" @click="store.refresh">{{ isPublic ? '刷新内容' : '刷新文件' }}</button>
     </section>
     <section v-else-if="!store.filtered.length" class="results-empty">
       <h2>没有匹配内容</h2>
       <button class="text-button" @click="store.clearFilters">
         清除筛选
       </button>
-      <button v-if="!isPublic && store.nav === 'article'" class="text-button" @click="store.blogFilter = 'all'">
-        查看全部归档状态
-      </button>
+    </section>
+    <section v-else-if="store.nav === 'note' && store.noteView === 'tree'" aria-label="笔记目录树" :aria-busy="store.loading">
+      <NoteDirectory :entries="store.noteTree" />
     </section>
     <section v-else class="card-browser card-grid" aria-label="内容卡片" :aria-busy="store.loading">
       <RecordCard v-for="record in store.pagedRecords" :key="record.id" :record="record" />
@@ -324,7 +342,6 @@ onBeforeRouteUpdate(store.cancel)
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   border: 1px solid var(--rule);
-  border-radius: 6px;
   background: var(--paper-inset);
 }
 .workspace-sidebar > .content-tabs + * {
@@ -338,6 +355,12 @@ onBeforeRouteUpdate(store.cancel)
 .linked-filters .reader-hint { margin: 0; }
 .workspace-content--narrow .workspace-sidebar { position: static; max-block-size: none; overflow: visible; }
 .workspace-content--narrow .workspace-side-title { display: none; }
-.workspace-content--narrow .content-tabs { grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr)); }
-.workspace-content--narrow .content-tabs a { justify-content: center; }
+.content-tabs a { border-radius: 0; min-block-size: 44px; }
+.content-tabs [aria-current="page"] { border-inline-start: 3px solid var(--accent-rule); font-weight: 600; }
+.workspace-content--narrow .content-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.workspace-content--narrow .content-tabs a { justify-content: center; padding-inline: 4px; white-space: normal; text-align: center; }
+.note-views { display: inline-flex; }
+.note-views button { padding-inline: 16px; min-block-size: 44px; color: var(--ink); border-block-end: 2px solid var(--rule); }
+.note-views button:hover { background: var(--paper-inset); }
+.note-views button[aria-pressed="true"] { border-color: var(--accent-rule); background: var(--accent-wash); color: var(--accent); font-weight: 600; }
 </style>
