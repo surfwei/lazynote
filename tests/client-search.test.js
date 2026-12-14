@@ -58,7 +58,12 @@ test('search history survives reopening only in the same identified workspace an
     useSearchHistory(null).remember('未知来源')
     expect(useSearchHistory(null).recent.value).toEqual([])
     expect(useSearchHistory('first').recent.value).toEqual(['文稿', '目录'])
-    first.clear()
+    /** Simulate a second tab clearing queries while the workspace is still open in the first.
+     * @type {string} */
+    const [key] = storage.keys()
+    useSearchHistory('first').clear()
+    first.sync({ key })
+    expect(first.recent.value).toEqual([])
     expect(useSearchHistory('first').recent.value).toEqual([])
     expect(useSearchHistory('second').recent.value).toEqual(['工作'])
   }

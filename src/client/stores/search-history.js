@@ -2,7 +2,7 @@ import { shallowRef } from 'vue'
 
 /** Keep only completed queries, never record text, and never use the port as identity.
  * @param {string|null} workspaceId Local identifier, absent when preferences are unavailable.
- * @returns {{recent:import('vue').ShallowRef<string[]>,error:import('vue').ShallowRef<string>,remember:(query:string)=>void,clear:()=>void}} Browser-local search history.
+ * @returns {{recent:import('vue').ShallowRef<string[]>,error:import('vue').ShallowRef<string>,remember:(query:string)=>void,clear:()=>void,sync:(event:Pick<StorageEvent,'key'>)=>void}} Browser-local search history.
  */
 export function useSearchHistory(workspaceId) {
   /** An unknown workspace must not share a default bucket.
@@ -25,7 +25,24 @@ export function useSearchHistory(workspaceId) {
       /** Untrusted browser data, including possible values written by previous versions.
        * @type {unknown} */
       const saved = JSON.parse(localStorage.getItem(key) || '[]')
-      return Array.isArray(saved) ? saved.filter(term => typeof term === 'string' && term.trim()).slice(0, 8) : []
+      if (!Array.isArray(saved))
+        return []
+      /** Repeated terms cannot share a key in the keyboard selection list.
+       * @type {string[]} */
+      const terms = []
+      for (/** Never offer a stored query too long to enter through the search field.
+       * @type {unknown} */ const term of saved) {
+        if (typeof term !== 'string' || term.length > 256)
+          continue
+        /** Treat a padded older query like its unpadded form.
+         * @type {string} */
+        const query = term.trim()
+        if (query && !terms.includes(query))
+          terms.push(query)
+        if (terms.length === 8)
+          break
+      }
+      return terms
     }
     catch (failure) {
       if (failure instanceof SyntaxError)
@@ -77,5 +94,13 @@ export function useSearchHistory(workspaceId) {
   function clear() {
     save([])
   }
-  return { recent, error, remember, clear }
+  /** Do not keep showing queries after the person clears them from a different tab.
+   * @param {Pick<StorageEvent,'key'>} event Browser storage notification; a null key indicates a full clear.
+   * @returns {void}
+   */
+  function sync(event) {
+    if (key && (event.key === key || event.key === null))
+      recent.value = read()
+  }
+  return { recent, error, remember, clear, sync }
 }
