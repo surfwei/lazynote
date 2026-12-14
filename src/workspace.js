@@ -289,13 +289,13 @@ function toPublic(record) {
   return dto
 }
 
-/** Discover ordinary Markdown only under the two local authoring trees.
+/** Discover ordinary Markdown under a selected workspace tree without following links.
  * @param {Workspace} workspace Root and path guards.
  * @param {string} directory Slash-separated workspace-relative directory.
  * @param {import('./shared.js').OperationReport} report Unsafe or inaccessible subtrees.
  * @returns {AsyncGenerator<string>} Workspace-relative Markdown paths.
  */
-async function* documentPaths(workspace, directory, report) {
+export async function* documentPaths(workspace, directory, report) {
   /** Only inspect children after guarding every directory component.
    * @type {import('node:fs').Dirent[]} */
   let entries
