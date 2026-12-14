@@ -8,6 +8,7 @@ import lockfile from 'proper-lockfile'
 import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
 import { modelConfigPath, readModelConfig } from './config.js'
+import { readTaxonomy, taxonomyFields } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
 import { normalizeLink, relocateReferences } from './workflow.js'
 
@@ -321,9 +322,17 @@ function isLocalDocument(record) {
 /** Apply live documents to this in-memory view only. The caller decides whether to persist it.
  * @param {Workspace} workspace Reader and authoring rules.
  * @param {import('./shared.js').State} state Freshly loaded private index.
+ * @param {import('./taxonomy.js').Taxonomy} taxonomy Current validated dictionary.
  * @returns {Promise<import('./shared.js').OperationReport>} Changed and unchanged documents.
  */
-async function reconcileDocuments(workspace, state) {
+async function reconcileDocuments(workspace, state, taxonomy) {
+  /** A changed alias also changes the search view of an otherwise unchanged file.
+   * @type {string} */
+  const taxonomyRevision = hash(JSON.stringify(taxonomy))
+  /** Reuse cached terms only when the dictionary matches.
+   * @type {boolean} */
+  const sameTaxonomy = taxonomyRevision === state.documentTaxonomyRevision
+  state.documentTaxonomyRevision = taxonomyRevision
   /** Outcome for this scan only.
    * @type {import('./shared.js').OperationReport} */
   const report = workspace.report()
@@ -360,7 +369,7 @@ async function reconcileDocuments(workspace, state) {
         /** Compare complete revisions before re-parsing metadata.
          * @type {string} */
         const revision = hash(raw)
-        if (owner?.revision === revision && owner.sourceAvailable) {
+        if (sameTaxonomy && owner?.revision === revision && owner.sourceAvailable) {
           absent.delete(source)
           report.skipped++
           continue
@@ -375,7 +384,7 @@ async function reconcileDocuments(workspace, state) {
         }
         if (marker && marker !== owner.id)
           throw new WorkspaceError('文章标识与现有来源冲突')
-        state.records[owner.id] = workspace.record(state, owner.id, owner.kind, source, raw, revision)
+        state.records[owner.id] = workspace.record(state, owner.id, owner.kind, source, raw, revision, taxonomy)
         absent.delete(source)
         report.processed++
       }
@@ -434,7 +443,7 @@ async function reconcileDocuments(workspace, state) {
     /** Independent copies get their own identities.
      * @type {string} */
     const id = marker ?? moved?.id ?? documentId(source, state)
-    state.records[id] = workspace.record(state, id, source.startsWith('notes/') ? 'note' : 'article', source, raw, revision)
+    state.records[id] = workspace.record(state, id, source.startsWith('notes/') ? 'note' : 'article', source, raw, revision, taxonomy)
     report.processed++
   }
   for (/** Remove only the search index entry; immutable history is independent.
@@ -765,9 +774,10 @@ export class Workspace {
    * @param {string} source Source path.
    * @param {string} raw Exact source Markdown.
    * @param {string} [revision] Complete source digest, if already computed during scanning.
+   * @param {import('./taxonomy.js').Taxonomy} [taxonomy] Shared dictionary for this pass.
    * @returns {import('./shared.js').StoredRecord} Current material.
    */
-  record(state, id, kind, source, raw, revision = hash(raw)) {
+  record(state, id, kind, source, raw, revision = hash(raw), taxonomy) {
     /** Current previous value.
  * @type {import('./shared.js').StoredRecord}
  */
@@ -791,27 +801,16 @@ export class Workspace {
     const local = kind === 'note' || (kind === 'article' && source.startsWith('drafts/'))
     /** Keep all other authored fields in the unmodified Markdown.
      * @type {Record<string, unknown>} */
-    const { title, category, tags: manual } = articleMetadata(content)
-    /** Manual topics do not have the model's output limit.
-     * @type {string[]} */
-    const tags = XEUtils.uniq([
-      ...(local ? [] : previous?.tags || []),
-      ...(Array.isArray(manual)
-        ? manual.filter(/** Only string entries describe topics.
-         * @param {unknown} value Authored metadata entry.
-         * @returns {value is string} Whether the entry can be used as a tag.
-         */ value => typeof value === 'string' && Boolean(value.trim()))
-        : []),
-    ])
+    const metadata = articleMetadata(content)
     return {
       id,
       kind,
       source,
       content,
-      title: local && typeof title === 'string' && title.trim()
-        ? title.trim()
+      title: local && typeof metadata.title === 'string' && metadata.title.trim()
+        ? metadata.title.trim()
         : kind === 'link' ? '' : basename(source).replace(/\.md$/i, ''),
-      ...(local ? { category: typeof category === 'string' && category.trim() ? category.trim() : null } : {}),
+      ...taxonomyFields(metadata, taxonomy),
       revision,
       sourceAvailable: true,
       createdAt: previous?.createdAt || now,
@@ -823,7 +822,6 @@ export class Workspace {
       hash: contentHash,
       taggedHash: previous?.taggedHash || null,
       archived: previous?.archived || null,
-      tags,
       tagStatus: changed ? 'pending' : previous.tagStatus,
       tagError: changed ? null : previous.tagError,
       archiveStatus: changed ? 'pending' : previous.archiveStatus,
@@ -893,12 +891,37 @@ export class Workspace {
       + raw.slice(range.end + '\n<!-- lazynote:end -->'.length).replace(/^\r?\n/, '')
   }
 
+  /** Read an archived blog's current header separately from its original, possibly headed prose.
+   * @param {import('./shared.js').StoredRecord} stored Indexed owner.
+   * @param {string} raw Complete archive.
+   * @param {import('./taxonomy.js').Taxonomy} taxonomy Dictionary for this pass.
+   * @returns {import('./shared.js').StoredRecord} Live index projection without writes.
+   */
+  articleMaterial(stored, raw, taxonomy) {
+    /** Validate archive ownership before accepting any edited fields.
+     * @type {string} */
+    const content = this.archiveBody(stored, raw)
+    /** Classifier freshness follows the prose, not edits to the outer header.
+     * @type {string} */
+    const digest = hash(content)
+    return {
+      ...stored,
+      ...taxonomyFields(articleMetadata(raw), taxonomy),
+      content,
+      hash: digest,
+      revision: hash(raw),
+      sourceAvailable: true,
+      ...(digest === stored.hash ? {} : { tagStatus: 'pending', tagError: null }),
+    }
+  }
+
   /** Reconcile an owned bookmark's manually editable metadata and body without writing.
    * @param {import('./shared.js').StoredRecord} stored Indexed owner.
    * @param {string} raw Exact owned Markdown revision.
+   * @param {import('./taxonomy.js').Taxonomy} [taxonomy] Dictionary for this pass.
    * @returns {import('./shared.js').StoredRecord} Independent current bookmark material.
    */
-  bookmarkMaterial(stored, raw) {
+  bookmarkMaterial(stored, raw, taxonomy) {
     /** Validated editable body.
      * @type {string} */
     const body = this.archiveBody(stored, raw)
@@ -909,12 +932,12 @@ export class Workspace {
      * @type {import('./shared.js').StoredRecord} */
     const current = {
       ...stored,
-      tags: [...stored.tags],
       revision: hash(raw),
       sourceAvailable: true,
     }
-    if (stored.archiveStatus === 'pending' && stored.pendingArchiveRevision === hash(raw))
+    if (stored.archiveStatus === 'pending' && stored.pendingArchiveRevision === current.revision)
       return current
+    Object.assign(current, taxonomyFields(metadata, taxonomy))
     if (isResourceType(metadata.resource_type)) {
       if (metadata.resource_type !== stored.resourceType)
         current.resourceTypeOverride = metadata.resource_type
@@ -937,16 +960,6 @@ export class Workspace {
       ])) {
       if (typeof metadata[key] === 'string' || metadata[key] === null)
         current[field] = /** @type {string|null} */ (metadata[key])
-    }
-    if (Array.isArray(metadata.tags)) {
-      current.tags = XEUtils.uniq([
-        ...current.tags,
-        ...metadata.tags.filter(/** Keep only authored tag strings.
-       * @param {unknown} value YAML tag.
-       * @returns {value is string} Whether the tag is a string.
-       */ value => typeof value === 'string',
-        ),
-      ])
     }
     if (current.resourceType === 'article') {
       if (stored.resourceType === 'article' && stored.collectionStatus === 'saved') {
@@ -1124,7 +1137,7 @@ export class Workspace {
         const state = await this.state()
         /** Document changes only; no archive or collection work.
          * @type {import('./shared.js').OperationReport} */
-        const report = await reconcileDocuments(this, state)
+        const report = await reconcileDocuments(this, state, await readTaxonomy(this))
         if (report.processed)
           await this.saveState(state)
         return report
@@ -1141,7 +1154,10 @@ export class Workspace {
     /** Eligible tracked records, refreshed only in memory.
      * @type {import('./shared.js').NoteRecord[]} */
     const records = []
-    await reconcileDocuments(this, state)
+    /** Use one shared dictionary for live documents and already-owned archives.
+     * @type {import('./taxonomy.js').Taxonomy} */
+    const taxonomy = await readTaxonomy(this)
+    await reconcileDocuments(this, state, taxonomy)
     for (/** Indexed record; unsupported kinds remain untouched on disk.
      * @type {import('./shared.js').StoredRecord} */
       const stored of Object.values(state.records)) {
@@ -1162,20 +1178,9 @@ export class Workspace {
          */
         const raw = await this.read(stored.archivePath)
         if (raw !== null) {
-          /** User-editable material without generated metadata.
-           * @type {string} */
-          const body = this.archiveBody(stored, raw)
-          current.sourceAvailable = true
-          current.revision = hash(raw)
-          if (stored.kind === 'article') {
-            current.content = body
-            current.hash = hash(body)
-            if (current.hash !== stored.hash)
-              current.tagStatus = 'pending'
-          }
-          else {
-            current = this.bookmarkMaterial(stored, raw)
-          }
+          current = stored.kind === 'article'
+            ? this.articleMaterial(stored, raw, taxonomy)
+            : this.bookmarkMaterial(stored, raw, taxonomy)
         }
       }
       else if (stored.kind === 'article' && !stored.source.includes('/')) {
@@ -1184,7 +1189,7 @@ export class Workspace {
  */
         const raw = await this.read(stored.source)
         if (raw !== null && raw.match(markerPattern)?.[1] === stored.id)
-          current = this.record(state, stored.id, 'article', stored.source, raw)
+          current = this.record(state, stored.id, 'article', stored.source, raw, undefined, taxonomy)
       }
       if (current.archivePath || (current.sourceAvailable && (current.tagStatus === 'tagged' || Boolean(stored.taggedHash) || stored.tags.length > 0)))
         records.push(toPublic(current))
@@ -1991,6 +1996,9 @@ export class Workspace {
  * @type {import('./shared.js').OperationReport}
  */
         const report = this.report()
+        /** All owned archives use the same validated vocabulary.
+         * @type {import('./taxonomy.js').Taxonomy} */
+        const taxonomy = await readTaxonomy(this)
         for (/** Current stored value.
  * @type {import('./shared.js').StoredRecord}
  */
@@ -2008,59 +2016,34 @@ export class Workspace {
             const raw = await this.read(stored.archivePath)
             if (raw === null)
               throw new WorkspaceError(`归档文件缺失：${stored.archivePath}`, 409)
-            /** Current content value.
- * @type {string}
- */
-            const content = this.archiveBody(stored, raw)
-            /** Current candidate value.
- * @type {import('./shared.js').StoredRecord}
- */
-            const candidate = {
-              ...stored,
-              tags: [...stored.tags],
-            }
-            if (stored.kind === 'article') {
-              candidate.content = content
-              candidate.hash = hash(content)
-              if (candidate.hash !== stored.hash) {
-                candidate.updatedAt = this.now().toISOString()
-                candidate.tagStatus = 'pending'
-                candidate.tagError = null
-              }
-              /** Current manual value.
- * @type {unknown}
- */
-              const manual = articleMetadata(content).tags
-              if (Array.isArray(manual)) {
-                candidate.tags = XEUtils.uniq([
-                  ...candidate.tags,
-                  ...manual.filter(/** Handle the selected workflow values.
- * @param {any} value Selected value value.
- * @returns {boolean} Operation result.
- */
-                    value => typeof value === 'string',
-                  ),
-                ])
-              }
-              await this.preserve(candidate.id, content)
-            }
-            else {
-              Object.assign(candidate, this.bookmarkMaterial(stored, raw))
-              if (content !== (stored.resourceType === 'article'
-                ? stored.collectedContent || stored.content
-                : stored.content)) {
-                await this.preserve(candidate.id, content)
-              }
-            }
+            /** Archive refresh reconciles the index, never reserializes an author's current file.
+             * @type {import('./shared.js').StoredRecord} */
+            const candidate = stored.kind === 'article'
+              ? this.articleMaterial(stored, raw, taxonomy)
+              : this.bookmarkMaterial(stored, raw, taxonomy)
+            /** Only interrupted bookmark commits have staged material to finish writing.
+             * @type {boolean} */
+            const resume = stored.archiveStatus === 'pending' && stored.pendingArchiveRevision === candidate.revision
             candidate.archived = archiveProjection(candidate)
-            if (this.render(candidate, raw) === raw && candidate.archiveStatus === 'archived' && XEUtils.isEqual(candidate.archived, stored.archived)) {
+            if (candidate.archiveStatus === 'archived' && XEUtils.isEqual(candidate, stored)) {
               report.skipped++
               continue
             }
-            await this.writeStandalone(state, candidate, stored.archivePath, raw)
+            if (stored.revision !== candidate.revision)
+              candidate.updatedAt = this.now().toISOString()
+            await this.preserve(candidate.id, candidate.collectedContent ?? candidate.content)
+            if (resume) {
+              /** Recovery is still conditional on an unchanged destination.
+               * @type {string} */
+              const output = this.render(candidate, raw)
+              await this.writeStandalone(state, candidate, stored.archivePath, raw, output)
+              candidate.revision = hash(output)
+            }
+            else if (await this.read(stored.archivePath) !== raw) {
+              throw new WorkspaceError('归档文件发生变化，请重新刷新', 409)
+            }
             candidate.archiveStatus = 'archived'
             candidate.archiveError = null
-            candidate.revision = hash(this.render(candidate, raw))
             delete candidate.pendingArchiveRevision
             state.records[candidate.id] = candidate
             await this.saveState(state)
