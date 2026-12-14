@@ -1,5 +1,6 @@
 <script setup>
 import { onBeforeUnmount, ref } from 'vue'
+import { useTimeout } from 'vue-hooks-plus'
 import { copyText } from '../../../clipboard.js'
 
 /** Read long code blocks only on activation; the original text never contains button labels.
@@ -14,16 +15,16 @@ const message = ref('')
 /** A newer click supersedes the previous result and its timeout.
  * @type {number} */
 let attempt = 0
-/** The confirmation expires without ever disabling a focused button.
- * @type {number|undefined} */
-let timer
+/** A pending permission prompt has no expiry; arm the timer only after the result arrives.
+ * @type {import('vue').Ref<number|undefined>} */
+const delay = ref()
 
 /** Clear the live region before a repeat operation, or when the content disappears.
  * @returns {void}
  */
 function reset() {
   ++attempt
-  window.clearTimeout(timer)
+  delay.value = undefined
   message.value = ''
 }
 
@@ -40,9 +41,10 @@ async function copy() {
   const outcome = await copyText(props.text())
   if (current === attempt) {
     message.value = outcome
-    timer = window.setTimeout(reset, 4000)
+    delay.value = 4000
   }
 }
+useTimeout(reset, delay)
 onBeforeUnmount(reset)
 </script>
 

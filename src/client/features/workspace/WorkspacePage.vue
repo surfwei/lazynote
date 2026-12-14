@@ -9,6 +9,7 @@ import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
 import { scrollToTop } from '../../router/index.js'
 import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
+import CardGridSkeleton from './components/CardGridSkeleton.vue'
 import LibraryBrowse from './components/LibraryBrowse.vue'
 import NoteDirectory from './components/NoteDirectory.vue'
 import RecordCard from './components/RecordCard.vue'
@@ -279,20 +280,8 @@ onBeforeUnmount(dispose)
         </template>
       </div>
     <LibraryBrowse v-if="store.snapshot && !kinds[store.nav]" />
-    <section
-      v-if="!store.snapshot && store.loading"
-      class="skeleton-grid"
-      role="status"
-      aria-label="正在读取本地文件"
-    >
-      <article v-for="n in 6" :key="n" class="skeleton-card">
-        <div class="skeleton-line short" />
-        <div class="skeleton-line title" />
-        <div class="skeleton-line" />
-        <div class="skeleton-line" />
-        <div class="skeleton-line short bottom" />
-      </article>
-    </section>
+    <span class="sr-only" role="status">{{ !store.snapshot && store.loading && store.elapsed < 3 ? '正在读取本地文件…' : '' }}</span>
+    <CardGridSkeleton v-if="!store.snapshot && store.loading" />
     <section v-else-if="!store.snapshot" class="results-empty">
       <h2>尚未读取</h2>
       <button class="button" @click="store.refresh">
