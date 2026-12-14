@@ -93,7 +93,7 @@ test('initialize creates only new fixed inputs and preserves existing bytes', /*
     const { root, store } = await workspace()
     expect(await store.initialize()).toEqual({
       created: [],
-      existing: ['links.md', 'README.md', '.env', '.github/workflows/pages.yml'],
+      existing: expect.arrayContaining(['links.md', 'README.md', '.env', '.github/workflows/pages.yml']),
     })
     await writeFile(join(root, 'links.md'), 'https://example.org/original\n')
     await store.initialize()

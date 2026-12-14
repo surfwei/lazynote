@@ -1,9 +1,15 @@
+import { stringify } from 'yaml'
+
 /** Content-root guide; examples remain documentation rather than live intake.
  * @type {string}
  */
 const workspaceReadme = `# 我的 LazyNote
 
-links.md 用来记录待收藏网址。博客直接在本目录自己命名。
+在 notes/ 自由组织 Markdown 笔记，在 drafts/ 编写博客草稿，图片和附件放在 assets/。不需要预先写文件头。links.md 用来记录待收藏网址。执行 lazynote sync 统一整理，不自动归档草稿。
+
+注意：新增笔记可能随下一次导出公开！私人笔记在 YAML 文件头标记 private: true，或在 config/publish.yml 的 exclude 列表中排除。博客和收藏仅逐行列入 publish.txt 后才有发布资格，草稿不公开。导出前审查原文和附件。
+
+config/settings.yml 管理端口与阅读偏好，config/taxonomy.yml 管理分类和标签。首次初始化可用 lazynote init --template 添加基础分类；已有配置不会被覆盖。
 
 ## 1. 收藏：links.md
 
@@ -36,7 +42,7 @@ lazynote link --refresh "links/年/月/文章-标识.md"
 
 替换示例为实际文件路径，阅读页文末“来源与维护信息”也能查看对应命令。此命令会替换正文标记内的内容，包含其中的本地修改；完整旧文件先保存到 .lazynote/history/，自定义元数据、标记外说明、身份、路径、首次日期和已有标签保留，不调用 AI。失败不覆盖旧正文；变化后标签标为待更新，不取消既有收藏。
 
-## 2. 博客：任意文件名.md
+## 2. 博客：drafts/任意文件名.md
 
 例如新建“我的文章.md”：
 
@@ -48,10 +54,10 @@ lazynote link --refresh "links/年/月/文章-标识.md"
 
 \`\`\`sh
 # 可选：写作尚未完成时先生成标签
-lazynote tag 我的文章.md
+lazynote tag drafts/我的文章.md
 
 # 写完后归档；没有标签也可以
-lazynote blog 我的文章.md
+lazynote blog drafts/我的文章.md
 \`\`\`
 
 tag 会把 title、created、updated、tags 写入文章顶部的 YAML 头部，不只保存在内部索引。保留已有标题、创建日期、摘要、封面和自定义字段；不生成摘要或封面，不改正文。重复执行复用已有成功标签，补齐缺失头部。
@@ -64,16 +70,7 @@ tag 会把 title、created、updated、tags 写入文章顶部的 YAML 头部，
 lazynote web
 \`\`\`
 
-网页每次启动由系统分配可用端口，实际本机地址以终端输出为准，每次启动可能改变。打开终端显示的地址并保持该终端运行，另开终端整理内容，完成后刷新网页。网页提供收藏和博客两个独立页面，也展示已打标签的草稿；不能编辑或执行整理。
-
-在终端输出的本机地址后加上对应相对 hash，即为当前启动的分类地址：
-
-- 收藏：#/links
-- 博客：#/blogs
-
-首页 /（#/）自动跳转到收藏；可直接打开分类地址，F5 刷新保留当前分类，浏览器前进／后退可切换页面。各分类筛选在应用内切换和阅读返回时保留，但仅保存在内存，浏览器刷新后重置，不写入 localStorage。
-
-点击卡片进入独立阅读页（#/record/记录标识）。“返回列表”在上一页为分类列表时后退，恢复原筛选、滚动位置与卡片焦点；直接打开或刷新阅读页后若没有列表历史，则按记录类型回到收藏（#/links）或博客（#/blogs），记录不可用时回到收藏。点击阅读页标签进入该分类的标签筛选结果。
+打开终端显示的地址并保持该终端运行，另开终端整理内容，完成后刷新网页。阅读网页不能编辑或执行整理。
 
 ## 4. 模型配置
 
@@ -103,4 +100,39 @@ OPENAI_MODEL=
 OPENAI_API_KEY=
 `
 
-export { workspaceEnv, workspaceReadme }
+/** Produce editable, credential-free defaults for missing workspace files.
+ * @param {string} timeZone Workspace IANA time zone.
+ * @param {boolean} [template] Seed starter categories without imposing any tags.
+ * @returns {Record<string,string>} Workspace-relative paths and initial UTF-8 contents.
+ */
+export function workspaceTemplates(timeZone, template = false) {
+  /** Editable domain names with stable public slugs.
+   * @type {{name:string,slug:string,aliases:string[]}[]} */
+  const categories = template ? [
+    { name: '技术', slug: 'technology', aliases: [] },
+    { name: '生活', slug: 'life', aliases: [] },
+    { name: '人文', slug: 'humanities', aliases: [] },
+  ] : []
+  return {
+    'links.md': '',
+    'publish.txt': '',
+    'README.md': workspaceReadme,
+    '.env': workspaceEnv,
+    'config/settings.yml': stringify({
+      webPort: 4310,
+      settingPort: 4320,
+      timeZone,
+      language: 'zh-CN',
+      home: 'home',
+      theme: 'system',
+      fontSize: 18,
+      lineWidth: 760,
+      density: 'comfortable',
+    }),
+    'config/taxonomy.yml': stringify({ categories, tags: [], disabled: [], threshold: 3 }),
+    'config/models.yml': 'models: []\n',
+    'config/seo.yml': '{}\n',
+    'config/publish.yml': '# 未排除的笔记可能公开，请在导出前核对。\nexclude: []\n',
+    'config/prompts/taxonomy.md': '根据内容选择已有主分类，优先复用规范标签。普通主题用自然中文，技术名保留标准写法。\n',
+  }
+}

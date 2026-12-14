@@ -6,6 +6,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from 'vitest'
+import { parse } from 'yaml'
 import { Workspace } from '../src/workspace.js'
 
 /** Run the real command in an isolated process rather than mocking CLI routing.
@@ -116,6 +117,41 @@ test('帮助与无效参数不初始化内容目录，也不执行归档', /** K
     }
   }, 20_000)
 
+test('init --template 仅在指定工作区首次创建分类，不覆盖用户词典', /** Run templated initialization from outside the target.
+ * @returns {Promise<void>} Confirms argument rejection, isolation and dictionary preservation.
+ */ async () => {
+    /** Empty invocation directory distinct from the configured workspace.
+     * @type {string} */
+    const cwd = await mkdtemp(join(tmpdir(), 'lazynote-template-'))
+    /** Explicit workspace that does not exist at invocation time.
+     * @type {string} */
+    const root = join(cwd, 'target')
+    /** Direct all command writes to the selected workspace.
+     * @type {import('node:child_process').ExecFileOptionsWithStringEncoding} */
+    const options = { cwd, encoding: 'utf8', env: { ...process.env, LAZYNOTE_ROOT: root } }
+    try {
+      await expect(execute(commandPath, ['init', '--template', 'extra'], options)).rejects.toMatchObject({ code: 1 })
+      expect(await readdir(cwd)).toEqual([])
+      await execute(commandPath, ['init', '--template'], options)
+      expect(await readdir(cwd)).toEqual(['target'])
+      /** Editable shared taxonomy, not an internal index.
+       * @type {string} */
+      const file = join(root, 'config/taxonomy.yml')
+      expect(parse(await readFile(file, 'utf8'))).toMatchObject({
+        categories: expect.arrayContaining([expect.objectContaining({
+          name: expect.any(String), slug: expect.any(String), aliases: [],
+        })]),
+        tags: [],
+      })
+      await writeFile(file, 'threshold: 9\n')
+      await execute(commandPath, ['init', '--template'], options)
+      expect(await readFile(file, 'utf8')).toBe('threshold: 9\n')
+    }
+    finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
+  })
+
 test('init 在空目录创建入口，重复执行不覆盖原文、配置或历史', /** Verify explicit initialization is model-independent and never destroys existing workspace material.
  * @returns {Promise<void>} Completes real CLI initialization and source-preservation assertions.
  */
@@ -141,6 +177,17 @@ test('init 在空目录创建入口，重复执行不覆盖原文、配置或历
       await execute(commandPath, ['init'], options)
       await expect(readFile(join(root, 'todos.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('')
+      expect(await readFile(join(root, 'publish.txt'), 'utf8')).toBe('')
+      expect(await readdir(root)).toEqual(expect.arrayContaining(['blogs', 'links', 'assets']))
+      expect(parse(await readFile(join(root, 'config/settings.yml'), 'utf8'))).toMatchObject({
+        webPort: 4310, settingPort: 4320, timeZone: expect.any(String),
+      })
+      expect(parse(await readFile(join(root, 'config/taxonomy.yml'), 'utf8'))).toMatchObject({
+        categories: [], tags: [], disabled: [], threshold: 3,
+      })
+      expect(parse(await readFile(join(root, 'config/publish.yml'), 'utf8')).exclude).toEqual([])
+      expect(await readFile(join(root, 'config/prompts/taxonomy.md'), 'utf8')).toContain('分类')
+      expect(await readdir(join(root, 'config'))).toEqual(expect.arrayContaining(['models.yml', 'seo.yml']))
       /** Existing user-owned bytes must survive every later initialization.
        * @type {{path:string;content:string}[]} */
       const originals = [
@@ -148,6 +195,11 @@ test('init 在空目录创建入口，重复执行不覆盖原文、配置或历
         { path: 'links.md', content: 'https://example.org/original\n' },
         { path: '我的文章.md', content: '# 自己命名的文章\n\n原文。\n' },
         { path: '.env', content: 'MY_SETTING=keep\n' },
+        { path: 'notes/笔记.md', content: '# 笔记\n' },
+        { path: 'drafts/草稿.md', content: '# 草稿\n' },
+        { path: 'publish.txt', content: 'blogs/2026/01/文章.md\n' },
+        { path: 'config/taxonomy.yml', content: 'threshold: 8\n' },
+        { path: '.github/workflows/pages.yml', content: 'name: custom\n' },
         { path: '.lazynote/history/keep.md', content: '不可变历史副本\n' },
       ]
       for (/** Seed existing files at all user-owned initialization boundaries.

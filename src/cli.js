@@ -8,7 +8,7 @@ import { version } from './version.js'
  */
 const usage = `用法：lazynote <命令>
 
-  init          补齐收藏入口与 GitHub Pages 工作流，不覆盖已有内容
+  init [--template] 补齐工作区；--template 为新词典添加基础分类，不覆盖已有配置
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
   link --refresh 文件.md  为指定已收藏文章重新获取正文，不调用 AI
   tag 文件.md   为指定原稿或已归档文章生成标签，不归档
@@ -136,8 +136,11 @@ async function main() {
       throw new Error(usage)
     }
   }
+  else if (command === 'init') {
+    if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--template'))
+      throw new Error(usage)
+  }
   else if (process.argv.length !== 3 || ![
-    'init',
     'link',
     'archive',
     'web',
@@ -183,7 +186,7 @@ async function main() {
     /** Initialization reports each existing or newly created entry without replacing it.
      * @type {{created:string[],existing:string[]}}
      */
-    const result = await workspace.initialize()
+    const result = await workspace.initialize({ template: file === '--template' })
     for (/** Newly created template or internal directory.
      * @type {string} */ const path of result.created)
       console.log(`已创建：${path}`)

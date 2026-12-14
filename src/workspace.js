@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import dayjs from 'dayjs'
 import timezone from 'dayjs/plugin/timezone.js'
@@ -8,7 +8,7 @@ import lockfile from 'proper-lockfile'
 import XEUtils from 'xe-utils'
 import { isMap, parseDocument, parse as parseYaml, stringify as yaml } from 'yaml'
 import { modelConfigPath, readModelConfig } from './config.js'
-import { workspaceEnv, workspaceReadme } from './templates.js'
+import { workspaceTemplates } from './templates.js'
 import { normalizeLink, relocateReferences } from './workflow.js'
 
 dayjs.extend(utc)
@@ -261,14 +261,18 @@ export class Workspace {
   }
 
   /** Create missing workspace directories and fixed entry files.
+ * @param {{template?:boolean}} [options] Include starter categories for a new taxonomy only.
  * @returns {Promise<{created: string[]; existing: string[]}>} Fixed entry paths created or preserved.
  * @throws {Error} Propagates unsafe paths and filesystem failures other than already-existing entry files.
  */
-  async initialize() {
+  async initialize(options = {}) {
     await mkdir(this.root, { recursive: true })
     for (/** Required internal or article directory that must exist before workspace operations.
  * @type {string} */
-      const directory of ['.lazynote', '.lazynote/history']) {
+      const directory of [
+        '.lazynote', '.lazynote/history', 'notes', 'drafts', 'blogs', 'links',
+        'assets', 'config', 'config/prompts',
+      ]) {
       /** Safe absolute directory location checked for traversal and symbolic-link components.
  * @type {string} */
       const path = await this.safePath(directory)
@@ -278,18 +282,13 @@ export class Workspace {
      * @type {{created: string[]; existing: string[]}} */
     const report = { created: [], existing: [] }
     for (/** User-project entry or configuration created only when absent.
- * @type {string} */
-      const file of ['links.md', 'README.md', '.env']) {
+     * @type {[string,string]} */
+      const [file, content] of Object.entries(workspaceTemplates(dayjs.tz.guess(), options.template))) {
+      /** Reject linked paths before attempting exclusive creation.
+       * @type {string} */
+      const path = await this.safePath(file)
       try {
-        /** Exclusively created entry-file handle whose close completes initialization.
- * @type {import('node:fs/promises').FileHandle} */
-        const handle = await open(await this.safePath(file), 'wx', 0o600)
-        await handle.writeFile(file === 'README.md'
-          ? workspaceReadme
-          : file === '.env'
-            ? workspaceEnv
-            : '')
-        await handle.close()
+        await writeFile(path, content, { flag: 'wx', mode: 0o600 })
         report.created.push(file)
       }
       catch (/** Entry-creation failure; an already-existing fixed entry is left untouched.
@@ -297,6 +296,8 @@ export class Workspace {
         error) {
         if ((/** @type {NodeJS.ErrnoException} */ (error)).code !== 'EEXIST')
           throw error
+        if (!(await lstat(path)).isFile())
+          throw new WorkspaceError(`工作区入口必须是普通文件：${file}`)
         report.existing.push(file)
       }
     }
