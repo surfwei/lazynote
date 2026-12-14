@@ -16,7 +16,7 @@ export async function batchTag(workspace, scope, apply) {
    * @type {TagTarget[]} */
   const targets = []
   for (/** The archive, not its former draft, owns archived metadata.
-   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.snapshot()).records) {
+   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.liveRecords()).records) {
     if (!record.sourceAvailable || (record.tagStatus === 'tagged' && (record.tags.length || record.tagsLocked)))
       continue
     if (scope === '--drafts') {

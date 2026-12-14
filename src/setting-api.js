@@ -30,7 +30,7 @@ async function overview(workspace) {
    * @type {{blogs:number,drafts:number,links:number,notes:number}} */
   const counts = { blogs: 0, drafts: 0, links: 0, notes: 0 }
   for (/** Existing, readable workspace record.
-   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.snapshot({ checkModel: false })).records) {
+   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.liveRecords()).records) {
     if (record.kind === 'article')
       counts[record.archivePath ? 'blogs' : 'drafts']++
     else

@@ -1268,9 +1268,10 @@ export class Workspace {
   }
 
   /** Read current local content without touching the inbox or model configuration.
+   * @param {{strict?:boolean,taxonomy?:import('./taxonomy.js').Taxonomy}} [options] Reject partial scans for governance and reuse its validated dictionary.
    * @returns {Promise<{records:import('./shared.js').NoteRecord[],timeZone:string,taxonomy:import('./taxonomy.js').Taxonomy}>} Live records with the vocabulary used for this pass.
    */
-  async liveRecords() {
+  async liveRecords(options = {}) {
     /** Persisted index may contain entries from older versions that are not supported for browsing.
      * @type {import('./shared.js').State} */
     const state = await this.state()
