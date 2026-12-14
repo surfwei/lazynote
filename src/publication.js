@@ -68,7 +68,7 @@ function within(parent, child) {
  * @param {string} path Validated relative path.
  * @returns {Promise<string>} Checked filesystem path.
  */
-async function checkedFile(workspace, path) {
+export async function checkedFile(workspace, path) {
   /** Existing path checked for symlink ancestors by the workspace.
    * @type {string}
    */
@@ -162,6 +162,30 @@ async function selectNotes(workspace, records, ids, warnings, excluded) {
   return notes
 }
 
+/** Validate the settings form and the actual selection against the same archive path policy.
+ * @param {string} manifest Contents of publish.txt.
+ * @returns {Map<string,number>} Archive paths and their source line numbers.
+ * @throws {Error} Rejects invalid or duplicate authorizations.
+ */
+export function publicationAllowlist(manifest) {
+  /** Paths allowlisted by the user, with source line numbers.
+   * @type {Map<string,number>} */
+  const selected = new Map()
+  for (/** Selection line with its zero-based position.
+   * @type {[number,string]}
+   */ const [index, line] of manifest.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
+    /** Candidate path; spaces inside the name remain intact.
+     * @type {string} */
+    const path = line.trim()
+    if (!path || path.startsWith('#'))
+      continue
+    if (!archivePath.test(path) || selected.has(path))
+      throw new Error(`publish.txt:${index + 1} 只允许不重复的 blogs/年/月/*.md 或 links/年/月/*.md 归档路径`)
+    selected.set(path, index + 1)
+  }
+  return selected
+}
+
 /** Build a closed public set. Keep diagnostics and private lookup records out of renderer inputs.
  * @param {Workspace} workspace Private content workspace.
  * @param {string[]} [warnings] Local notices for the operator, never published.
@@ -181,23 +205,9 @@ export async function selectPublication(workspace, warnings = []) {
       throw new Error('请先创建 publish.txt，每行填一个要公开的博客或收藏归档路径')
     throw error
   }
-  /** Paths allowlisted by the user, with source line numbers.
-   * @type {Map<string,number>}
-   */
-  const selected = new Map()
-  for (/** Selection line with its zero-based position.
-   * @type {[number,string]}
-   */ const [index, line] of manifest.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
-    /** Candidate path; spaces inside the name remain intact.
-     * @type {string}
-     */
-    const path = line.trim()
-    if (!path || path.startsWith('#'))
-      continue
-    if (!archivePath.test(path) || selected.has(path))
-      throw new Error(`publish.txt:${index + 1} 只允许不重复的 blogs/年/月/*.md 或 links/年/月/*.md 归档路径`)
-    selected.set(path, index + 1)
-  }
+  /** Reviewed archive paths and their source lines.
+   * @type {Map<string,number>} */
+  const selected = publicationAllowlist(manifest)
   /** Independent published article pages.
    * @type {Article[]}
    */

@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { parseDocument } from 'yaml'
+import { publishRoutes } from './setting-publish.js'
 import { parseSettings } from './settings.js'
 import { WorkspaceError } from './workspace.js'
 
@@ -89,6 +90,7 @@ async function update(workspace, body) {
 const routes = {
   'GET settings': overview,
   'PUT settings': update,
+  ...publishRoutes,
 }
 
 /** Mount only the management API. Static assets are attached by the CLI separately.
