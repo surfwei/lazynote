@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light dark;
+  --primary: #0f62fe;
+  --accent: light-dark(#0043ce, #78a9ff);
+  --muted: light-dark(#525252, #c6c6c6);
+  font: 1rem/1.5 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: light-dark(#161616, #f4f4f4);
+  background: light-dark(#fff, #262626);
+  accent-color: var(--primary);
+}
+body { margin: 0; font: inherit; inline-size: 22rem; overflow-wrap: anywhere; }
+h1 { margin: 0; padding: .75rem 1rem; font: inherit; font-weight: 600; background: #161616; color: white; }
+main { padding: 1rem; }
+p { margin: 0; font-size: .875rem; color: var(--muted); }
+fieldset { border: none; padding: 0; margin: 1rem 0; min-inline-size: 0; }
+legend { padding: 0; margin-bottom: .5rem; font-weight: 600; }
+label {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  gap: .5rem;
+  padding: .75rem;
+  cursor: pointer;
+  background: light-dark(#f4f4f4, #393939);
+}
+label:has(:checked) { background: light-dark(#d0e2ff, #002d9c); }
+input { align-self: start; margin: .2rem 0; width: 1.125rem; height: 1.125rem; }
+button {
+  width: 100%;
+  font: inherit;
+  text-align: start;
+  padding: .75rem 1rem;
+  color: white;
+  background: var(--primary);
+  border: none;
+  cursor: pointer;
+}
+button:hover { background: #0043ce; }
+button:disabled { cursor: progress; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[role=status] { margin-block-start: .75rem; color: var(--accent); }
+[role=status].error { color: light-dark(#ba1b23, #ff8389); }
