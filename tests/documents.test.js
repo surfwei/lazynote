@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
+import { selectPublication } from '../src/publication.js'
 import { Workspace } from '../src/workspace.js'
 
 /** Isolated authoring directory owned by each test.
@@ -21,6 +22,39 @@ afterEach(/** Remove only the test-created workspace.
  * @returns {Promise<void>} Cleanup completion.
  */ async () => {
     await rm(root, { recursive: true, force: true })
+  })
+
+test('BOM and leading whitespace cannot hide privacy, locks or custom metadata during tagging and archiving', /** Exercise the actual classifier input and publication selection after rewriting.
+ * @returns {Promise<void>} No locked request, duplicate header, leaked metadata or private public copy.
+ */ async () => {
+    /** Controlled external classification only.
+     * @type {ReturnType<typeof vi.fn>} */
+    const tagger = vi.fn().mockResolvedValue(['主题'])
+    /** Real files and publication policy.
+     * @type {Workspace} */
+    const store = await workspace({ tagger })
+    await store.initialize()
+    /** A UTF-8 preamble and CRLF header with a protected label.
+     * @type {string} */
+    const original = '\uFEFF \r\n  ---\r\ntitle: 标题\r\nprivate: true\r\ntaxonomy_locked: true\r\ncustom: 保密\r\ncover: ../assets/a.png\r\n---\r\n正文'
+    await writeFile(join(root, 'notes/a.md'), original)
+    expect(await store.tag('a')).toMatchObject({ skipped: 1 })
+    expect(tagger).not.toHaveBeenCalled()
+    expect(await store.read('notes/a.md')).toBe(original)
+    await writeFile(join(root, 'notes/a.md'), original.replace('taxonomy_locked', 'category_locked'))
+    expect(await store.tag('a')).toMatchObject({ processed: 1 })
+    expect(tagger.mock.calls[0][0]).toEqual({ title: '标题', content: '正文' })
+    expect(await store.read('notes/a.md')).toMatch(/^\uFEFF \r\n  ---\r\n[^]*private: true[^]*custom: 保密[^]*---\r\n正文$/)
+    expect(await store.blog('a')).toMatchObject({ processed: 1 })
+    /** Both copies must stay outside the public set even after explicit allowlisting.
+     * @type {import('../src/shared.js').NoteRecord} */
+    const blog = (await store.snapshot()).records.find(/** Select the independent copy.
+     * @param {import('../src/shared.js').NoteRecord} record Live file.
+     * @returns {boolean} Whether the file is archived.
+     */ record => record.archivePath)
+    expect(await store.read(blog.archivePath)).toContain('cover: ../../../assets/a.png')
+    await writeFile(join(root, 'publish.txt'), blog.archivePath)
+    expect(await selectPublication(store)).toMatchObject({ articles: [], notes: [] })
   })
 
 test('local reading discovers nested Markdown and untagged drafts without writing or calling integrations', /** Read a workspace before its first sync.
@@ -59,6 +93,30 @@ test('local reading discovers nested Markdown and untagged drafts without writin
     expect(await readFile(join(root, 'drafts/随笔/第一篇.MD'), 'utf8')).toBe('未完稿\n')
     await expect(readFile(join(root, '.lazynote'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(external).not.toHaveBeenCalled()
+  })
+
+test('a nested workspace is not part of the parent authoring or publication scope', /** An ordinary subdirectory can become its own root after indexing.
+ * @returns {Promise<void>} Only the inner workspace can read or process its drafts.
+ */ async () => {
+    /** Parent workspace with an existing indexed subdirectory.
+     * @type {Workspace} */
+    const store = await workspace()
+    await store.initialize()
+    /** Inner workspace deliberately located under a normally public tree.
+     * @type {Workspace} */
+    const inner = new Workspace(join(root, 'notes/inner'))
+    await mkdir(join(inner.root, 'drafts'), { recursive: true })
+    await writeFile(join(inner.root, 'drafts/secret.md'), '私有草稿')
+    await store.syncDocuments()
+    await inner.initialize()
+    await writeFile(join(inner.root, 'notes/private.md'), '独立内容')
+    expect((await store.snapshot()).records).toEqual([])
+    expect((await selectPublication(store)).notes).toEqual([])
+    await expect(store.blog('secret')).rejects.toThrow(/未找到/)
+    await expect(store.tag('notes/inner/drafts/secret.md')).rejects.toThrow(/工作区/)
+    expect(await store.syncDocuments()).toMatchObject({ failed: 0 })
+    expect((await store.state()).records).toEqual({})
+    expect((await inner.snapshot()).records).toHaveLength(2)
   })
 
 test('document sync indexes authored metadata and never revives removed tags or writes to a Markdown file', /** Compare editor changes with both the live view and the next persisted sync.
@@ -130,6 +188,69 @@ test('moving a note retains its reading route, while copies, deletion and path r
     expect(await store.syncDocuments()).toMatchObject({ processed: 2, skipped: 0, failed: 0 })
     expect((await store.state()).records).toEqual({})
     expect(await readFile(join(root, '.lazynote/history', note.id, `${note.revision}.md`), 'utf8')).toBe(note.content)
+  })
+
+test('reusing a deleted path never adopts an earlier route or revision history', /** Include a deletion with and without a previously saved revision.
+ * @returns {Promise<void>} Reading, explicit tagging and sync agree on the same new identity.
+ */ async () => {
+    /** Local model substitute for explicit tagging only.
+     * @type {Workspace} */
+    const store = await workspace({ tagger: vi.fn().mockResolvedValue(['记录']) })
+    await store.initialize()
+    /** A path shared by three unrelated documents.
+     * @type {string} */
+    const path = join(root, 'notes/a.md')
+    await writeFile(path, '第一份')
+    await store.tag('a')
+    /** The original has an immutable pre-tagging revision.
+     * @type {import('../src/shared.js').NoteRecord} */
+    const [first] = (await store.snapshot()).records
+    await rm(path)
+    await store.syncDocuments()
+    /** Reading the replacement must not allocate its identity on disk.
+     * @type {string} */
+    const before = await store.read('.lazynote/state.json')
+    await writeFile(path, '第二份')
+    /** A new process must see the same route.
+     * @type {import('../src/shared.js').NoteRecord} */
+    const [second] = (await new Workspace(root).snapshot()).records
+    expect(second.id).not.toBe(first.id)
+    expect(await store.read('.lazynote/state.json')).toBe(before)
+    await store.syncDocuments()
+    expect((await store.state()).records[second.id].content).toBe('第二份')
+    await rm(path)
+    await store.syncDocuments()
+    await writeFile(path, '第三份')
+    /** No history existed for the second record, but its route remains retired.
+     * @type {import('../src/shared.js').NoteRecord} */
+    const [third] = (await store.snapshot()).records
+    expect([first.id, second.id]).not.toContain(third.id)
+    await store.tag('a')
+    expect((await store.state()).records[third.id].content).toContain('第三份')
+  })
+
+test('an edited archive title wins over both the old index and the original draft title', /** Compare local, durable and public title projections without regenerating the source.
+ * @returns {Promise<void>} Manual title updates do not rename or rewrite an archive.
+ */ async () => {
+    /** Real archive with an original headed draft inside.
+     * @type {Workspace} */
+    const store = await workspace()
+    await store.initialize()
+    await writeFile(join(root, 'drafts/title.md'), '---\ntitle: 初稿\n---\n原文')
+    await store.blog('title')
+    /** Select the archived identity independently of its presentation title.
+     * @type {import('../src/shared.js').NoteRecord} */
+    const [blog] = (await store.snapshot()).records
+    /** Change only the outer title; the embedded header remains historical.
+     * @type {string} */
+    const edited = (await store.read(blog.archivePath)).replace('title: 初稿', 'title: 定稿')
+    await writeFile(join(root, blog.archivePath), edited)
+    await writeFile(join(root, 'publish.txt'), blog.archivePath)
+    expect((await store.snapshot()).records).toMatchObject([{ title: '定稿' }])
+    expect((await selectPublication(store)).articles).toMatchObject([{ title: '定稿' }])
+    expect(await store.archive()).toMatchObject({ processed: 1, failed: 0 })
+    expect((await store.state()).records[blog.id]).toMatchObject({ title: '定稿', archived: { title: '定稿' } })
+    expect(await store.read(blog.archivePath)).toBe(edited)
   })
 
 test('a migrated draft keeps its marker identity across edits and moves; copies cannot claim it or an archive', /** Preserve existing tagged sources alongside untrusted copies.

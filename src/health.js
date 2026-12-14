@@ -4,9 +4,11 @@ import { posix } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import XEUtils from 'xe-utils'
 import { countTags } from './candidates.js'
+import { documentPaths, reconcileDocuments } from './documents.js'
+import { frontMatter } from './front-matter.js'
 import { localReference } from './publication-references.js'
 import { readTaxonomy } from './taxonomy.js'
-import { archiveProjection, articleMetadata, documentPaths, reconcileDocuments, WorkspaceError } from './workspace.js'
+import { archiveProjection, articleMetadata, WorkspaceError } from './workspace.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
 /** @typedef {import('./shared.js').StoredRecord} RecordData */
@@ -245,7 +247,7 @@ export async function checkHealth(workspace) {
     const text = record.collectedContent ?? record.content
     /** Omit a leading metadata block but retain Markdown examples.
      * @type {string} */
-    const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+    const body = text.replace(frontMatter, '')
     /** URL matches also identify bookmarks with different snapshots of the same article.
      * @type {string} */
     const prose = body.trim()
