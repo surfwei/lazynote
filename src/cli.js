@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import process from 'node:process'
 import { version } from './version.js'
 
@@ -23,6 +25,28 @@ const usage = `用法：lazynote <命令>
 在内容目录中执行；可使用 LAZYNOTE_ROOT 指定内容目录。
 使用 lazynote --help 查看帮助。`
 
+/** Read the system clipboard only for an explicit URL-less add command.
+ * @returns {string} Plain text to validate as a single URL.
+ * @throws {Error} Offers direct entry without printing clipboard bytes or subprocess output.
+ */
+function clipboardText() {
+  /** Invoke the system reader directly, without passing any input through a shell.
+   * @type {string[]} */
+  const [reader, ...args] = process.platform === 'darwin'
+    ? ['pbpaste']
+    : process.platform === 'win32'
+      ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']
+      : process.env.WAYLAND_DISPLAY
+        ? ['wl-paste', '--no-newline']
+        : ['xclip', '-selection', 'clipboard', '-out']
+  /** Bound clipboard size and waiting time if the desktop session is inaccessible.
+   * @type {import('node:child_process').SpawnSyncReturns<string>} */
+  const result = spawnSync(reader, args, { encoding: 'utf8', timeout: 3000, maxBuffer: 64 * 1024 })
+  if (result.error || result.status !== 0 || !result.stdout.trim())
+    throw new Error(`剪贴板为空或无法读取（${reader}），请直接使用 lazynote add <url>`)
+  return result.stdout
+}
+
 /** Load integrations while reporting invalid model settings at the per-input failure boundary.
  * @param {'tag'|'link'} command Selected operation and its configuration strictness.
  * @returns {Promise<import('./shared.js').Services>} Classifier and guarded public resource collector.
@@ -32,29 +56,22 @@ async function tagServices(command) {
   /** Read model configuration only for explicit enrichment operations.
    * @type {typeof import('./config.js')} */
   const { readModelConfig, modelConfigPath } = await import('./config.js')
-  /** Invalid settings fail each attempted new bookmark without discarding its input.
-   * @type {unknown} */
-  let failure = null
-  /** Public inspection may run, but a new bookmark still requires successful tagging.
-   * @type {import('./shared.js').ModelConfig|null} */
-  let model = null
-  try {
-    model = readModelConfig()
-  }
-  catch (error) {
-    if (command === 'tag')
-      throw error
-    failure = error
-  }
   /** These adapters remain unloaded for informational and local-only commands.
    * @type {[typeof import('./ai.js'), typeof import('./collector.js')]} */
   const [{ createTagger }, { collectPublicResource }] = await Promise.all([import('./ai.js'), import('./collector.js')])
   /** Classifier is required for new bookmarks; existing successful tags remain reusable.
    * @type {import('./shared.js').Tagger|undefined} */
-  let tagger = model
-    ? createTagger(model)
-    : undefined
-  if (failure) {
+  let tagger
+  try {
+    /** Both configuration parsing and adapter initialization may reject an invalid endpoint.
+     * @type {import('./shared.js').ModelConfig|null} */
+    const model = readModelConfig()
+    if (model)
+      tagger = createTagger(model)
+  }
+  catch (failure) {
+    if (command === 'tag')
+      throw failure
     /** Report the user-project configuration without exposing its secret values.
      * @returns {Promise<never>} Rejects tagging before any new bookmark is published.
      */
@@ -120,6 +137,35 @@ async function main() {
   /** The refresh flag accepts exactly one non-option Markdown archive path.
    * @type {string|undefined} */
   const refreshFile = refresh ? process.argv[4] : undefined
+  if (command === 'add') {
+    /** Immediate collection is opt-in, with or without a URL argument.
+     * @type {boolean} */
+    const now = process.argv.at(-1) === '--now'
+    /** Exclude the optional trailing flag before deciding whether to access the clipboard.
+     * @type {number} */
+    const positional = process.argv.length - (now ? 4 : 3)
+    if (positional > 1 || (positional === 1 && file.startsWith('-')))
+      throw new Error(usage)
+    /** Ordinary capture does not require model settings.
+     * @type {[typeof import('./config.js'), typeof import('./workspace.js')]} */
+    const [{ workspaceRoot }, { Workspace }] = await Promise.all([import('./config.js'), import('./workspace.js')])
+    /** The explicit content root is also the destination reported to callers.
+     * @type {Workspace} */
+    const workspace = new Workspace(workspaceRoot(), now ? await tagServices('link') : {})
+    /** The source stays pending by default; immediate collection reports its own outcome.
+     * @type {import('./shared.js').OperationReport|null} */
+    const report = await workspace.add(positional ? file : clipboardText(), { now })
+    if (!report) {
+      console.log(`已记录到 ${join(workspace.root, 'links.md')}；运行 lazynote link 整理。`)
+      return
+    }
+    printReport(`${workspace.root} · 链接收藏`, report)
+    if (report.failed) {
+      console.error('请检查 links.md 中的待收藏网址，排除原因后运行 lazynote link 重试。')
+      process.exitCode = 1
+    }
+    return
+  }
   if (command === 'tag' || command === 'blog') {
     if (process.argv.length !== 4 || !file || file.startsWith('-') || !/\.md$/i.test(file))
       throw new Error(usage)
