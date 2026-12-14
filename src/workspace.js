@@ -246,6 +246,24 @@ function matchesResource(record, url) {
   return record.kind === 'link' && (matchesLink(record.url, url) || matchesLink(record.resolvedUrl, url))
 }
 
+/** Intake may acknowledge an existing archive but only explicit retry can classify its local bytes.
+ * @param {Workspace} workspace Guarded archive reader.
+ * @param {import('./shared.js').StoredRecord} owner Direct or redirected URL identity.
+ * @returns {Promise<{record:import('./shared.js').StoredRecord,changed:false}>} Existing durable bookmark.
+ * @throws {WorkspaceError} Do not consume the line when its saved copy is missing or interrupted.
+ */
+async function duplicateBookmark(workspace, owner) {
+  /** Verify current ownership before acknowledging a duplicate, including redirects.
+   * @type {string|null} */
+  const existing = owner.archivePath ? await workspace.read(owner.archivePath) : null
+  if (existing === null)
+    throw new WorkspaceError('已收藏链接的归档缺失，来源已保留', 409)
+  if (owner.archiveStatus === 'pending')
+    throw new WorkspaceError('收藏归档未完成，来源已保留，请先运行 lazynote archive', 409)
+  workspace.archiveRange(owner, existing)
+  return { record: owner, changed: false }
+}
+
 /** Identify classification input without treating filename-only article renames as new text.
  * @param {string} content Exact marker-free source body.
  * @param {string | null} collectedContent Last successfully collected public body for the current URL.
@@ -341,9 +359,10 @@ function isLocalDocument(record) {
  * @param {Workspace} workspace Reader and authoring rules.
  * @param {import('./shared.js').State} state Freshly loaded private index.
  * @param {import('./taxonomy.js').Taxonomy} taxonomy Current validated dictionary.
+ * @param {{added:number,removed:number}} [changes] Optional breakdown of changed documents for the command summary.
  * @returns {Promise<import('./shared.js').OperationReport>} Changed and unchanged documents.
  */
-async function reconcileDocuments(workspace, state, taxonomy) {
+async function reconcileDocuments(workspace, state, taxonomy, changes) {
   /** A changed alias also changes the search view of an otherwise unchanged file.
    * @type {string} */
   const taxonomyRevision = hash(JSON.stringify(taxonomy))
@@ -458,6 +477,8 @@ async function reconcileDocuments(workspace, state, taxonomy) {
     }
     if (moved)
       absent.delete(moved.source)
+    else if (changes)
+      changes.added++
     /** Independent copies get their own identities.
      * @type {string} */
     const id = marker ?? moved?.id ?? documentId(source, state)
@@ -468,6 +489,8 @@ async function reconcileDocuments(workspace, state, taxonomy) {
    * @type {import('./shared.js').StoredRecord} */
     const owner of absent.values()) {
     delete state.records[owner.id]
+    if (changes)
+      changes.removed++
     report.processed++
   }
   return report
@@ -1225,9 +1248,10 @@ export class Workspace {
   }
 
   /** Reconcile local notes and drafts under the shared write lock, without rewriting sources.
+   * @param {{added:number,removed:number}} [changes] Optional counters for additions and removals within processed records.
    * @returns {Promise<import('./shared.js').OperationReport>} Local changes and per-document failures.
    */
-  async syncDocuments() {
+  async syncDocuments(changes) {
     return this.lock('write', /** Persist one complete local view only when it changed.
      * @returns {Promise<import('./shared.js').OperationReport>} Scan outcomes.
      */ async () => {
@@ -1236,19 +1260,17 @@ export class Workspace {
         const state = await this.state()
         /** Document changes only; no archive or collection work.
          * @type {import('./shared.js').OperationReport} */
-        const report = await reconcileDocuments(this, state, await readTaxonomy(this))
+        const report = await reconcileDocuments(this, state, await readTaxonomy(this), changes)
         if (report.processed)
           await this.saveState(state)
         return report
       })
   }
 
-  /** Read indexed content without consuming intake files or changing the workspace.
-   * @param {{strict?:boolean,taxonomy?:import('./taxonomy.js').Taxonomy}} [options] Require a complete scan for batch changes and reuse its validated dictionary.
-   * @returns {Promise<import('./shared.js').WorkspaceSnapshot>} Readonly view.
-   * @throws {WorkspaceError} Strict scans refuse an incomplete set of document identities.
+  /** Read current local content without touching the inbox or model configuration.
+   * @returns {Promise<{records:import('./shared.js').NoteRecord[],timeZone:string,taxonomy:import('./taxonomy.js').Taxonomy}>} Live records with the vocabulary used for this pass.
    */
-  async snapshot(options = {}) {
+  async liveRecords() {
     /** Persisted index may contain entries from older versions that are not supported for browsing.
      * @type {import('./shared.js').State} */
     const state = await this.state()
@@ -1299,14 +1321,6 @@ export class Workspace {
       if (current.archivePath || (current.sourceAvailable && (current.tagStatus === 'tagged' || Boolean(stored.taggedHash) || stored.tags.length > 0)))
         records.push(toPublic(current))
     }
-    /** Current model configured value.
- * @type {boolean}
- */
-    let modelConfigured = false
-    try {
-      modelConfigured = await readModelConfig(this) !== null
-    }
-    catch { /* Explicit operations expose configuration errors. */ }
     records.sort(/** Handle the selected workflow values.
  * @param {import('./shared.js').NoteRecord} a Selected a value.
  * @param {import('./shared.js').NoteRecord} b Selected b value.
@@ -1314,6 +1328,23 @@ export class Workspace {
  */
       (a, b) => b.createdAt.localeCompare(a.createdAt),
     )
+    return { records, timeZone: state.timeZone, taxonomy }
+  }
+
+  /** Read indexed content without consuming intake files or changing the workspace.
+   * @returns {Promise<import('./shared.js').WorkspaceSnapshot>} Readonly view.
+   */
+  async snapshot() {
+    /** Only the interactive view needs a model availability indicator.
+     * @type {Pick<import('./shared.js').WorkspaceSnapshot,'records'|'timeZone'>} */
+    const { records, timeZone } = await this.liveRecords()
+    /** Current model configuration status.
+     * @type {boolean} */
+    let modelConfigured = false
+    try {
+      modelConfigured = await readModelConfig(this) !== null
+    }
+    catch { /* Explicit operations expose configuration errors. */ }
     return {
       records,
       tags: XEUtils.uniq(records.flatMap(/** Handle the selected workflow values.
@@ -1328,7 +1359,7 @@ export class Workspace {
  */
         (a, b) => a.localeCompare(b, 'zh-CN'),
       ),
-      timeZone: state.timeZone,
+      timeZone,
       modelConfigured,
     }
   }
@@ -1345,21 +1376,23 @@ export class Workspace {
     const state = await this.state()
     /** Existing identity, including metadata-only and partially enriched bookmarks.
      * @type {import('./shared.js').StoredRecord|undefined} */
-    let stored = Object.values(state.records).find(/** Match either durable URL identity.
+    const stored = Object.values(state.records).find(/** Match either durable URL identity.
      * @param {import('./shared.js').StoredRecord} item Indexed bookmark.
      * @returns {boolean} Whether the URL is already indexed.
      */ item => matchesResource(item, url),
     )
-    /** Captured owned archive revision.
+    if (stored && expected !== null)
+      return duplicateBookmark(this, stored)
+    /** Only stored retry may read an existing bookmark for enrichment.
      * @type {string|null} */
-    let raw = stored?.archivePath
+    const raw = stored?.archivePath
       ? await this.read(stored.archivePath)
       : null
     if (stored?.archivePath && raw === null && (stored.archiveStatus === 'archived' || typeof stored.pendingArchiveRevision === 'string'))
       throw new WorkspaceError('已收藏链接的归档缺失，来源已保留', 409)
     /** Mutable independent material, never shared with the captured index.
      * @type {import('./shared.js').StoredRecord} */
-    let candidate = stored && raw !== null
+    const candidate = stored && raw !== null
       ? this.bookmarkMaterial(stored, raw)
       : stored
         ? {
@@ -1391,15 +1424,8 @@ export class Workspace {
        * @returns {boolean} Whether the final URL identifies another stored bookmark.
        */ item => matchesResource(item, resolvedUrl),
       )
-      if (!stored && resolvedOwner) {
-        stored = resolvedOwner
-        raw = stored.archivePath
-          ? await this.read(stored.archivePath)
-          : null
-        if (!stored.archivePath || raw === null)
-          throw new WorkspaceError('已收藏链接的归档缺失，来源已保留', 409)
-        candidate = this.bookmarkMaterial(stored, raw)
-      }
+      if (!stored && resolvedOwner)
+        return duplicateBookmark(this, resolvedOwner)
     }
     if (collected) {
       candidate.resolvedUrl = normalizeLink(collected.url)
@@ -1799,7 +1825,10 @@ export class Workspace {
             offset = position
           }
           catch (error) {
-            this.failure(report, `links.md:${index + 1}`, raw.trim(), error)
+            /** A rejected URL can contain credentials; locate the line without echoing its bytes.
+             * @type {string} */
+            const source = `links.md:${index + 1}`
+            this.failure(report, source, source, error)
             offset = expected.indexOf(raw, offset) + raw.length
           }
         }
