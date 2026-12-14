@@ -18,7 +18,7 @@ const usage = `用法：lazynote <命令>
   blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
   archive       仅刷新已归档文章的本地正文和标签
   web           启动本机只读网页
-  publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
+  publish 仓库目录 [--preview]  预览或导出获准内容到独立 Git 仓库，不推送
   update        按安装来源升级 LazyNote 自身
   -v            显示当前版本（也支持 --version）
 
@@ -171,7 +171,7 @@ async function main() {
       throw new Error(usage)
   }
   else if (command === 'publish') {
-    if (process.argv.length !== 4 || !file || file.startsWith('-'))
+    if (!file || file.startsWith('-') || !(process.argv.length === 4 || (process.argv.length === 5 && process.argv[4] === '--preview')))
       throw new Error(usage)
   }
   else if (command === 'link') {
@@ -221,12 +221,24 @@ async function main() {
     /** Load the static exporter only for the explicitly selected publication command.
      * @type {typeof import('./publication.js')}
      */
-    const { publishSite } = await import('./publication.js')
-    /** Counts reflect the local export only; nothing has been pushed or deployed.
-     * @type {{articles:number,bookmarks:number,directory:string}}
-     */
-    const result = await publishSite(workspace, file)
-    console.log(`已导出到 ${result.directory}：${result.articles} 篇博客、${result.bookmarks} 条收藏。请预览并审查后自行提交与推送。`)
+    const { publishSite, previewPublication } = await import('./publication.js')
+    /** Read-only comparison never installs files or a workflow.
+     * @type {boolean} */
+    const preview = process.argv[4] === '--preview'
+    console.log('请审查笔记和博客的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
+    /** Only the approved set and its diff are listed, never source bytes.
+     * @type {Awaited<ReturnType<typeof previewPublication>>} */
+    const result = await (preview ? previewPublication : publishSite)(workspace, file)
+    for (/** Local privacy and permission notices.
+     * @type {string} */ const warning of result.warnings)
+      console.log(warning)
+    for (/** Diff grouping for manual review.
+     * @type {[string,string[]]} */ const [label, paths] of [['新增', result.added], ['变更', result.changed], ['撤下', result.removed]]) {
+      for (/** An approved or formerly approved public entry.
+       * @type {string} */ const path of paths)
+        console.log(`${label}：${path}`)
+    }
+    console.log(`${preview ? '仅预览，未写入' : '已导出到'} ${file}：${result.notes} 篇笔记、${result.articles} 篇博客、${result.bookmarks} 条收藏。未提交或推送。`)
     return
   }
   if (command === 'init') {

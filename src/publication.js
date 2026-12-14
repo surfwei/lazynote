@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, posix, relative, resolve, sep } from 'node:path'
 import lockfile from 'proper-lockfile'
-import { isMap, parseDocument } from 'yaml'
 import { publicResourceLink } from './collector.js'
 import { renderPublicContent } from './publication-html.js'
 import { ensurePagesWorkflow } from './publication-pages.js'
+import { exclusionMatcher, publicationExclusions, publicationMapping } from './publication-rules.js'
+import { previousEntries, publicationDiff, sealPublication } from './publication-output.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
-/** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer}} Article */
+/** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer,category?:string,slug?:string,description?:string,cover?:string}} Article */
 /** @typedef {{id:string,title:string,tags:string[],url:string,path:string}} Bookmark */
 
 /** Only archived article and bookmark paths are selectable, never arbitrary workspace files.
@@ -38,7 +39,7 @@ const rasterAsset = /^[a-f0-9]{64}\.(?:png|jpg|gif|webp|avif)$/
 /** The only repository-root paths managed by the export.
  * @type {Set<string>}
  */
-const managedRoot = new Set(['index.html', 'workspace.json', '.lazynote-site', 'assets', 'vendor', 'blogs', 'links', 'LXGW-WenKai-GB-LICENSE.txt'])
+const managedRoot = new Set(['index.html', 'workspace.json', '.lazynote-site', 'assets', 'vendor', 'blogs', 'links', 'notes', 'LXGW-WenKai-GB-LICENSE.txt'])
 /** Optional private metadata at the start of an authored document.
  * @type {RegExp}
  */
@@ -76,11 +77,81 @@ async function checkedFile(workspace, path) {
   return file
 }
 
+/** Read a complete optional metadata block before admitting any source bytes.
+ * @param {string} text Decoded authored source.
+ * @returns {{meta:Record<string,unknown>,body:string}|null} Null when private or unreliable.
+ */
+function publicSource(text) {
+  /** A UTF-8 BOM must not hide a privacy flag.
+   * @type {string} */
+  const raw = text.replace(/^\uFEFF/, '')
+  if (!/^\s*---[ \t]*(?:\r?\n|$)/.test(raw))
+    return { meta: {}, body: raw }
+  /** Require an unequivocal closing boundary.
+   * @type {RegExpExecArray|null} */
+  const header = frontMatter.exec(raw)
+  if (!header)
+    return null
+  /** Parse strictly, even for ordinary notes with optional headers.
+   * @type {Record<string,unknown>|null} */
+  const meta = publicationMapping(header[1])
+  if (!meta || ('private' in meta && meta.private !== false))
+    return null
+  return { meta, body: raw.slice(header[0].length) }
+}
+
+/** Select fresh notes only, never relying on a cached permission, tag or rendered body.
+ * @param {Workspace} workspace Private workspace.
+ * @param {Set<string>} ids Previously selected identities.
+ * @param {string[]} warnings Locally visible exclusion reasons.
+ * @returns {Promise<Article[]>} Complete originals with safe, current projections.
+ */
+async function selectNotes(workspace, ids, warnings) {
+  /** A missing or damaged configuration vetoes every note, not unrelated archives.
+   * @type {(path:string)=>boolean} */
+  let excluded
+  try {
+    excluded = exclusionMatcher(publicationExclusions(await readFile(await checkedFile(workspace, 'config/publish.yml'), 'utf8')))
+  }
+  catch {
+    warnings.push('config/publish.yml 缺失或无效，所有笔记均不公开；请检查 exclude 列表。')
+    return []
+  }
+  /** Only selected note records escape this scope.
+   * @type {Article[]} */
+  const notes = []
+  for (/** Use the reader's identity reconciliation without changing the private index.
+   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.snapshot()).records) {
+    /** Only ordinary, visible Markdown in notes/ can qualify.
+     * @type {string} */
+    const path = record.source
+    if (record.kind !== 'note' || !/^notes\/(?!\.)(?!.*\/\.)[^\\\u0000-\u001f]+\.md$/iu.test(path) || excluded(path))
+      continue
+    /** Keep the exported bytes identical to the bytes checked here.
+     * @type {Buffer} */
+    const original = await readFile(await checkedFile(workspace, path))
+    if (createHash('sha256').update(original).digest('hex') !== record.revision)
+      throw new Error(`${path} 已修改，请重新预览`)
+    /** Do not silently fall back to default-public on metadata errors.
+     * @type {ReturnType<typeof publicSource>} */
+    const source = publicSource(original.toString('utf8'))
+    if (!source) {
+      warnings.push(`${path} 私有或文件头无效，未公开。`)
+      continue
+    }
+    if (!uuid.test(record.id) || ids.has(record.id))
+      throw new Error(`${path} 标识无效或重复`)
+    ids.add(record.id)
+    notes.push({ id: record.id, title: record.title, tags: record.tags, date: record.date, path, original, body: source.body })
+  }
+  return notes
+}
+
 /** Read only the explicitly approved entries, not the private workspace index.
  * @param {Workspace} workspace Private content workspace.
- * @returns {Promise<{articles:Article[],bookmarks:Bookmark[]}>} Reviewable publishable projections.
+ * @returns {Promise<{articles:Article[],notes:Article[],bookmarks:Bookmark[],warnings:string[]}>} Reviewable publishable projections.
  */
-async function selectEntries(workspace) {
+export async function selectPublication(workspace) {
   /** The missing file is different from an intentionally empty allowlist.
    * @type {string}
    */
@@ -110,6 +181,9 @@ async function selectEntries(workspace) {
       throw new Error(`publish.txt:${index + 1} 只允许不重复的 blogs/年/月/*.md 或 links/年/月/*.md 归档路径`)
     selected.set(path, index + 1)
   }
+  /** Exclusion notices stay local, never in the checkout.
+   * @type {string[]} */
+  const warnings = []
   /** Independent published article pages.
    * @type {Article[]}
    */
@@ -133,29 +207,25 @@ async function selectEntries(workspace) {
       /** Decode for validation and rendering, separately from the published source.
        * @type {string}
        */
-      const raw = original.toString('utf8')
-      /** Archive front matter, projected separately for the website.
-       * @type {RegExpMatchArray|null}
-       */
-      const header = frontMatter.exec(raw)
-      if (!header)
+      const raw = original.toString('utf8').replace(/^\uFEFF/, '')
+      if (!frontMatter.test(raw))
         throw new Error('不是 LazyNote 归档')
-      /** Parse a single mapping without YAML alias expansion.
-       * @type {import('yaml').Document}
-       */
-      const document = parseDocument(header[1])
-      if (document.errors.length)
-        throw new Error('归档元数据无效')
-      /** Untrusted metadata; only explicitly selected public fields are projected.
-       * @type {Record<string, unknown>|null}
-       */
-      const meta = document.toJS({ maxAliasCount: 0 })
+      /** Both archive metadata and the nested author's metadata can veto publication.
+       * @type {ReturnType<typeof publicSource>} */
+      const archive = publicSource(raw)
+      if (!archive) {
+        warnings.push(`publish.txt:${line} 私有或文件头无效，未公开。`)
+        continue
+      }
+      /** The archive itself is never used as a bookmark projection.
+       * @type {Record<string,unknown>} */
+      const meta = archive.meta
       if (meta?.lazynote_generated !== true || typeof meta.lazynote_id !== 'string' || !uuid.test(meta.lazynote_id) || ids.has(meta.lazynote_id))
         throw new Error('归档缺少有效而唯一的 LazyNote 标识')
       /** Archived Markdown after private metadata.
        * @type {string}
        */
-      const content = raw.slice(header[0].length)
+      const content = archive.body
       /** A single owned block may be surrounded by private authored notes.
        * @type {RegExpMatchArray|null}
        */
@@ -176,10 +246,13 @@ async function selectEntries(workspace) {
       else {
         if (typeof meta.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(meta.date) || (meta.metadata_status !== undefined && meta.resource_type !== undefined))
           throw new Error('不是博客归档或归档日期无效')
-        /** An authored YAML mapping may still be present inside the original Markdown.
-         * @type {RegExpMatchArray|null}
-         */
-        const originalMetadata = frontMatter.exec(body[1])
+        /** A nested privacy veto cannot be overridden by archive metadata.
+         * @type {ReturnType<typeof publicSource>} */
+        const authored = publicSource(body[1])
+        if (!authored) {
+          warnings.push(`publish.txt:${line} 博客原稿私有或文件头无效，未公开。`)
+          continue
+        }
         articles.push({
           id: meta.lazynote_id,
           title: meta.title,
@@ -187,7 +260,7 @@ async function selectEntries(workspace) {
           tags: meta.tags,
           path,
           original,
-          body: originalMetadata && isMap(parseDocument(originalMetadata[1]).contents) ? body[1].slice(originalMetadata[0].length) : body[1],
+          body: authored.body,
         })
       }
     }
@@ -200,7 +273,10 @@ async function selectEntries(workspace) {
    * @param {Article} b Second article.
    * @returns {number} Date order.
    */ (a, b) => b.date.localeCompare(a.date))
-  return { articles, bookmarks }
+  /** Unexcluded originals outside the archive allowlist.
+   * @type {Article[]} */
+  const notes = await selectNotes(workspace, ids, warnings)
+  return { articles, notes, bookmarks, warnings }
 }
 
 /** Resolve an archive-authored Markdown reference without turning URL paths into filesystem redirects.
@@ -345,7 +421,7 @@ async function ownedSite(site) {
 
 /** Identify generated files that can be replaced safely, including older nested exports.
  * @param {string} destination Dedicated publication checkout.
- * @returns {Promise<string[]>} Exact old paths to back up before swapping.
+ * @returns {Promise<{names:string[],entries:Record<string,string>}>} Verified prior output and selected public entries.
  */
 async function previousOutput(destination) {
   /** Current checkout entries, never traversing unrelated files.
@@ -370,7 +446,15 @@ async function previousOutput(destination) {
    * @type {boolean}
    */
   const legacy = await ownedSite(join(destination, 'site'))
-  if (owner?.isFile() && await readFile(join(destination, owner.name), 'utf8') === workspaceMarker) {
+  /** Only trust explicitly owned output; old exports predate per-file inventories.
+   * @type {string} */
+  const ownership = owner?.isFile() ? await readFile(join(destination, owner.name), 'utf8') : ''
+  /** Previous selected items, if this checkout records them.
+   * @type {Record<string,string>} */
+  let prior = {}
+  if (ownership.startsWith('{'))
+    prior = await previousEntries(destination, old, ownership)
+  else if (ownership === workspaceMarker) {
     await checkWorkspaceSite(destination, old, true)
   }
   else if (old.length && !(legacy && old.length === 1 && old[0].name === 'index.html' && old[0].isFile()
@@ -386,15 +470,15 @@ async function previousOutput(destination) {
    */ entry => entry.name)
   if (legacy)
     names.push('site')
-  return names
+  return { names, entries: prior }
 }
 
-/** Export only explicitly selected content into a separate Git checkout without pushing data.
- * @param {Workspace} workspace Private source workspace, never a GitHub workspace.
+/** Require a real checkout outside the source tree, also for read-only comparison.
+ * @param {Workspace} workspace Private source workspace.
  * @param {string} checkout Existing separate publication Git checkout.
- * @returns {Promise<{articles:number,bookmarks:number,directory:string}>} Counts and generated site directory.
+ * @returns {Promise<string>} Canonical output root.
  */
-export async function publishSite(workspace, checkout) {
+async function publicationRoot(workspace, checkout) {
   /** Physical paths prevent aliasing the private workspace through symlinks.
    * @type {string}
    */
@@ -418,19 +502,47 @@ export async function publishSite(workspace, checkout) {
   })
   if (!git || (!git.isDirectory() && !git.isFile()))
     throw new Error('发布目标必须是独立 Git 仓库的根目录，请先克隆仓库')
+  return destination
+}
+
+/** Show selected public scope without taking a lock, creating temporary files or installing workflows.
+ * @param {Workspace} workspace Private source workspace.
+ * @param {string} [checkout] Existing checkout for CLI comparison; settings can request just the current selection.
+ * @returns {Promise<ReturnType<typeof publicationDiff>['report']>} Human-reviewable paths, counts and warnings.
+ */
+export async function previewPublication(workspace, checkout) {
+  /** Never require a checkout for local settings.
+   * @type {Record<string,string>} */
+  const previous = checkout ? (await previousOutput(await publicationRoot(workspace, checkout))).entries : {}
+  return publicationDiff(await selectPublication(workspace), previous).report
+}
+
+/** Export only explicitly selected content into a separate Git checkout without pushing data.
+ * @param {Workspace} workspace Private source workspace, never a GitHub workspace.
+ * @param {string} checkout Existing separate publication Git checkout.
+ * @returns {Promise<ReturnType<typeof publicationDiff>['report'] & {directory:string}>} Diff and generated site directory.
+ */
+export async function publishSite(workspace, checkout) {
+  /** Verify separation before locking.
+   * @type {string} */
+  const destination = await publicationRoot(workspace, checkout)
   /** Serialize publishes into this checkout across processes.
    * @type {() => Promise<void>}
    */
   const release = await lockfile.lock(destination, { lockfilePath: join(destination, '.lazynote-publication.lock'), retries: 0 })
   try {
     /** Verified old output names in the publishing checkout.
-     * @type {string[]}
-     */
+     * @type {Awaited<ReturnType<typeof previousOutput>>} */
     const previous = await previousOutput(destination)
     /** Only explicitly selected records.
-     * @type {Awaited<ReturnType<typeof selectEntries>>}
-     */
-    const { articles, bookmarks } = await selectEntries(workspace)
+     * @type {Awaited<ReturnType<typeof selectPublication>>} */
+    const selection = await selectPublication(workspace)
+    /** Match the review against the exact bytes going into staging.
+     * @type {ReturnType<typeof publicationDiff>} */
+    const { report, entries } = publicationDiff(selection, previous.entries)
+    /** Selected records by permission type.
+     * @type {typeof selection} */
+    const { articles, notes, bookmarks } = selection
     /** No output is published in place; validation and rendering happen off to the side.
      * @type {string}
      */
@@ -449,7 +561,6 @@ export async function publishSite(workspace, checkout) {
     let recover = false
     try {
       await mkdir(next)
-      await writeFile(join(next, '.lazynote-site'), workspaceMarker)
       /** Selected public records grouped under the same archive directories.
        * @type {Map<string,object[]>}
        */
@@ -554,9 +665,12 @@ export async function publishSite(workspace, checkout) {
       }
       for (/** Selected blog archive beside its monthly index.
        * @type {Article}
-       */ const { path, original } of articles)
-        await writeFile(join(next, path), original)
+       */ const { path, original } of [...articles, ...notes]) {
+        await mkdir(join(next, posix.dirname(path)), { recursive: true })
+        await writeFile(join(next, path), original, { flag: 'wx' })
+      }
       await writeFile(join(next, 'workspace.json'), `${JSON.stringify({ months: [...months.keys()] })}\n`)
+      await sealPublication(next, entries)
       await ensurePagesWorkflow(destination)
       await mkdir(backup)
       /** Preserve the previous output if any rename fails.
@@ -570,7 +684,7 @@ export async function publishSite(workspace, checkout) {
       try {
         for (/** Validated old output name.
          * @type {string}
-         */ const name of previous) {
+         */ const name of previous.names) {
           await rename(join(destination, name), join(backup, name))
           saved.push(name)
         }
@@ -599,7 +713,7 @@ export async function publishSite(workspace, checkout) {
         }
         throw error
       }
-      return { articles: articles.length, bookmarks: bookmarks.length, directory: destination }
+      return { ...report, directory: destination }
     }
     finally {
       if (!recover)
