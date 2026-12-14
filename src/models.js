@@ -1,5 +1,5 @@
 import { parse as parseEnv } from 'dotenv'
-import { parse } from 'yaml'
+import { parseDocument } from 'yaml'
 
 /** @typedef {{id:string,name:string,model:string,baseURL:string,apiKeyEnv:string}} ModelProfile */
 /** @typedef {{default?:string,models:ModelProfile[]}} ModelProfiles */
@@ -70,14 +70,21 @@ export function validateModels(input) {
  * @returns {ModelProfiles} Validated profiles or template defaults.
  */
 export function parseModels(raw) {
-  /** A missing configuration is not a provider selection.
+  if (raw === null)
+    return { models: [] }
+  /** Do not let YAML warnings print raw configuration lines to stderr.
+   * @type {import('yaml').Document} */
+  const document = parseDocument(raw, { prettyErrors: false })
+  if (document.errors.length || document.warnings.length)
+    throw new Error('config/models.yml 无法解析，请检查重复字段、缩进和标记')
+  /** Decode without alias expansion or raw parser diagnostics.
    * @type {unknown} */
   let input
   try {
-    input = raw === null ? { models: [] } : parse(raw, { maxAliasCount: 0 })
+    input = document.toJS({ maxAliasCount: 0 })
   }
   catch {
-    throw new Error('config/models.yml 无法解析，请检查重复字段、缩进和锚点')
+    throw new Error('config/models.yml 无法解析，请检查锚点')
   }
   return validateModels(input)
 }
@@ -93,13 +100,14 @@ export async function readModels(workspace) {
 /** Resolve exactly one provider from this workspace, never the invoking folder or another profile.
  * @param {import('./workspace.js').Workspace} workspace Owning workspace.
  * @param {string} [id] Explicit profile for a connection test or sample, otherwise the default.
+ * @param {string|null} [saved] Exact server-read file used to verify the user's selection.
  * @returns {Promise<import('./shared.js').ModelConfig|null>} Private credentials or unconfigured.
  * @throws {Error} An explicitly selected model must exist and have a key.
  */
-export async function readModelConfig(workspace, id) {
+export async function readModelConfig(workspace, id, saved) {
   /** Validate the entire selection before reading any sensitive data.
    * @type {ModelProfiles} */
-  const profiles = await readModels(workspace)
+  const profiles = saved === undefined ? await readModels(workspace) : parseModels(saved)
   /** Explicit unknown selections must not fall back to another model.
    * @type {ModelProfile|undefined} */
   const profile = profiles.models.find(/** Check identity, never list order.

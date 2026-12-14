@@ -20,6 +20,7 @@ const usage = `用法：lazynote <命令>
   tag --drafts|--missing|--outdated [--apply]  预览草稿、缺失或过期标签；确认后加 --apply 执行
   blog 文件 [--tag]  归档草稿或复制笔记；仅 --tag 先打标签，成功后才移走草稿
   archive       仅刷新已归档文章的本地正文和标签
+  check         只读检查分类、标签、重复内容、附件和索引
   taxonomy      查看主分类、规范标签、别名与转正门槛
   tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
   tags normalize [--apply [修订]]  预览确定别名与近义建议；仅应用确定别名
@@ -177,6 +178,23 @@ async function main() {
       import('./config.js'), import('./workspace.js'), import('./migration.js'),
     ])
     console.log(await migrate(new Workspace(workspaceRoot()), process.argv[3] === '--apply'))
+    return
+  }
+  if (command === 'check') {
+    if (process.argv.length !== 3)
+      throw new Error(usage)
+    /** Check only the current workspace; no initialization, model or repair.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./health.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { checkHealth }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./health.js'),
+    ])
+    /** Display evidence, never document bodies.
+     * @type {Awaited<ReturnType<typeof checkHealth>>} */
+    const { checked, issues } = await checkHealth(new Workspace(workspaceRoot()))
+    for (/** Escape terminal control characters in user-authored paths and terms.
+     * @type {import('./health.js').Issue} */ const issue of issues)
+      console.log(`${issue.kind}：${JSON.stringify(issue.path)}　${JSON.stringify(issue.detail)}`)
+    console.log(`已只读检查 ${checked} 条记录，发现 ${issues.length} 个问题。可在 lazynote setting 的“健康与历史”中预览索引修复。`)
     return
   }
   if (process.argv.length === 3 && command === 'update') {

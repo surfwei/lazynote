@@ -308,13 +308,13 @@ function toPublic(record) {
   return dto
 }
 
-/** Discover ordinary Markdown only under the two local authoring trees.
+/** Discover ordinary Markdown under a selected workspace tree without following links.
  * @param {Workspace} workspace Root and path guards.
  * @param {string} directory Slash-separated workspace-relative directory.
  * @param {import('./shared.js').OperationReport} report Unsafe or inaccessible subtrees.
  * @returns {AsyncGenerator<string>} Workspace-relative Markdown paths.
  */
-async function* documentPaths(workspace, directory, report) {
+export async function* documentPaths(workspace, directory, report) {
   /** Only inspect children after guarding every directory component.
    * @type {import('node:fs').Dirent[]} */
   let entries
@@ -381,7 +381,7 @@ function isLocalDocument(record) {
  * @param {{added:number,removed:number}} [changes] Optional breakdown of changed documents for the command summary.
  * @returns {Promise<import('./shared.js').OperationReport>} Changed and unchanged documents.
  */
-async function reconcileDocuments(workspace, state, taxonomy, changes) {
+export async function reconcileDocuments(workspace, state, taxonomy, changes) {
   /** A changed alias also changes the search view of an otherwise unchanged file.
    * @type {string} */
   const taxonomyRevision = hash(JSON.stringify(taxonomy))

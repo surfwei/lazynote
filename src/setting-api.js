@@ -1,7 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { parseDocument } from 'yaml'
+import { healthRoutes } from './setting-health.js'
+import { modelRoutes } from './setting-models.js'
+import { publishRoutes } from './setting-publish.js'
 import { parseSettings } from './settings.js'
+import { taxonomyRoutes } from './setting-taxonomy.js'
 import { WorkspaceError } from './workspace.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
@@ -87,8 +91,12 @@ async function update(workspace, body) {
 /** Explicit service operations only. No arbitrary path, command or file handlers.
  * @type {Record<string,(workspace:Workspace,body:object)=>Promise<object>>} */
 const routes = {
+  ...taxonomyRoutes,
   'GET settings': overview,
   'PUT settings': update,
+  ...healthRoutes,
+  ...modelRoutes,
+  ...publishRoutes,
 }
 
 /** Mount only the management API. Static assets are attached by the CLI separately.

@@ -55,11 +55,11 @@ function toggle(path) {
 <style scoped>
 .directory { background: var(--paper); }
 .nested { margin-inline-start: 1rem; border-inline-start: 1px solid var(--rule); }
-button, a { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: 44px; padding: 8px 12px; border-block-end: 1px solid var(--rule); overflow-wrap: anywhere; text-align: start; }
+button, a { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: var(--row-height); padding: calc(.5 * var(--space)) .75rem; border-block-end: 1px solid var(--rule); overflow-wrap: anywhere; text-align: start; }
 button { background: var(--paper-inset); font-weight: 600; }
 button[aria-expanded="true"] i { transform: rotate(90deg); }
 a { justify-content: space-between; flex-wrap: wrap; color: var(--accent); }
 button:hover, a:hover { background: var(--accent-wash); }
 button:focus-visible, a:focus-visible { outline-offset: -2px; }
-small, time { display: block; color: var(--muted); font: 14px/1.5 var(--mono); }
+small, time { display: block; color: var(--muted); font: .875rem/1.5 var(--mono); }
 </style>
