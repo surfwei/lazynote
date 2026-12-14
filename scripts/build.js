@@ -127,9 +127,10 @@ const vue = {
 /** Bundle isolated entry points so Web cannot import management code.
  * @param {string} directory Standalone frontend output root.
  * @param {string} source Entry module relative to the repository.
+ * @param {boolean} [publication] Emit a portable reader for directory-index hosting.
  * @returns {Promise<void>} Writes the complete application to its own directory.
  */
-async function buildFrontend(directory, source) {
+async function buildFrontend(directory, source, publication = false) {
   /** Production browser bundle and its complete emitted asset list.
    * @type {import('bun').BuildOutput} */
   const result = await Bun.build({
@@ -137,10 +138,12 @@ async function buildFrontend(directory, source) {
     outdir: directory,
     target: 'browser',
     format: 'esm',
-    splitting: true,
+    splitting: !publication,
     minify: true,
-    publicPath: '/',
-    naming: { entry: 'assets/[name]-[hash].[ext]', chunk: 'assets/[name]-[hash].[ext]', asset: 'assets/[name]-[hash].[ext]' },
+    publicPath: publication ? './' : '/',
+    naming: publication
+      ? { entry: 'reader.[ext]', asset: 'fonts/[name].[ext]' }
+      : { entry: 'assets/[name]-[hash].[ext]', chunk: 'assets/[name]-[hash].[ext]', asset: 'assets/[name]-[hash].[ext]' },
     plugins: [vue],
     alias: { vue: resolve(root, 'node_modules/vue/dist/vue.runtime.esm-bundler.js') },
     conditions: ['browser', 'production'],
@@ -155,6 +158,10 @@ async function buildFrontend(directory, source) {
   })
   if (!result.success)
     throw new AggregateError(result.logs, 'Frontend build failed')
+  if (publication) {
+    await cp(join(root, 'src/client/assets/favicon.svg'), join(directory, 'favicon.svg'))
+    return
+  }
   /** Main JavaScript output used by the HTML entry.
    * @type {import('bun').BuildArtifact | undefined} */
   const entry = result.outputs.find(/** Select the executable entry, not extracted CSS.
@@ -190,6 +197,7 @@ try {
   await mkdir(staging, { recursive: true })
   await cp(join(root, 'public'), staging, { recursive: true })
   await buildFrontend(staging, 'src/client/main.js')
+  await buildFrontend(join(staging, 'publication'), 'src/client/main.js', true)
   await buildFrontend(join(staging, 'setting'), 'src/client/settings/main.js')
   await rm(output, { recursive: true, force: true })
   await rename(staging, output)

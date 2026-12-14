@@ -38,7 +38,7 @@ export function relativeHref(current, target) {
   return '../'.repeat(current.split('/').length - 1) + encodeURI(target) || './'
 }
 
-/** Copy only the installation's reader styles and standalone search modules, never the app shell.
+/** Ship the Web reader, never the settings bundle or a workspace directory.
  * @param {string} site Staged static output.
  * @returns {Promise<void>} Browser-ready assets relative to the static root.
  */
@@ -46,27 +46,27 @@ async function writeAssets(site) {
   /** Bun embeds each compile.assets entry under its basename beside the executable.
    * @type {boolean} */
   const compiled = import.meta.url.startsWith('file:///$bunfs/')
-  /** npm retains the source hierarchy; embedded fonts and carbon.css share a virtual root.
+  /** The native executable and npm both include the compiled reader under dist.
+   * @type {URL} */
+  const dist = new URL(compiled ? './dist/' : '../dist/', import.meta.url)
+  /** Only the dedicated search page also supports a standalone search fallback.
    * @type {URL} */
   const client = new URL(compiled ? './' : './client/', import.meta.url)
   for (/** Standalone browser modules have no app or workspace dependencies.
    * @type {string} */ const script of ['publication-search.js', 'search.js'])
     await writeFile(join(site, script), await readFile(new URL(script, client)))
-  /** Share the reader's exact palette, typography and system-theme rules.
+  /** Scope the static document styles away from the mounted application.
    * @type {string} */
-  const carbon = await readFile(new URL('carbon.css', client), 'utf8')
-  await writeFile(join(site, 'site.css'), carbon + '\n' + await readFile(new URL('./publication.css', import.meta.url), 'utf8'))
-  await mkdir(join(site, 'fonts'))
-  for (/** Latin subsets shipped with the reader.
-   * @type {string} */ const face of ['sans-latin-400', 'sans-latin-600', 'mono-latin-400']) {
-    /** Same filename as the stylesheet's relative reference.
-     * @type {string} */
-    const path = `fonts/ibm-plex-${face}-normal.woff2`
-    await writeFile(join(site, path), await readFile(new URL(path, client)))
-  }
+  const reader = await readFile(new URL('publication/reader.css', dist), 'utf8')
+  await writeFile(join(site, 'site.css'), reader + '\n' + await readFile(new URL('./publication.css', import.meta.url), 'utf8'))
+  for (/** Fixed build outputs only; no directory traversal into settings or other tools.
+   * @type {string} */ const name of ['reader.js', 'favicon.svg'])
+    await writeFile(join(site, name), await readFile(new URL(`publication/${name}`, dist)))
+  await mkdir(join(site, 'vendor'))
+  await writeFile(join(site, 'vendor/CARBON-LICENSE'), await readFile(new URL('vendor/CARBON-LICENSE', dist)))
   for (/** Preserve the SIL Open Font License for each family.
    * @type {string} */ const license of ['IBM-Plex-LICENSE.txt', 'IBM-Plex-Mono-LICENSE.txt'])
-    await writeFile(join(site, license), await readFile(new URL(compiled ? license : `../public/${license}`, import.meta.url)))
+    await writeFile(join(site, license), await readFile(new URL(license, dist)))
 }
 
 /** Embed only text a visitor can read. Escaping '<' keeps even code examples inside the JSON block.
@@ -119,6 +119,31 @@ export async function buildSite(site, selection, taxonomy, seo) {
       incoming.get(id).push(record)
     }
   }
+  /** Use only published destinations as identities. Never serialize local IDs, paths or the dictionary.
+   * @type {Map<PublicRecord,number>} */
+  const positions = new Map()
+  for (/** Compact references into this build's approved result set.
+   * @type {[number,PublicRecord]} */ const [index, record] of records.entries())
+    positions.set(record, index)
+  /** Project memberships, including parent categories, without copying any article bodies.
+   * @type {Array<{name:string,href:string,members?:number[]}>} */
+  const directories = []
+  for (/** Only groups with at least one published member.
+   * @type {Map<string,Group>} */ const section of [groups.tags, groups.categories, groups.archives]) {
+    for (/** Tags already occur on their member records.
+     * @type {Group} */ const group of section.values())
+      directories.push({ name: group.name, href: group.href, members: section === groups.tags ? undefined : group.records.map(positions.get, positions) })
+  }
+  await mkdir(site, { recursive: true })
+  await writeFile(join(site, 'library.json'), JSON.stringify({
+    directories,
+    records: records.map(/** Select only the fields visible in public articles or bookmarks.
+     * @param {PublicRecord} record Approved public projection.
+     * @returns {object} Browser-only reading and discovery data.
+     */ ({ kind, title, tags, href, category, date, description, html, id }) => kind === 'link'
+      ? { kind, title, tags, url: href }
+      : { kind, title, tags, href, category, date, description, html, backlinks: incoming.get(id)?.map(positions.get, positions) }),
+  }))
   /** Collect indexable canonical URLs at the same point as their HTML metadata.
    * @type {string[]} */
   const sitemap = []
@@ -161,8 +186,11 @@ export async function buildSite(site, selection, taxonomy, seo) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
-<script type="module" src="${relativeHref(page.href, 'publication-search.js')}"></script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" type="image/svg+xml" href="${relativeHref(page.href, 'favicon.svg')}">
+<link rel="preload" as="fetch" crossorigin href="${relativeHref(page.href, 'library.json')}">
+${page.href === 'search/' ? '<script type="module" src="../publication-search.js"></script>' : ''}
+<script type="module" src="${relativeHref(page.href, 'reader.js')}"></script>
 <title>${title}</title>
 <link rel="stylesheet" href="${relativeHref(page.href, 'site.css')}">
 <meta name="description" content="${description}">
@@ -173,11 +201,11 @@ export async function buildSite(site, selection, taxonomy, seo) {
 <meta property="og:site_name" content="${escape(seo.title)}">
 ${canonical ? `<link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}">` : ''}
 ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page.cover, base).href)}">` : ''}
-</head><body>
+</head><body><div id="app" data-public-root="${relativeHref(page.href, '')}"><div id="static-site">
 <header><a class="skip" href="#content">跳到正文</a><a class="brand" href="${relativeHref(page.href, '')}">${escape(seo.title)}</a>
 <nav aria-label="站点">${menu.join('')}</nav></header>
 <main id="content"><h1>${escape(page.title)}</h1>${page.html}</main>
-</body></html>\n`
+</div></div></body></html>\n`
     await mkdir(join(site, page.href), { recursive: true })
     await writeFile(join(site, page.href, 'index.html'), html, { flag: 'wx' })
   }
