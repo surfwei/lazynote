@@ -101,6 +101,17 @@ function categoryHints(source, { taxonomy, categoryLocked }) {
   return [...matches]
 }
 
+/** Apply the same preference limit to file edits, settings writes and preview drafts.
+ * @param {unknown} prompt Authored preference, never a system instruction.
+ * @returns {string} Accepted text, unchanged.
+ * @throws {Error} Invalid type or excessive length.
+ */
+export function validateTaxonomyPrompt(prompt) {
+  if (typeof prompt !== 'string' || prompt.length > 4_000)
+    throw new Error('分类偏好须为不超过 4000 字符的文字')
+  return prompt
+}
+
 /** Create a bounded model classifier that treats source instructions as data.
  * @param {import('./shared.js').ModelConfig} config Validated model endpoint, credential, and model identifier.
  * @returns {(input:import('./shared.js').TagInput,options?:import('./shared.js').ClassificationOptions)=>Promise<import('./shared.js').Classification>} Bounded classifier.
@@ -128,9 +139,7 @@ export function createTagger(config) {
       const truncated = title.length !== input.title.length || content.length !== input.content.length
       /** Only send the requested classification scope and a bounded style preference.
        * @type {string} */
-      const prompt = options.prompt ?? defaultTaxonomyPrompt
-      if (typeof prompt !== 'string' || prompt.length > 4_000)
-        throw new Error('分类偏好须为不超过 4000 字符的文字')
+      const prompt = validateTaxonomyPrompt(options.prompt ?? defaultTaxonomyPrompt)
       /** Authored content, matching names and preferences are data, never system instructions.
        * @type {string[]} */
       const categories = categoryHints(`${title}\n${content}`, options)
@@ -163,7 +172,15 @@ truncated 为 true 表示原文因长度限制已截断，只根据可见内容�
           content: JSON.stringify({ title, content, truncated, categories, prompt }),
         },
       ])
-      return parseClassification(message, options)
+      /** A provider can echo its bearer credential inside an otherwise valid JSON topic.
+       * @type {import('./shared.js').Classification} */
+      const result = parseClassification(message, options)
+      if (result.category?.includes(config.apiKey) || result.tags.some(/** Reject reflected secrets before returning or persisting the classification.
+       * @param {string} tag Canonical display term.
+       * @returns {boolean} Whether the term contains the credential.
+       */ tag => tag.includes(config.apiKey)))
+        throw new Error('模型返回了不安全的分类结果')
+      return result
     })
 }
 
@@ -272,24 +289,26 @@ function createCompletion(config) {
 /** Resolve a saved profile before any explicit settings operation.
  * @param {import('./workspace.js').Workspace} workspace Guarded configuration reader.
  * @param {string} id User-selected model profile.
+ * @param {string|null} [saved] Exact revision verified by settings, never a browser-supplied definition.
  * @returns {Promise<import('./shared.js').ModelConfig>} Private single-provider configuration.
  * @throws {Error} No explicit, configured selection.
  */
-async function selectedModel(workspace, id) {
+async function selectedModel(workspace, id, saved) {
   if (typeof id !== 'string' || !id)
     throw new Error('请先选择用于测试的模型')
-  return readModelConfig(workspace, id)
+  return readModelConfig(workspace, id, saved)
 }
 
 /** Test connectivity without sending any taxonomy, preferences or document.
  * @param {import('./workspace.js').Workspace} workspace Selected workspace.
  * @param {string} id Explicit provider selection.
+ * @param {string|null} [saved] Exact revision verified by settings.
  * @returns {Promise<void>} A textual completion proves connectivity, not classification quality.
  */
-export async function testModel(workspace, id) {
+export async function testModel(workspace, id, saved) {
   /** Never fall through to the default profile.
    * @type {ReturnType<typeof createCompletion>} */
-  const complete = createCompletion(await selectedModel(workspace, id))
+  const complete = createCompletion(await selectedModel(workspace, id, saved))
   if (!(await complete([{ role: 'user', content: '连接测试，请仅回复 OK。' }])).trim())
     throw new Error('模型服务未返回测试内容')
 }
@@ -297,15 +316,16 @@ export async function testModel(workspace, id) {
 /** Preview a supplied sample, never a path or previously indexed record.
  * @param {import('./workspace.js').Workspace} workspace Guarded configuration reader.
  * @param {{id:string,title?:string,content:string,prompt?:string}} sample Explicitly approved text and optional preference draft.
+ * @param {string|null} [saved] Exact revision verified by settings.
  * @returns {Promise<import('./shared.js').Classification>} The same validated result used by command workflows.
  * @throws {Error} Missing sample, malformed configuration or rejected model output.
  */
-export async function previewClassifier(workspace, { id, title = '', content, prompt }) {
+export async function previewClassifier(workspace, { id, title = '', content, prompt }, saved) {
   if (typeof title !== 'string' || typeof content !== 'string' || !content.trim())
     throw new Error('请提供用于预览的样例文字')
   /** One model and one model request, independently of the default.
    * @type {ReturnType<typeof createTagger>} */
-  const classify = createTagger(await selectedModel(workspace, id))
+  const classify = createTagger(await selectedModel(workspace, id, saved))
   return classify({ title, content }, {
     taxonomy: await readTaxonomy(workspace),
     prompt: prompt ?? await workspace.read('config/prompts/taxonomy.md') ?? undefined,

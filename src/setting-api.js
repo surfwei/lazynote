@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { parseDocument } from 'yaml'
+import { modelRoutes } from './setting-models.js'
 import { parseSettings } from './settings.js'
 import { taxonomyRoutes } from './setting-taxonomy.js'
 import { WorkspaceError } from './workspace.js'
@@ -91,6 +92,7 @@ const routes = {
   ...taxonomyRoutes,
   'GET settings': overview,
   'PUT settings': update,
+  ...modelRoutes,
 }
 
 /** Mount only the management API. Static assets are attached by the CLI separately.
