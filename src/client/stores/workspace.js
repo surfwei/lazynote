@@ -7,6 +7,7 @@ import XEUtils from 'xe-utils'
 import { readWorkspace } from '../api/modules/workspace.api.js'
 import { formatDay } from '../locale.js'
 import { preferences } from '../preferences.js'
+import { publication } from '../publication.js'
 import { titleOf } from '../titles.js'
 import { useErrors } from './errors.js'
 import { useLocalView } from './local-view.js'
@@ -153,7 +154,7 @@ function createWorkspace() {
     get() {
       if (listView.value === 'tree')
         return 'path'
-      return local.sorts[nav.value] ?? (nav.value === 'note' ? 'path' : 'newest')
+      return local.sorts[nav.value] ?? (nav.value === 'note' ? 'path' : publication && nav.value === 'link' ? 'title-asc' : 'newest')
     },
     /** Leave the directory when a different order would split folders.
      * @param {import('../types.js').ListSort} value Selected order.
@@ -706,6 +707,9 @@ function createWorkspace() {
    * @returns {Promise<void>} Completion of this read or the already active read.
    */
   function refresh() {
+    // The exported snapshot is immutable and already present before the first route mounts.
+    if (publication)
+      return Promise.resolve()
     if (request)
       return request
     controller = new AbortController()

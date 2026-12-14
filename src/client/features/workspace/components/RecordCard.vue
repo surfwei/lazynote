@@ -17,6 +17,8 @@ const cardSizes = new ResizeObserver(sizeCards)
 
 <script setup>
 import { inject } from 'vue'
+import { publication } from '../../../publication.js'
+import RecordLink from './RecordLink.vue'
 import { kinds, recordMetadata, resourceTypes } from '../../../presentation.js'
 import { titleOf } from '../../../titles.js'
 import SearchMatch from './SearchMatch.vue'
@@ -63,19 +65,20 @@ const vCardSize = {
         class="record-icon"
         :class="kinds[record.kind].icon"
         aria-hidden="true"
-      />{{ kinds[record.kind].label }}</span><span v-if="record.kind === 'link'" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
+      />{{ kinds[record.kind].label }}</span><span v-if="record.kind === 'link' && !publication" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
     </div>
     <h2>
-      <RouterLink :id="`record-${props.record.id}`" class="record-open" :to="{ name: 'record', params: { id: props.record.id } }" @click.left.exact="startReading?.()">
-        <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">{{ record.kind === 'link' ? '，查看收藏详情' : '，打开全文阅读' }}</span>
-      </RouterLink>
+      <RecordLink :id="`record-${props.record.id}`" class="record-open" :record="record" @click.left.exact="startReading?.()">
+        <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">{{ record.kind === 'link' ? publication ? '，打开原网址' : '，查看收藏详情' : '，打开全文阅读' }}</span>
+      </RecordLink>
     </h2>
     <SearchMatch v-if="$route.meta.category && store.query.trim()" :record="record" />
     <div class="record-meta">
       <span v-for="label in recordMetadata(record, store.zone)" :key="label" :title="label">{{ label }}</span>
     </div>
     <RecordTags class="record-tags" :tags="record.tags" :record-id="record.id" />
-    <footer v-if="record.kind !== 'link' || record.tagStatus === 'error' || record.archiveStatus === 'error'" class="record-bottom">
+    <footer v-if="publication && record.category" class="record-bottom">{{ record.category }}</footer>
+    <footer v-else-if="!publication && (record.kind !== 'link' || record.tagStatus === 'error' || record.archiveStatus === 'error')" class="record-bottom">
       <span class="record-source" :title="record.source">{{
         record.sourceAvailable ? record.source : record.archivePath ? "已归档" : "源文件不可用"
       }}</span><span v-if="record.tagStatus === 'error'" class="error-text">标签未生成</span><span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>

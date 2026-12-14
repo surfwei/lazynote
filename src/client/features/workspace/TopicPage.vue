@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, provide, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { topicArchive, topicPage } from '../../../topics.js'
+import { groupRecords, topicArchive, topicPage } from '../../../topics.js'
+import { publication } from '../../publication.js'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { kinds } from '../../presentation.js'
 import { useReading } from '../../stores/reading.js'
@@ -13,8 +14,8 @@ import WorkspacePagination from './components/WorkspacePagination.vue'
 import WorkspaceReadStatus from './components/WorkspaceReadStatus.vue'
 
 /** Vue Router decodes tag names, including reserved characters, exactly once.
- * @type {Readonly<{tag:string}>} */
-const props = defineProps({ tag: { type: String, required: true } })
+ * @type {Readonly<{tag:string,group?:import('../../publication.js').Directory}>} */
+const props = defineProps({ tag: { type: String, required: true }, group: Object })
 /** Use the unfiltered collection, not the last active content type.
  * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
@@ -44,20 +45,25 @@ const results = computed(visiblePage)
  * @returns {ReturnType<typeof topicArchive>} Full archive and related topics.
  */
 function collectTopic() {
+  if (props.group?.members)
+    return { groups: groupRecords(props.group.members.map(index => store.records[index])), related: [] }
   return topicArchive(store.records, props.tag)
 }
 /** Resolve direct URLs and clamp a page after refreshing a shorter collection.
  * @returns {ReturnType<typeof topicPage>} The available page of groups.
  */
 function visiblePage() {
-  return topicPage(archive.value.groups, Number(route.query.page))
+  return topicPage(archive.value.groups, Number(publication ? route.path.match(/\/page\/(\d+)\/$/)?.[1] : route.query.page))
 }
 /** Replace only topic pagination so returning to its source takes one step.
  * @param {number} page One-based page requested by the shared pagination controls.
  * @returns {void}
  */
 function changePage(page) {
-  void router.replace({ name: 'topic', params: { tag: props.tag }, query: page === 1 ? {} : { page } })
+  if (props.group)
+    void router.replace(`/${encodeURI(props.group.href)}${page === 1 ? '' : `page/${page}/`}`)
+  else
+    void router.replace({ name: 'topic', params: { tag: props.tag }, query: page === 1 ? {} : { page } })
 }
 /** Restore the actual source, or offer home for a fresh browser tab.
  * @returns {void}
@@ -66,13 +72,13 @@ function goBack() {
   if (router.options.history.state.back)
     router.back()
   else
-    void router.replace({ name: 'home' })
+    void router.replace({ name: publication ? 'blogs' : 'home' })
 }
 /** Keep browser and keyboard context aligned after navigation, not on background refreshes.
  * @returns {void}
  */
 function announcePage() {
-  document.title = `${props.tag} · 主题 · 懒记`
+  document.title = publication ? `${props.tag} · ${publication.title}` : `${props.tag} · 主题 · 懒记`
   heading.value?.focus({ preventScroll: true })
 }
 /** Load direct visits through the same read-only request used by the list.
@@ -94,7 +100,7 @@ onBeforeUnmount(store.cancel)
     </button>
     <header class="collection-heading">
       <div class="collection-intro">
-        <h1 ref="heading" tabindex="-1">主题：{{ tag }}</h1>
+        <h1 ref="heading" tabindex="-1">{{ props.group?.members ? tag : `主题：${tag}` }}</h1>
         <span v-if="store.snapshot" role="status">{{ results.total }} 条 · 每页 24 条</span>
       </div>
       <WorkspacePagination
@@ -111,7 +117,7 @@ onBeforeUnmount(store.cancel)
       <TopicLinks heading="相近主题" :tags="archive.related.slice(0, 6)" />
       <section v-if="!results.total" class="results-empty">
         <h2>这个主题下还没有记录</h2>
-        <RouterLink class="text-button" :to="{ name: 'home' }">返回首页</RouterLink>
+        <RouterLink class="text-button" :to="{ name: publication ? 'blogs' : 'home' }">返回首页</RouterLink>
       </section>
       <section v-for="group in results.groups" :key="group.kind" class="topic-section" :aria-busy="store.loading">
         <h2>{{ kinds[group.kind].label }}</h2>

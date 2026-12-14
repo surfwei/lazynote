@@ -4,6 +4,7 @@ import { useEventListener } from 'vue-hooks-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { createReferences } from '../../../references.js'
 import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl } from '../../presentation.js'
+import { publication, recordId, recordRoute } from '../../publication.js'
 import { useLocalView } from '../../stores/local-view.js'
 import { useReading } from '../../stores/reading.js'
 import { displayDate, useWorkspace } from '../../stores/workspace.js'
@@ -86,7 +87,7 @@ const references = computed(/** Index the full workspace, not just filtered card
  * @returns {string} Native URI for the current router history.
  */
 function readerHref(target) {
-  return router.resolve({ name: 'record', params: { id: target.id } }).href
+  return router.resolve(recordRoute(target.id)).href
 }
 /** Share the canonical reader route, never transient query parameters or private filter state.
  * @returns {string} Absolute address usable in a new browser tab.
@@ -100,6 +101,13 @@ function readerLink() {
 const referenceContext = computed(/** Bind the source directory to the current selection.
  * @returns {import('../../../references.js').ReferenceContext} Current rendering context.
  */ () => ({ references: references.value, record: store.selected, href: readerHref }))
+/** Published references were resolved before export. Never infer them again from search text.
+ * @type {import('vue').ComputedRef<import('../../../shared.js').NoteRecord[]>} */
+const backlinks = computed(/** Read only the prevalidated incoming edges on public pages.
+ * @returns {import('../../../shared.js').NoteRecord[]} Visible sources.
+ */ () => publication
+  ? (store.selected.backlinks ?? []).map(index => store.records[index])
+  : references.value.backlinks(store.selected))
 /** Suppress missing-record states until the route's first read settles.
  * @type {import('vue').Ref<boolean>}
  */
@@ -170,7 +178,7 @@ watch(overlay, /** Discard transient drawer state on layout changes.
  * @returns {string|string[]} Current route identifier.
  */
 function routeId() {
-  return route.params.id
+  return recordId(route)
 }
 /** Synchronize direct links and reused route instances before reading fresh files.
  * @param {string|string[]} value Route identifier.
@@ -186,7 +194,10 @@ async function readRecord(value) {
     : value
   drawer.value = null
   reading.visit(router.options.history.state.position)
-  fromReader.value = String(router.options.history.state.back).startsWith('/record/')
+  /** The two deployments use different URL formats for the same route.
+   * @type {unknown} */
+  const back = router.options.history.state.back
+  fromReader.value = typeof back === 'string' && router.resolve(back).name === 'record'
   pending.value = true
   try {
     await store.refresh()
@@ -215,7 +226,7 @@ function selectedTitle() {
  * @returns {void}
  */
 function updateTitle(title) {
-  pageTitle = `${title} · 懒记`
+  pageTitle = `${title} · ${publication?.title ?? '懒记'}`
   document.title = pageTitle
 }
 /** Restore list history for live records; missing records return to this shell's home.
@@ -232,7 +243,7 @@ function backToList() {
   if (fromReader.value || (!missingRecord.value && (origin?.category || origin?.topic || origin?.home)))
     router.back()
   else
-    void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : 'home' })
+    void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : publication ? 'blogs' : 'home' })
 }
 
 /** Quote a path as one literal POSIX-shell argument, including names derived from untrusted page titles.
@@ -325,12 +336,13 @@ onBeforeUnmount(dispose)
         </div>
         <template v-if="store.selected.kind !== 'link'">
           <MarkdownContent
-            v-if="store.selected.content.trim()"
+            v-if="publication ? store.selected.html.trim() : store.selected.content.trim()"
             ref="markdown"
             :key="store.selected.id"
             :title="title"
             :content="store.selected.content"
-            :context="referenceContext"
+            :published-html="publication ? store.selected.html : undefined"
+            :context="publication ? undefined : referenceContext"
           />
           <p v-else class="reader-hint">
             原文为空。
@@ -352,9 +364,9 @@ onBeforeUnmount(dispose)
         <p v-if="store.selected.kind === 'link' && (!store.selected.resourceType || store.selected.resourceType === 'unknown')" class="reader-hint">
           资源类型待识别，已保留原链接及可用元信息。
         </p>
-        <ReaderBacklinks v-if="!view.focus" :records="references.backlinks(store.selected)" />
+        <ReaderBacklinks v-if="!view.focus" :records="backlinks" />
         <ReaderTopics v-if="!view.focus" />
-        <footer class="source-footer">
+        <footer v-if="!publication" class="source-footer">
           <details ref="source" :key="store.selected.id" class="reader-details">
             <summary>{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</summary>
             <dl>

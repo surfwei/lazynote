@@ -1,5 +1,6 @@
 <script setup>
 import { titleOf } from '../../../titles.js'
+import { publication, recordRoute } from '../../../publication.js'
 
 /** Only sources with a confirmed reference to this document, in workspace order.
  * @type {Readonly<{records:import('../../../../shared.js').NoteRecord[]}>} */
@@ -13,9 +14,9 @@ const props = defineProps({
     <h2 id="backlinks-title">反向链接</h2>
     <ul>
       <li v-for="record in props.records" :key="record.id">
-        <RouterLink :to="{ name: 'record', params: { id: record.id } }">
+        <RouterLink :to="recordRoute(record.id)">
           <span>{{ titleOf(record) }}</span>
-          <small>{{ record.archivePath || record.source }}</small>
+          <small v-if="!publication">{{ record.archivePath || record.source }}</small>
         </RouterLink>
       </li>
     </ul>

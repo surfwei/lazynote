@@ -1,4 +1,5 @@
 <script setup>
+import { topicRoute } from '../../../publication.js'
 import { useWorkspace } from '../../../stores/workspace.js'
 
 /** Keep the original label visible. A stable focus target distinguishes identical tags on different records.
@@ -17,7 +18,7 @@ const store = useWorkspace()
       :key="tag"
       class="tag"
       :class="{ 'tag--active': $route.meta.category && store.selectedTags.includes(tag) }"
-      :to="{ name: 'topic', params: { tag } }"
+      :to="topicRoute(tag)"
       :aria-label="`查看主题：${tag}`"
       :title="`查看主题：${tag}`"
     >

@@ -1,4 +1,5 @@
 <script setup>
+import { topicRoute } from '../../../publication.js'
 import { computed } from 'vue'
 import { frequentTopics } from '../../../../topics.js'
 import { useWorkspace } from '../../../stores/workspace.js'
@@ -29,7 +30,7 @@ function visibleTopics() {
     <h2 id="topics-heading">{{ heading }}</h2>
     <ul>
       <li v-for="topic in topics" :key="topic.name">
-        <RouterLink :id="`topic-${encodeURIComponent(topic.name)}`" :to="{ name: 'topic', params: { tag: topic.name } }">
+        <RouterLink :id="`topic-${encodeURIComponent(topic.name)}`" :to="topicRoute(topic.name)">
           <span>{{ topic.name }}</span>
           <small v-if="topic.count">{{ topic.count }}<span class="sr-only"> 条</span></small>
         </RouterLink>

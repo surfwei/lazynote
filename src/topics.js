@@ -43,7 +43,7 @@ export function frequentTopics(records) {
  * @param {T[]} records Ordered records.
  * @returns {{kind:TopicRecord['kind'],records:T[]}[]} Sections in reading order.
  */
-function groupRecords(records) {
+export function groupRecords(records) {
   /** Per-kind buckets, in the same order on a topic and in its recommendations.
    * @type {Record<TopicRecord['kind'],T[]>} */
   const buckets = { article: [], note: [], link: [] }

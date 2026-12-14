@@ -1,11 +1,12 @@
 <script setup>
 import BaseIcon from '../../../components/base/BaseIcon.vue'
 import { categoryRoutes, kinds } from '../../../presentation.js'
+import { publication } from '../../../publication.js'
 
 /** Desktop and mobile share labels, ordering and real link destinations.
  * @type {{label:string,items:[string,string,import('../../../types.js').IconName][]}[]} */
 const sections = [
-  { label: '', items: [['home', '首页', 'home'], ['recent', '最近阅读', 'recent']] },
+  ...publication ? [] : [{ label: '', items: [['home', '首页', 'home'], ['recent', '最近阅读', 'recent']] }],
   { label: '内容库', items: [
     [categoryRoutes.note, kinds.note.label, 'note'],
     [categoryRoutes.article, kinds.article.label, 'article'],

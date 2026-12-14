@@ -1,16 +1,18 @@
 <script setup>
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import DOMPurify from 'dompurify'
 import { renderDiagram } from '../../../diagrams.js'
 import { renderMarkdown } from '../../../presentation.js'
 import { readerOutline } from '../reader-outline.js'
 import ReaderCopy from './ReaderCopy.vue'
 
 /** Original source stays separate from generated DOM and never changes through this view.
- * @type {Readonly<{content:string,title:string,context:import('../../../../references.js').ReferenceContext}>} */
+ * @type {Readonly<{content:string,title:string,context?:import('../../../../references.js').ReferenceContext,publishedHtml?:string}>} */
 const props = defineProps({
   content: { type: String, required: true },
   title: { type: String, required: true },
-  context: { type: Object, required: true },
+  context: Object,
+  publishedHtml: String,
 })
 /** This instance's sanitized Markdown output, independent of other displayed articles.
  * @type {import('vue').Ref<HTMLElement|null>} */
@@ -21,7 +23,9 @@ const snippets = shallowRef([])
 /** Re-render when edits change this body or its reference targets.
  * @type {import('vue').ComputedRef<string>} */
 const html = computed(/** Produce inert Markdown before enhancing diagram fences.
- * @returns {string} Sanitized initial markup. */ () => renderMarkdown(props.content, props.context),
+ * @returns {string} Sanitized initial markup. */ () => props.publishedHtml === undefined
+  ? renderMarkdown(props.content, props.context)
+  : DOMPurify.sanitize(props.publishedHtml, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'input', 'button', 'form'] }),
 )
 
 /** The page only needs headings from this mounted article, never a second Markdown parse.
@@ -130,6 +134,10 @@ watch(html, enhance, { immediate: true, flush: 'post' })
 </template>
 
 <style scoped>
+:deep(.table-scroll), :deep(pre[role="region"]) { overflow-x: auto; }
+:deep(.align-left) { text-align: left; }
+:deep(.align-center) { text-align: center; }
+:deep(.align-right) { text-align: right; }
 :deep(.code-heading) { justify-content: space-between; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
 :deep(.reference-problem) { color: var(--danger); overflow-wrap: anywhere; }
 :deep(.mermaid-block) { min-width: 0; max-width: 100%; margin: 20px 0; border: 1px solid var(--rule); overflow: hidden; }

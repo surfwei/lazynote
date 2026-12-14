@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it'
 import { referenceLinks } from '../references.js'
 import { highlightCode } from './highlight.js'
 import { icons } from './icons.js'
+import { publication } from './publication.js'
 import { displayDate } from './stores/workspace.js'
 import './syntax.css'
 
@@ -168,6 +169,8 @@ export function recordMetadata(record, zone, withDate = true) {
       hostname = new URL(record.url || '').hostname
     }
     catch { /* Invalid source metadata must not prevent reading the retained body. */ }
+    if (publication)
+      return [hostname]
     return [
       hostname,
       record.archivePath ? '' : '待收藏',

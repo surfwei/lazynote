@@ -4,6 +4,8 @@ import { useEventListener } from 'vue-hooks-plus'
 import { useRoute } from 'vue-router'
 import BaseIcon from '../../../components/base/BaseIcon.vue'
 import { preferences } from '../../../preferences.js'
+import { publication } from '../../../publication.js'
+import RecordLink from './RecordLink.vue'
 import { kinds } from '../../../presentation.js'
 import { searchRecords, searchSnippet } from '../../../search.js'
 import { useReading } from '../../../stores/reading.js'
@@ -14,7 +16,7 @@ import { titleOf } from '../../../titles.js'
 /** The full snapshot, independent of the current list's query, tags and pagination.
  * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
-/** Only the local application mounts this component, after loading preferences.
+/** Public searches have no workspace identity and never persist history.
  * @type {ReturnType<typeof useSearchHistory>} */
 const { recent, error, remember, clear, sync } = useSearchHistory(preferences.value?.workspaceId ?? null)
 /** The workbench has no separate list filter; slash opens the shared search there.
@@ -241,8 +243,8 @@ useEventListener('storage', sync, { target: window })
         </div>
         <ul>
           <li v-for="{ record, title, snippet } in rows" :key="record.id">
-            <RouterLink
-              :to="{ name: 'record', params: { id: record.id } }"
+            <RecordLink
+              :record="record"
               class="choice"
               data-choice
               @click.left.exact="openResult"
@@ -252,7 +254,7 @@ useEventListener('storage', sync, { target: window })
                 <strong v-if="title">{{ title }}</strong>
                 <span :class="{ 'matched-title': !title }">{{ snippet.before }}<mark>{{ snippet.match }}</mark>{{ snippet.after }}</span>
               </span>
-            </RouterLink>
+            </RecordLink>
           </li>
         </ul>
         <button v-if="hits.length > limit" type="button" class="more text-button" @click="showMore">显示更多结果（剩余 {{ hits.length - limit }} 条）</button>
@@ -271,7 +273,7 @@ useEventListener('storage', sync, { target: window })
           </li>
         </ul>
       </template>
-      <p v-else-if="store.snapshot">输入关键词，查找笔记、博客、草稿和收藏。</p>
+      <p v-else-if="store.snapshot">{{ publication ? '输入关键词，查找公开笔记、博客和收藏。' : '输入关键词，查找笔记、博客、草稿和收藏。' }}</p>
     </div>
     <footer>
       <span v-if="query.trim() ? hits.length : recent.length"><kbd>↑</kbd> <kbd>↓</kbd> 选择</span>

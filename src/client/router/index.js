@@ -1,4 +1,5 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, createWebHistory } from 'vue-router'
+import { publication, recordId } from '../publication.js'
 import HomePage from '../features/workspace/HomePage.vue'
 import ReaderPage from '../features/workspace/ReaderPage.vue'
 import TopicPage from '../features/workspace/TopicPage.vue'
@@ -16,12 +17,40 @@ function defaultEntry() {
   return { name: preferences.value?.home ?? 'home' }
 }
 
+/** Resolve a generated group by its entire path, including pending tags and year/month pairs.
+ * @param {import('vue-router').RouteLocationNormalized} route Mounted group or one of its pages.
+ * @returns {{tag:string,group?:import('../publication.js').Directory}} Visible label and optional non-tag group.
+ */
+function directoryProps(route) {
+  /** The page suffix belongs to the window of results, not the topic identity.
+   * @type {import('../publication.js').Directory} */
+  const group = publication.groups.get(decodeURI(route.path.slice(1)).replace(/page\/\d+\/$/, ''))
+  return { tag: group.name, group }
+}
+
+/** Each public destination is also a real directory index. Local history pages stay local.
+ * @type {import('vue-router').RouteRecordRaw[]} */
+const siteRoutes = [
+  { path: '/', name: 'blogs', component: WorkspacePage, meta: { category: 'article' } },
+  { path: '/search/', name: 'search', component: WorkspacePage, meta: { category: 'article' } },
+  { path: '/notes/', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
+  { path: '/links/', name: 'links', component: WorkspacePage, meta: { category: 'link' } },
+  { path: '/categories/', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
+  { path: '/tags/', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
+  { path: '/archives/', name: 'archives', component: WorkspacePage, meta: { category: 'archives' } },
+  { path: '/page/:page/', component: WorkspacePage, meta: { category: 'article' } },
+  { path: '/notes/page/:page/', component: WorkspacePage, meta: { category: 'note' } },
+  { path: '/links/page/:page/', component: WorkspacePage, meta: { category: 'link' } },
+  { path: '/:section(blogs|notes)/:id/', name: 'record', component: ReaderPage },
+  { path: '/:section(tags|categories|archives)/:group+/', name: 'topic', component: TopicPage, props: directoryProps, meta: { topic: true } },
+  { path: '/:pathMatch(.*)*', redirect: { name: 'blogs' } },
+]
 /** Route the card workspace while leaving all scrolling in the layout-owned main element.
  * @type {import('vue-router').Router}
  */
 const router = createRouter({
-  history: createWebHashHistory(),
-  routes: [
+  history: publication ? createWebHistory(publication.base) : createWebHashHistory(),
+  routes: publication ? siteRoutes : [
     { path: '/', redirect: defaultEntry },
     { path: '/home', name: 'home', component: HomePage, meta: { home: true } },
     { path: '/recent', name: 'recent', component: HomePage, meta: { home: true } },
@@ -75,14 +104,14 @@ function restoreScroll(to, from, saved) {
       document.querySelector('[data-scroll-root]')?.scrollTo({ top })
     if (saved && from.meta.topic && to.name !== 'record' && typeof from.params.tag === 'string')
       document.getElementById(position?.focusId ?? `topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
-    if (saved && (to.meta.category || to.meta.topic || to.meta.home) && typeof from.params.id === 'string') {
+    if (saved && (to.meta.category || to.meta.topic || to.meta.home) && from.name === 'record') {
       /** Wait one additional frame for the restored list layout.
        * @returns {void} Restores keyboard context when the original card is still present.
        */
       function focusCard() {
         /** A refresh may have removed the card while the reader was open.
          * @type {HTMLElement|null} */
-        const target = document.getElementById(position?.focusId ?? `record-${from.params.id}`) ?? document.querySelector('[data-scroll-root]')
+        const target = document.getElementById(position?.focusId ?? `record-${recordId(from)}`) ?? document.querySelector('[data-scroll-root]')
         target?.focus({ preventScroll: true })
         if (to.meta.home && target?.id)
           target.scrollIntoView({ block: 'nearest' })
@@ -107,7 +136,7 @@ function saveScroll(to, from) {
     ? document.activeElement?.id || undefined
     : from.meta.home
       ? document.activeElement?.closest('[data-home-entry]')?.id
-      : (from.meta.category || from.meta.topic) && typeof to.params.id === 'string' ? `record-${to.params.id}` : undefined
+      : (from.meta.category || from.meta.topic) && to.name === 'record' ? `record-${recordId(to)}` : undefined
   positions.set(from.fullPath, {
     top: document.querySelector('[data-scroll-root]')?.scrollTop || 0,
     focusId,

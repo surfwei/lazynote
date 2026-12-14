@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, shallowRef } from 'vue'
 import { useWorkspace } from './workspace.js'
+import { publication } from '../publication.js'
 
 /** Each reader visit follows its originating results, not the latest list filters.
  * @typedef {{previous:string|null,next:string|null,index:number,total:number}} ReadingCursor
@@ -48,8 +49,12 @@ function createReading() {
    * @returns {void}
    */
   function start(ids) {
-    order.value = ids
-    newResults = ids.length > 0
+    // Public bookmarks are external destinations, not steps in a continuous article visit.
+    order.value = publication ? ids.filter(/** Only public documents have a directory address.
+     * @param {string} id Published URL or web route.
+     * @returns {boolean} Whether this item can be read on the site.
+     */ id => !/^https?:\/\//i.test(id)) : ids
+    newResults = order.value.length > 0
   }
 
   /** Restore the result set after detours, including a second reader opened from a topic.

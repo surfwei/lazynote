@@ -4,6 +4,7 @@ import { relatedRecords } from '../../../../topics.js'
 import { kinds } from '../../../presentation.js'
 import { useWorkspace } from '../../../stores/workspace.js'
 import { titleOf } from '../../../titles.js'
+import RecordLink from './RecordLink.vue'
 
 /** Resolve suggestions against the same read-only snapshot as the current reader.
  * @type {ReturnType<typeof useWorkspace>} */
@@ -27,9 +28,9 @@ function recommendations() {
       <h3>{{ kinds[group.kind].label }}</h3>
       <ul>
         <li v-for="record in group.records.slice(0, 3)" :key="record.id">
-          <RouterLink :to="{ name: 'record', params: { id: record.id } }">
+          <RecordLink :record="record">
             {{ titleOf(record) }}<small v-if="record.kind === 'article' && !record.archivePath">草稿</small>
-          </RouterLink>
+          </RecordLink>
         </li>
       </ul>
     </section>

@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import FilterSelect from '../../components/base/FilterSelect.vue'
 import { kinds } from '../../presentation.js'
+import { publication } from '../../publication.js'
 import { scrollToTop } from '../../router/index.js'
 import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
@@ -46,6 +47,12 @@ const sorts = [
 /** The directory option is not offered for mixed results.
  * @type {typeof sorts} */
 const noteSorts = [{ value: 'path', label: '目录顺序' }, ...sorts]
+/** Public records do not carry file modification times.
+ * @type {typeof sorts} */
+const publicSorts = computed(/** Keep the directory order for notes and omit dates for bookmarks.
+ * @returns {typeof sorts} Supported orders for this section.
+ */ () => (store.nav === 'note' ? noteSorts : sorts).filter(option =>
+  store.nav === 'link' ? option.value.startsWith('title-') : option.value !== 'updated'))
 /** Distinguish a new empty library from a search that found nothing.
  * @type {import('vue').ComputedRef<boolean>} */
 const constrained = computed(/** Include only conditions that affect this section.
@@ -69,7 +76,9 @@ const showTop = ref(false)
 function selectCategory(category) {
   if (Object.hasOwn(labels, category)) {
     store.nav = category
-    document.title = `${labels[category]} · 懒记`
+    document.title = `${labels[category]} · ${publication?.title ?? '懒记'}`
+    if (route.params.page)
+      store.page = Number(route.params.page)
   }
 }
 /** Bring the new page into view without sending focus to the window.
@@ -142,7 +151,7 @@ onBeforeUnmount(store.cancel)
         <BaseIcon name="search" />
         <input v-model="store.query" type="search" :aria-label="`搜索${labels[store.nav]}`" :placeholder="`搜索${kinds[store.nav]?.label || '当前列表'}…`" @keydown.down="enterResults" @keydown.enter="enterResults">
       </label>
-      <FilterSelect v-model="store.sort" label="排序方式" :options="store.nav === 'note' ? noteSorts : sorts" />
+      <FilterSelect v-model="store.sort" label="排序方式" :options="publication ? publicSorts : store.nav === 'note' ? noteSorts : sorts" />
       <ArticleFilters :key="store.nav" />
     </div>
     <WorkspaceReadStatus />
@@ -161,7 +170,7 @@ onBeforeUnmount(store.cancel)
         </template>
         <template v-else>
           <h2>暂无{{ labels[store.nav] }}记录</h2>
-          <button class="text-button" @click="store.refresh">刷新文件</button>
+          <button v-if="!publication" class="text-button" @click="store.refresh">刷新文件</button>
         </template>
       </section>
       <WorkspacePagination v-if="store.pageCount > 1" class="workspace-pagination--top" :page="store.page" :page-count="store.pageCount" @change="changePage" />

@@ -2,6 +2,7 @@
 import { computed, useId, useTemplateRef } from 'vue'
 import BaseIcon from '../../../components/base/BaseIcon.vue'
 import { safeUrl } from '../../../presentation.js'
+import { publication, recordRoute } from '../../../publication.js'
 import { useLocalView } from '../../../stores/local-view.js'
 import { useReading } from '../../../stores/reading.js'
 import { useWorkspace } from '../../../stores/workspace.js'
@@ -61,12 +62,12 @@ function navigate(destination) {
         <BaseIcon name="list" /><span>当前列表</span>
       </button>
       <nav v-if="reading.cursor" aria-label="连续阅读">
-        <RouterLink v-if="reading.cursor.previous" replace rel="prev" class="tool" aria-label="上一篇" title="上一篇" :to="{ name: 'record', params: { id: reading.cursor.previous } }">
+        <RouterLink v-if="reading.cursor.previous" replace rel="prev" class="tool" aria-label="上一篇" title="上一篇" :to="recordRoute(reading.cursor.previous)">
           <BaseIcon name="previous" />
         </RouterLink>
         <button v-else disabled type="button" class="tool" aria-label="已是首篇" title="已是首篇"><BaseIcon name="previous" /></button>
         <span class="count">{{ reading.cursor.index }} / {{ reading.cursor.total }}</span>
-        <RouterLink v-if="reading.cursor.next" replace rel="next" class="tool" aria-label="下一篇" title="下一篇" :to="{ name: 'record', params: { id: reading.cursor.next } }">
+        <RouterLink v-if="reading.cursor.next" replace rel="next" class="tool" aria-label="下一篇" title="下一篇" :to="recordRoute(reading.cursor.next)">
           <BaseIcon name="next" />
         </RouterLink>
         <button v-else disabled type="button" class="tool" aria-label="已是末篇" title="已是末篇"><BaseIcon name="next" /></button>
@@ -94,10 +95,10 @@ function navigate(destination) {
           <BaseIcon name="more" />
         </button>
         <div :id="moreId" :key="store.selected.id" ref="more" popover="auto" class="more" role="group" aria-label="更多阅读操作">
-          <ReaderCopy label="复制本地链接" :text="props.readerLink" />
+          <ReaderCopy :label="publication ? '复制文章链接' : '复制本地链接'" :text="props.readerLink" />
           <ReaderCopy v-if="original" label="复制原网址" :text="() => original" />
           <button type="button" @click="navigate('top')">从头阅读</button>
-          <button type="button" @click="navigate('source')">{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</button>
+          <button v-if="!publication" type="button" @click="navigate('source')">{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</button>
           <fieldset>
             <legend>阅读设置</legend>
             <label>

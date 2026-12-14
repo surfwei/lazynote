@@ -1,5 +1,7 @@
 <script setup>
 import { inject } from 'vue'
+import { publication } from '../../../publication.js'
+import RecordLink from './RecordLink.vue'
 import { kinds, recordMetadata, resourceTypes } from '../../../presentation.js'
 import { displayDate, useWorkspace } from '../../../stores/workspace.js'
 import { titleOf } from '../../../titles.js'
@@ -32,7 +34,7 @@ const startReading = inject('startReading')
           </th>
           <th scope="col">类型</th>
           <th scope="col">标签</th>
-          <th scope="col" :aria-sort="store.sort === 'newest' ? 'descending' : store.sort === 'oldest' ? 'ascending' : undefined">
+          <th v-if="!publication || store.nav !== 'link'" scope="col" :aria-sort="store.sort === 'newest' ? 'descending' : store.sort === 'oldest' ? 'ascending' : undefined">
             <button type="button" aria-description="点击按首次收录时间排序" @click="store.sort = store.sort === 'newest' ? 'oldest' : 'newest'">收录日期<BaseIcon name="top" /></button>
           </th>
         </tr>
@@ -40,21 +42,21 @@ const startReading = inject('startReading')
       <tbody>
         <tr v-for="record in props.records" :key="record.id">
           <th scope="row">
-            <RouterLink :id="`record-${record.id}`" :to="{ name: 'record', params: { id: record.id } }" @click.left.exact="startReading">{{ titleOf(record) }}</RouterLink>
+            <RecordLink :id="`record-${record.id}`" :record="record" @click.left.exact="startReading">{{ titleOf(record) }}</RecordLink>
             <SearchMatch v-if="store.query.trim()" :record="record" />
             <div class="row-meta">
-              <span v-if="record.kind !== 'link'">{{ record.source }}</span>
+              <span v-if="record.kind !== 'link'">{{ publication ? record.category : record.source }}</span>
               <template v-if="record.kind !== 'note'"><span v-for="text in recordMetadata(record, store.zone, false)" :key="text">{{ text }}</span></template>
               <span v-if="record.tagStatus === 'error'" class="error-text">标签未生成</span>
               <span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>
             </div>
           </th>
-          <td>{{ record.kind === 'link' && store.nav === 'link' ? resourceTypes[record.resourceType || 'unknown'] : kinds[record.kind].label }}</td>
+          <td>{{ !publication && record.kind === 'link' && store.nav === 'link' ? resourceTypes[record.resourceType || 'unknown'] : kinds[record.kind].label }}</td>
           <td>
             <RecordTags v-if="record.tags.length" :tags="record.tags" :record-id="record.id" />
             <span v-else>无标签</span>
           </td>
-          <td><time :datetime="record.createdAt || record.date">{{ displayDate(record.createdAt || record.date, store.zone) }}</time></td>
+          <td v-if="!publication || store.nav !== 'link'"><time v-if="!publication || record.date" :datetime="record.createdAt || record.date">{{ displayDate(record.createdAt || record.date, store.zone) }}</time></td>
         </tr>
       </tbody>
     </table>
@@ -75,7 +77,7 @@ th:not([aria-sort]) i { opacity: .4; }
 thead th { position: sticky; inset-block-start: 0; z-index: 11; background: var(--paper-inset); font-weight: 600; }
 thead th:first-child { width: 48%; }
 thead th:nth-child(2) { width: 6rem; }
-thead th:last-child { width: 8.5rem; }
+thead th:nth-child(4) { width: 8.5rem; }
 tbody tr:is(:hover, :focus-within) { background: var(--canvas); }
 a { display: block; color: var(--ink); font-size: 1rem; font-weight: 600; scroll-margin-block-start: 4rem; }
 a:hover, a:focus-visible { color: var(--accent); text-decoration: underline; }
@@ -89,7 +91,7 @@ td > span { display: block; }
   th, td { border: 0; padding: 0; }
   tbody th, td:nth-child(3) { grid-column: 1 / -1; }
   td:nth-child(3) { grid-row: 3; }
-  td:last-child { text-align: end; }
-  td:last-child::before { content: '收录于 '; }
+  td:nth-child(4) { text-align: end; }
+  td:nth-child(4):has(time)::before { content: '收录于 '; }
 }
 </style>

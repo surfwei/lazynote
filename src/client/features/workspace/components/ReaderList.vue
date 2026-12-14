@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { recordRoute } from '../../../publication.js'
 import { useReading } from '../../../stores/reading.js'
 import { useWorkspace } from '../../../stores/workspace.js'
 import { titleOf } from '../../../titles.js'
@@ -31,7 +32,7 @@ const emit = defineEmits(['select'])
 <template>
   <ol>
     <li v-for="(id, index) in reading.order" :key="id">
-      <RouterLink replace :to="{ name: 'record', params: { id } }" @click="emit('select')">
+      <RouterLink replace :to="recordRoute(id)" @click="emit('select')">
         <span>{{ index + 1 }}</span>
         {{ byId.has(id) ? titleOf(byId.get(id)) : '记录已移除' }}
       </RouterLink>

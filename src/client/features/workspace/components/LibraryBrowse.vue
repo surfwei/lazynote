@@ -1,4 +1,5 @@
 <script setup>
+import { publication } from '../../../publication.js'
 import { computed, useId } from 'vue'
 import DateRangePicker from '../../../components/base/DateRangePicker.vue'
 import FilterSelect from '../../../components/base/FilterSelect.vue'
@@ -69,7 +70,7 @@ function updateRange(range) {
 
 <template>
   <div class="browse-controls">
-    <fieldset v-if="store.nav === 'article'">
+    <fieldset v-if="!publication && store.nav === 'article'">
       <legend>博客归档状态</legend>
       <div class="choices">
         <label><input v-model="store.filterDraft.blog" type="radio" :name="id" value="all">全部</label>
@@ -77,7 +78,7 @@ function updateRange(range) {
         <label><input v-model="store.filterDraft.blog" type="radio" :name="id" value="archived">已归档</label>
       </div>
     </fieldset>
-    <fieldset v-else-if="store.nav === 'link'">
+    <fieldset v-else-if="!publication && store.nav === 'link'">
       <legend>资源类型</legend>
       <FilterSelect v-model="store.filterDraft.resource" label="收藏资源类型" :options="resources" />
     </fieldset>
@@ -100,10 +101,10 @@ function updateRange(range) {
       <legend>归档年月</legend>
       <FilterSelect v-model="store.filterDraft.period" label="归档年月" :options="periods" />
     </fieldset>
-    <fieldset>
+    <fieldset v-if="!publication || store.nav !== 'link'">
       <legend>{{ store.nav === 'note' ? '笔记日期' : store.nav === 'link' || store.nav === 'article' ? '归档日期' : '日期范围' }}</legend>
       <DateRangePicker :start="store.filterDraft.start" :end="store.filterDraft.end" :today="store.today" @change="updateRange" />
-      <p v-if="store.nav === 'article'">草稿没有归档日期，选择日期后只显示已归档博客。</p>
+      <p v-if="!publication && store.nav === 'article'">草稿没有归档日期，选择日期后只显示已归档博客。</p>
       <p v-else-if="!kinds[store.nav]">按笔记日期或归档日期筛选，不含未归档内容。</p>
     </fieldset>
   </div>

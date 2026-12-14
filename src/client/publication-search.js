@@ -4,12 +4,12 @@ import { searchRecords, searchSnippet } from './search.js'
  * @type {HTMLInputElement|null} */
 const input = document.querySelector('search input')
 
-/** Keep the reader shortcuts available even when a visitor arrives on a deep link.
+/** The standalone search page owns shortcuts only until the Web reader takes over.
  * @param {KeyboardEvent} event Browser key press.
  * @returns {void} Navigates to search or focuses the existing field.
  */
 function shortcut(event) {
-  if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey)
+  if (!input.isConnected || event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey)
     return
   if (event.ctrlKey || event.metaKey) {
     if (event.key.toLowerCase() !== 'k')
@@ -18,14 +18,9 @@ function shortcut(event) {
   else if (event.key !== '/' || event.target === input)
     return
   event.preventDefault()
-  if (input) {
-    input.focus()
-    input.select()
-  }
-  else
-    document.querySelector('header nav a[href$="search/"]').click()
+  input.focus()
+  input.select()
 }
-document.addEventListener('keydown', shortcut)
 
 /** Kind labels are shared with the three browse links on this page.
  * @type {Record<string,string>} */
@@ -74,6 +69,7 @@ function result(hit) {
 }
 
 if (input) {
+  input.closest('main').addEventListener('keydown', shortcut)
   /** Only the search page carries the public text index.
    * @type {Entry[]} */
   const records = JSON.parse(document.getElementById('index').textContent)
