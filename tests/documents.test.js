@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { selectPublication } from '../src/publication.js'
+import { parseSeo } from '../src/seo.js'
 import { Workspace } from '../src/workspace.js'
 
 /** Isolated authoring directory owned by each test.
@@ -54,7 +55,7 @@ test('BOM and leading whitespace cannot hide privacy, locks or custom metadata d
      */ record => record.archivePath)
     expect(await store.read(blog.archivePath)).toContain('cover: ../../../assets/a.png')
     await writeFile(join(root, 'publish.txt'), blog.archivePath)
-    expect(await selectPublication(store)).toMatchObject({ articles: [], notes: [] })
+    expect(await selectPublication(store, parseSeo(await store.read('config/seo.yml')))).toMatchObject({ articles: [], notes: [] })
   })
 
 test('local reading discovers nested Markdown and untagged drafts without writing or calling integrations', /** Read a workspace before its first sync.
@@ -111,7 +112,7 @@ test('a nested workspace is not part of the parent authoring or publication scop
     await inner.initialize()
     await writeFile(join(inner.root, 'notes/private.md'), '独立内容')
     expect((await store.snapshot()).records).toEqual([])
-    expect((await selectPublication(store)).notes).toEqual([])
+    expect((await selectPublication(store, parseSeo(await store.read('config/seo.yml')))).notes).toEqual([])
     await expect(store.blog('secret')).rejects.toThrow(/未找到/)
     await expect(store.tag('notes/inner/drafts/secret.md')).rejects.toThrow(/工作区/)
     expect(await store.syncDocuments()).toMatchObject({ failed: 0 })
@@ -247,7 +248,7 @@ test('an edited archive title wins over both the old index and the original draf
     await writeFile(join(root, blog.archivePath), edited)
     await writeFile(join(root, 'publish.txt'), blog.archivePath)
     expect((await store.snapshot()).records).toMatchObject([{ title: '定稿' }])
-    expect((await selectPublication(store)).articles).toMatchObject([{ title: '定稿' }])
+    expect((await selectPublication(store, parseSeo(await store.read('config/seo.yml')))).articles).toMatchObject([{ title: '定稿' }])
     expect(await store.archive()).toMatchObject({ processed: 1, failed: 0 })
     expect((await store.state()).records[blog.id]).toMatchObject({ title: '定稿', archived: { title: '定稿' } })
     expect(await store.read(blog.archivePath)).toBe(edited)
