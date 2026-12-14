@@ -139,7 +139,10 @@ function backToList() {
    * @type {unknown}
    */
   const back = router.options.history.state.back
-  if (!missingRecord.value && typeof back === 'string' && /^\/(?:links|blogs)(?:[?#]|$)/.test(back))
+  /** Both a filtered list and a topic own their original card context.
+   * @type {import('vue-router').RouteMeta|undefined} */
+  const origin = typeof back === 'string' ? router.resolve(back).meta : undefined
+  if (!missingRecord.value && (origin?.category || origin?.topic))
     router.back()
   else
     void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : homeRoute })

@@ -1,4 +1,6 @@
-/** @typedef {import('../shared.js').RecordKind} Navigation */
+/** @typedef {import('../shared.js').RecordKind|'categories'|'tags'|'archives'} Navigation */
+/** @typedef {import('../shared.js').RecordKind|''} KindFilter */
+/** @typedef {{name:string,path:string,children:NoteEntry[],record?:never}|{name:string,path:string,record:import('../shared.js').NoteRecord,children?:never}} NoteEntry */
 /** @typedef {'all' | 'draft' | 'archived'} BlogFilter */
 /** @typedef {'' | import('../shared.js').ResourceType} ResourceFilter */
 /** @typedef {{expanded:boolean,query:string}} TagView */
@@ -19,7 +21,11 @@
  * @property {import('vue').Ref<string>} toast Shared error-center notification.
  * @property {import('vue').Ref<string>} notice Explanation when a selected source disappears.
  * @property {import('vue').Ref<number>} elapsed Seconds spent waiting for the current request.
- * @property {import('vue').Ref<Navigation>} nav Active content type.
+ * @property {import('vue').Ref<Navigation>} nav Active library section.
+ * @property {import('vue').WritableComputedRef<KindFilter>} kindFilter Optional content type in a mixed list.
+ * @property {import('vue').WritableComputedRef<string|null>} category Exact primary category; null selects uncategorized and empty string matches all.
+ * @property {import('vue').WritableComputedRef<string>} period Selected year or month, empty matches all periods.
+ * @property {import('vue').ComputedRef<string[]>} archivePeriods Available workspace-local years and months, newest first.
  * @property {import('vue').Ref<string>} query Case-insensitive full-text search.
  * @property {import('vue').ComputedRef<string[]>} selectedTags Exact topics combined with AND.
  * @property {import('vue').Ref<BlogFilter>} blogFilter Blog publication status.
@@ -31,7 +37,10 @@
  * @property {import('vue').ComputedRef<string>} zone Persistent workspace time zone.
  * @property {import('vue').ComputedRef<string>} today Current calendar date in the workspace zone.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord|undefined>} selected Current readable record.
- * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} filtered Matching records, newest first.
+ * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} filtered Complete matching records in reading order before pagination.
+ * @property {import('vue').Ref<'tree'|'cards'>} noteView Presentation of the same ordered notes.
+ * @property {import('vue').ComputedRef<NoteEntry[]>} noteTree Current page grouped by source directory.
+ * @property {import('vue').Ref<Set<string>>} closedFolders Collapsed directory paths retained across reader navigation.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} pagedRecords Current-page records in result order.
  * @property {import('vue').WritableComputedRef<number>} page One-based category-local page number.
  * @property {import('vue').ComputedRef<number>} pageCount Number of matching pages, at least one.

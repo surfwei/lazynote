@@ -10,13 +10,18 @@ import './syntax.css'
  * @type {Record<import('../shared.js').RecordKind,import('./types.js').KindInfo>}
  */
 const kinds = {
+  note: { label: '笔记', icon: icons.article },
   article: { label: '博客', icon: icons.article },
   link: { label: '收藏', icon: icons.link },
 }
 /** Canonical list-page names shared by category navigation and reader return actions.
- * @type {Record<import('./types.js').Navigation,'links'|'blogs'>}
+ * @type {Record<import('./types.js').Navigation,'links'|'blogs'|'notes'|'categories'|'tags'|'archives'>}
  */
 const categoryRoutes = {
+  note: 'notes',
+  categories: 'categories',
+  tags: 'tags',
+  archives: 'archives',
   link: 'links',
   article: 'blogs',
 }
@@ -222,7 +227,7 @@ export function recordMetadata(record, zone) {
       ].filter(Boolean).join(' · '),
     ].filter(Boolean)
   }
-  if (isPublic)
+  if (isPublic || record.kind === 'note')
     return record.date ? [date(record.date)] : []
   return record.archivePath
     ? [`归档 ${date(record.archivedAt || record.date)}`]
@@ -255,6 +260,8 @@ function resourceBodyStatus(record) {
  * @returns {string} Shell-readable command hint.
  */
 export function archiveCommand(record) {
+  if (record.kind === 'note')
+    return 'lazynote sync'
   if (record.kind === 'link')
     return record.archivePath ? 'lazynote archive' : 'lazynote link'
   return record.archivePath
