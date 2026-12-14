@@ -3,13 +3,56 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseHTML } from 'linkedom'
+import { createPinia } from 'pinia'
+import { nextTick } from 'vue'
 import { expect, test, vi } from 'vitest'
 import { createApplication } from '../src/api.js'
 import { createSettingApplication } from '../src/setting-api.js'
 import { client } from '../src/client/api/client.js'
 import { loadPreferences, preferences } from '../src/client/preferences.js'
-import { displayDate } from '../src/client/stores/workspace.js'
+import { useLocalView } from '../src/client/stores/local-view.js'
+import { displayDate, useWorkspace } from '../src/client/stores/workspace.js'
 import { Workspace } from '../src/workspace.js'
+
+test('浏览器只按工作区恢复用户更改的外观与列表偏好，不保存筛选和专注模式', /** Reopen a shared origin after changing workspace defaults and switching libraries.
+ * @returns {Promise<void>} Persistence flushes with Vue watchers.
+ */ async () => {
+  /** Shared browser storage for two independent file roots.
+   * @type {Map<string,string>} */
+  const storage = new Map()
+  vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
+  try {
+    preferences.value = { workspaceId: 'one', theme: 'dark', fontSize: 16, lineWidth: 760, density: 'compact' }
+    /** One browsing session with local changes and a sensitive query.
+     * @type {ReturnType<typeof createPinia>} */
+    const first = createPinia()
+    /** Display state and filter state are deliberately separate.
+     * @type {ReturnType<typeof useWorkspace>} */
+    const list = useWorkspace(first)
+    list.nav = 'link'
+    list.listView = 'cards'
+    list.sort = 'title-asc'
+    list.query = 'private query'
+    useLocalView(first).collapsed = true
+    useLocalView(first).focus = true
+    useLocalView(first).fontSize = 22
+    await nextTick()
+    expect([...storage.values()].join()).not.toContain('private query')
+    preferences.value = { ...preferences.value, theme: 'light' }
+    /** Fresh application on the same workspace.
+     * @type {ReturnType<typeof createPinia>} */
+    const reopened = createPinia()
+    useWorkspace(reopened).nav = 'link'
+    expect(useWorkspace(reopened)).toMatchObject({ query: '', listView: 'cards', sort: 'title-asc' })
+    expect(useLocalView(reopened)).toMatchObject({ focus: false, collapsed: true, fontSize: 22, theme: 'light' })
+    preferences.value = { ...preferences.value, workspaceId: 'two' }
+    expect(useLocalView(createPinia())).toMatchObject({ collapsed: false, fontSize: 16, theme: 'light' })
+  }
+  finally {
+    preferences.value = null
+    vi.unstubAllGlobals()
+  }
+})
 
 test('本机阅读入口把工作区外观应用到文档，重开时跟随更新后的系统设置', /** Exercise the actual reader projection and the document contract consumed by Carbon.
  * @returns {Promise<void>} Checks that prior overrides do not survive a new preference load.
