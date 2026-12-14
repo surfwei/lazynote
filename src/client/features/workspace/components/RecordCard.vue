@@ -1,4 +1,5 @@
 <script setup>
+import { inject } from 'vue'
 import { kinds, recordMetadata, resourceTypes, titleOf } from '../../../presentation.js'
 import { isPublic } from '../../../public-mode.js'
 import { useWorkspace } from '../../../stores/workspace.js'
@@ -13,6 +14,9 @@ const props = defineProps({
  * @type {ReturnType<typeof useWorkspace>}
  */
 const store = useWorkspace()
+/** Capture the enclosing list or topic's full results without changing native link behavior.
+ * @type {(()=>void)|null} */
+const startReading = inject('startReading', null)
 </script>
 
 <template>
@@ -25,7 +29,7 @@ const store = useWorkspace()
       />{{ kinds[record.kind].label }}</span><span v-if="!isPublic && record.kind === 'link'" class="record-status">{{ resourceTypes[record.resourceType || 'unknown'] }}</span><span v-else-if="!isPublic && record.kind === 'article'" class="record-status">{{ record.archivePath ? '已归档' : '草稿' }}</span>
     </div>
     <h2>
-      <RouterLink :id="`record-${props.record.id}`" class="record-open" :to="{ name: 'record', params: { id: props.record.id } }">
+      <RouterLink :id="`record-${props.record.id}`" class="record-open" :to="{ name: 'record', params: { id: props.record.id } }" @click.left.exact="startReading?.()">
         <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">{{ record.kind === 'link' ? '，查看收藏详情' : '，打开全文阅读' }}</span>
       </RouterLink>
     </h2>

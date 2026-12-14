@@ -16,10 +16,14 @@ const usage = `用法：lazynote <命令>
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
   link --refresh 文件  为指定已收藏文章重新获取正文，不调用 AI
   tag 文件      为指定笔记、草稿或已归档文章生成标签，不归档
+  tag --drafts|--missing|--outdated [--apply]  预览草稿、缺失或过期标签；确认后加 --apply 执行
   blog 文件 [--tag]  归档草稿或复制笔记；仅 --tag 先打标签，成功后才移走草稿
   archive       仅刷新已归档文章的本地正文和标签
   taxonomy      查看主分类、规范标签、别名与转正门槛
   tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
+  tags normalize [--apply [修订]]  预览确定别名与近义建议；仅应用确定别名
+  tags rename 原词 新词 [--apply [修订]]  预览改名，保留原地址
+  tags merge 原词 目标词 [--apply [修订]]  预览合并，保留目标地址及双方别名
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   setting [--port 端口] [--open]  单独启动设置中心，默认从 4320 开始；请勿分享授权地址
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
@@ -161,6 +165,42 @@ async function main() {
     console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
     return
   }
+  if (command === 'tags' && (file === 'normalize' || file === 'rename' || file === 'merge')) {
+    /** Only dictionary edits take two explicit terms.
+     * @type {number} */
+    const end = file === 'normalize' ? 4 : 6
+    /** Direct confirmation previews the current scope, or checks a previous revision.
+     * @type {boolean} */
+    const apply = process.argv[end] === '--apply'
+    if (process.argv.length !== end && !(apply && (process.argv.length === end + 1 || process.argv.length === end + 2)))
+      throw new Error(usage)
+    if (end === 6 && (process.argv[4].startsWith('-') || process.argv[5].startsWith('-')))
+      throw new Error(usage)
+    /** Never pass options or additional operands as part of the target name.
+     * @type {import('./tag-governance.js').TagRequest} */
+    const request = file === 'normalize' ? { action: file } : { action: file, from: process.argv[4], to: process.argv[5] }
+    /** Governance never initializes a workspace or contacts a model.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./tag-governance.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { previewTagChanges, applyTagChanges, governanceSummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./tag-governance.js'),
+    ])
+    /** All reads and writes target only this explicitly selected workspace.
+     * @type {Workspace} */
+    const workspace = new Workspace(workspaceRoot())
+    /** Match a supplied revision or bind explicit confirmation to a fresh preview.
+     * @type {string|undefined} */
+    let revision = process.argv[end + 1]
+    if (revision === undefined) {
+      /** Show the complete current scope before writing.
+       * @type {import('./tag-governance.js').TagPreview} */
+      const preview = await previewTagChanges(workspace, request)
+      console.log(governanceSummary(preview))
+      revision = preview.revision
+    }
+    if (apply)
+      console.log(governanceSummary(await applyTagChanges(workspace, request, revision), true))
+    return
+  }
   if (command === 'tags') {
     if (process.argv.length !== 3 && !(process.argv.length === 4 && (file === 'pending' || file === 'check')))
       throw new Error(usage)
@@ -198,6 +238,27 @@ async function main() {
     if (report.failed) {
       console.error('请检查 links.md 中的待收藏网址，排除原因后运行 lazynote link 重试。')
       process.exitCode = 1
+    }
+    return
+  }
+  if (command === 'tag' && (file === '--drafts' || file === '--missing' || file === '--outdated')) {
+    /** Only a single trailing confirmation flag may send a batch.
+     * @type {boolean} */
+    const apply = process.argv[4] === '--apply'
+    if (process.argv.length !== (apply ? 5 : 4))
+      throw new Error(usage)
+    /** Batch work never loads a collector or reads URLs from documents.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./batch-tag.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { batchTag }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./batch-tag.js'),
+    ])
+    /** A preview has no provider and returns no execution report.
+     * @type {import('./shared.js').OperationReport|null} */
+    const report = await batchTag(new Workspace(workspaceRoot(), apply ? await tagServices('tag') : {}), file, apply)
+    if (report) {
+      printReport('批量打标签', report)
+      if (report.failed)
+        process.exitCode = 1
     }
     return
   }

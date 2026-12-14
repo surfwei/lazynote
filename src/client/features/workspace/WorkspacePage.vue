@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useEventListener, useInterval } from 'vue-hooks-plus'
 import { useRoute } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
@@ -8,6 +8,7 @@ import FilterSelect from '../../components/base/FilterSelect.vue'
 import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
 import { isPublic } from '../../public-mode.js'
 import { scrollToTop } from '../../router/index.js'
+import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import LibraryBrowse from './components/LibraryBrowse.vue'
 import NoteDirectory from './components/NoteDirectory.vue'
@@ -20,6 +21,12 @@ import WorkspacePagination from './components/WorkspacePagination.vue'
  * @type {ReturnType<typeof useWorkspace>}
  */
 const store = useWorkspace()
+/** Both the tree and the cards open the same complete, already sorted result set.
+ * @type {ReturnType<typeof useReading>} */
+const reading = useReading()
+provide('startReading', /** Capture only on activation, not on every filter change.
+ * @returns {void}
+ */ () => reading.start(store.filtered.map(record => record.id)))
 /** Route metadata owns category selection, including direct entry with fresh state.
  * @type {ReturnType<typeof useRoute>}
  */

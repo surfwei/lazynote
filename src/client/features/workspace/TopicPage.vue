@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, provide, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { topicArchive, topicPage } from '../../../topics.js'
 import BaseIcon from '../../components/base/BaseIcon.vue'
 import { kinds } from '../../presentation.js'
 import { homeRoute } from '../../public-mode.js'
+import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
 import RecordCard from './components/RecordCard.vue'
 import TopicLinks from './components/TopicLinks.vue'
@@ -28,6 +29,12 @@ const heading = useTemplateRef('heading')
 /** Do not recalculate topic frequencies when just the page changes.
  * @type {import('vue').ComputedRef<ReturnType<typeof topicArchive>>} */
 const archive = computed(collectTopic)
+/** Keep the topic's group order across page boundaries.
+ * @type {ReturnType<typeof useReading>} */
+const reading = useReading()
+provide('startReading', /** Flatten the complete archive only when opening a record.
+ * @returns {void}
+ */ () => reading.start(archive.value.groups.flatMap(group => group.records.map(record => record.id))))
 /** Only one page of cards mounts, regardless of the number of kinds.
  * @type {import('vue').ComputedRef<ReturnType<typeof topicPage>>} */
 const results = computed(visiblePage)
