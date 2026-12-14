@@ -1,8 +1,9 @@
 import { parseDocument } from 'yaml'
-import { readTaxonomy, taxonomyIndex, termKey, validateTaxonomy } from './taxonomy.js'
+import { taxonomyIndex, termKey, validateTaxonomy } from './taxonomy.js'
 
 /** @typedef {{name:string,status:'formal'|'pending'|'disabled',slug:string|null,aliases:string[],count:number,sources:string[],issues:string[]}} TagUsage */
 /** @typedef {{threshold:number,tags:TagUsage[]}} TagReport */
+/** @typedef {import('./shared.js').OperationReport & {promoted:string[],references:number}} PromotionReport */
 
 /** Exclude control sequences and punctuation-only labels from the dictionary.
  * @param {string} name Authored topic.
@@ -96,7 +97,10 @@ export function countTags(records, taxonomy) {
  * @returns {Promise<TagReport>} Live usage of each term.
  */
 export async function readTagReport(workspace) {
-  return countTags((await workspace.snapshot()).records, await readTaxonomy(workspace))
+  /** Counts and alias resolution must use the same taxonomy revision.
+   * @type {Awaited<ReturnType<import('./workspace.js').Workspace['liveRecords']>>} */
+  const { records, taxonomy } = await workspace.liveRecords()
+  return countTags(records, taxonomy)
 }
 
 /** Reserve a path once, disambiguating technical names such as C, C++ and C#.
@@ -120,11 +124,11 @@ export function reserveSlug(name, reserved) {
 
 /** Promote eligible concepts as one revision of the dictionary, never rewriting a source.
  * @param {import('./workspace.js').Workspace} workspace Local workspace, not already locked.
- * @returns {Promise<import('./shared.js').OperationReport & {promoted:string[]}>} Newly registered names and sync counters.
+ * @returns {Promise<PromotionReport>} Newly registered names and sync counters.
  */
 export async function promoteTags(workspace) {
   return workspace.lock('write', /** Recount under the same lock as the dictionary update.
-   * @returns {Promise<import('./shared.js').OperationReport & {promoted:string[]}>} Completed promotion stage.
+   * @returns {Promise<PromotionReport>} Completed promotion stage.
    */ async () => {
     /** Capture the revision before scanning so an editor's concurrent change takes precedence.
      * @type {string} */
@@ -136,13 +140,14 @@ export async function promoteTags(workspace) {
      * @type {TagReport} */
     const { tags, threshold } = await readTagReport(workspace)
     /** Include the promoted names for the sync summary.
-     * @type {import('./shared.js').OperationReport & {promoted:string[]}} */
-    const report = { ...workspace.report(), promoted: [] }
+     * @type {PromotionReport} */
+    const report = { ...workspace.report(), promoted: [], references: 0 }
     /** The configured namespace and newly assigned slugs must remain disjoint.
      * @type {Set<string>} */
     const reserved = new Set()
     for (/** Neither disabled spellings nor existing entries can be promoted.
      * @type {TagUsage} */ const tag of tags) {
+      report.references += tag.count
       if (tag.slug)
         reserved.add(termKey(tag.slug))
       if (tag.status === 'pending' && tag.count >= threshold && validName(tag.name))

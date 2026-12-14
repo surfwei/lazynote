@@ -218,7 +218,7 @@ async function plan(workspace, request, prepare) {
   }
   /** Live records, including unsynchronized notes and drafts.
    * @type {import('./shared.js').NoteRecord[]} */
-  const { records } = await workspace.snapshot({ strict: true, taxonomy: current })
+  const { records } = await workspace.liveRecords({ strict: true, taxonomy: current })
   /** The same live usage and disabled words as tags check and candidate promotion.
    * @type {TagUsage[]} */
   const { tags } = countTags(records, current)

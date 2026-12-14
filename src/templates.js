@@ -8,6 +8,8 @@ const workspaceReadme = `# 我的 LazyNote
 
 在 notes/ 自由组织 Markdown 笔记，在 drafts/ 编写博客草稿，图片和附件放在 assets/。不需要预先写文件头。links.md 用来记录待收藏网址。执行 lazynote sync 统一整理，不自动归档草稿。
 
+用 lazynote 查看概览，lazynote add 网址 只记录到 links.md。lazynote check 只读检查数据。lazynote setting 单独启动设置中心，请勿转发终端给出的授权地址。完整命令见 lazynote --help。
+
 注意：新增笔记可能随下一次导出公开！私人笔记在 YAML 文件头标记 private: true，或在 config/publish.yml 的 exclude 列表中排除。博客和收藏仅逐行列入 publish.txt 后才有发布资格，草稿不公开。导出前审查原文和附件。
 
 config/settings.yml 管理端口与阅读偏好，config/taxonomy.yml 管理分类和标签。首次初始化可用 lazynote init --template 添加基础分类；已有配置不会被覆盖。
@@ -63,7 +65,7 @@ lazynote blog drafts/我的文章.md
 
 tag 会把 title、created、updated、tags 写入文章顶部的 YAML 头部，不只保存在内部索引。保留已有标题、创建日期、摘要、封面和自定义字段；不生成摘要或封面，不改正文。重复执行复用已有成功标签，补齐缺失头部。
 
-归档保存到 blogs/年/月/原文件名.md，成功后移走原稿；冲突不覆盖，失败保留。blog 不调用 AI。已归档文章可继续本地编辑，用 archive 刷新正文和索引标签。
+归档保存到 blogs/年/月/原文件名.md，成功后移走草稿；独立笔记则保留原件、创建独立博客副本。冲突不覆盖，失败保留。blog 默认不调用 AI，明确加 --tag 才会先打标签。已归档文章可继续本地编辑，用 archive 刷新正文和索引标签。
 
 ## 3. 只读网页
 
@@ -83,7 +85,7 @@ OPENAI_MODEL=填写服务商提供的模型名
 OPENAI_API_KEY=填写自己的密钥
 \`\`\`
 
-不提交或分享密钥。init、blog、archive 和浏览不需要模型。收藏及标签生成可能产生模型费用。
+不提交或分享密钥。config/models.yml 可指定多个模型与唯一默认项，密钥只引用本工作区 .env 的变量名。init、普通 blog、archive 和浏览不需要模型。收藏及标签生成可能产生模型费用。
 
 ## 备份与安全
 

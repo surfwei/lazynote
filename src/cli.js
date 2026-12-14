@@ -11,6 +11,7 @@ import { version } from './version.js'
 const usage = `用法：lazynote <命令>
 
   init [--template] 补齐工作区；--template 为新词典添加基础分类，不覆盖已有配置
+  sync          从最近工作区整理待收藏网址、归档、笔记、草稿及标签引用
   migrate [--apply] 预览旧草稿与配置；仅 --apply 备份后迁移
   add [url] [--now]  记录网址，省略网址时读取剪贴板；--now 仅立即整理此条
   link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
@@ -92,7 +93,13 @@ async function tagServices(command, root) {
         selected ??= select()
         return (await selected)(input, options)
       },
-    collector: command === 'link' ? (await import('./collector.js')).collectPublicResource : undefined,
+    collector: command === 'link'
+      ? /** Only an actual public fetch needs the extraction stack.
+         * @param {string} url New entry or selected incomplete bookmark.
+         * @param {Parameters<import('./shared.js').Collector>[1]} options Resource overrides.
+         * @returns {ReturnType<import('./shared.js').Collector>} Public material.
+         */ async (url, options) => (await import('./collector.js')).collectPublicResource(url, options)
+      : undefined,
   }
 }
 
@@ -113,16 +120,52 @@ function printReport(label, report) {
  * @throws {Error} Rejects invalid arguments or operation startup failures.
  */
 async function main() {
-  /** Explicit user-selected command; an empty invocation shows help without initializing files.
+  /** Explicit user-selected command; an empty invocation inspects only the selected directory.
    * @type {string|undefined}
    */
   const command = process.argv[2]
-  if (process.argv.length === 2 || (process.argv.length === 3 && (command === '--help' || command === '-h'))) {
+  if (process.argv.length === 2) {
+    /** Only sync may inspect parent directories.
+     * @type {typeof import('./config.js')} */
+    const { existingRoot } = await import('./config.js')
+    /** A missing workspace is informational, never an implicit initialization request.
+     * @type {string|null} */
+    const root = await existingRoot()
+    if (!root) {
+      console.log('当前目录未找到工作区，请在目标目录运行 lazynote init，或使用 LAZYNOTE_ROOT 指定工作区。')
+      console.log(usage)
+      return
+    }
+    /** The overview neither configures services nor acquires write locks.
+     * @type {[typeof import('./workspace.js'),typeof import('./sync.js')]} */
+    const [{ Workspace }, { overview }] = await Promise.all([import('./workspace.js'), import('./sync.js')])
+    console.log(await overview(new Workspace(root)))
+    return
+  }
+  if (process.argv.length === 3 && (command === '--help' || command === '-h')) {
     console.log(usage)
     return
   }
   if (process.argv.length === 3 && (command === '-v' || command === '--version')) {
     console.log(version)
+    return
+  }
+  if (command === 'sync') {
+    if (process.argv.length !== 3)
+      throw new Error(usage)
+    /** No content command may run until an existing workspace has been selected.
+     * @type {[typeof import('./config.js'),typeof import('./workspace.js')]} */
+    const [{ existingRoot }, { Workspace }] = await Promise.all([import('./config.js'), import('./workspace.js')])
+    /** The root of the nearest workspace also owns its model configuration.
+     * @type {string|null} */
+    const root = await existingRoot(true)
+    if (!root)
+      throw new Error('未找到工作区，请检查 LAZYNOTE_ROOT 或在目标目录运行 lazynote init。')
+    /** Bind both intake and model selection to the resolved workspace.
+     * @type {typeof import('./sync.js')} */
+    const { sync } = await import('./sync.js')
+    if (!await sync(new Workspace(root, await tagServices('link', root))))
+      process.exitCode = 1
     return
   }
   if (command === 'migrate') {
@@ -382,8 +425,19 @@ async function main() {
       report = await workspace.archive()
   }
   printReport(label, report)
-  if (report.failed)
+  if (refresh && report.processed)
+    console.log('正文已更新，已有标签保留。可运行 lazynote tag 文件 更新标签。')
+  if (report.failed) {
+    if (refresh)
+      console.error('检查单篇文章的归档路径和网址后运行 lazynote link --refresh 文件 重试。')
+    else if (command === 'link' && file === '--retry')
+      console.error('保留已有收藏，修复后运行 lazynote link --retry 继续补全。')
+    else if (command === 'link')
+      console.error('检查 links.md 中的待收藏网址，修复后运行 lazynote link 重试。')
+    else if (command === 'archive')
+      console.error('检查归档文件和标识，修复后运行 lazynote archive 重试。')
     process.exitCode = 1
+  }
 }
 
 main().catch(/** Report command startup failures without exposing credentials.

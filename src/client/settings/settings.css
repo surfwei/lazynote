@@ -24,8 +24,12 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 p { font-size: .9375rem; color: var(--muted); }
 [role=alert] { color: var(--danger); }
 [role=status] { color: var(--accent); }
+.setting-switcher { display: none; }
 @media (width <= 48rem) {
   .setting-shell { display: block; }
+  .setting-switcher { display: flex; justify-content: space-between; align-items: center; width: 100%; padding-inline: var(--gutter); }
+  .setting-switcher span { color: var(--accent); }
+  .setting-shell > nav:not(.expanded) { display: none; }
   .setting-shell > nav { display: flex; flex-wrap: wrap; padding: 0; border: 0; }
   .setting-shell > nav a { padding: .7rem 1rem; border: 0; border-bottom: .2rem solid transparent; }
   main { padding-top: 1.5rem; }

@@ -99,6 +99,20 @@ OPENAI_API_KEY=填写自己的密钥
 
 配置多个服务时，在 `config/models.yml` 或设置中心选择一个默认模型；密钥只保存在私有环境配置，不填入模型描述。连接测试和样例预览须主动触发，失败不会改用其他模型。分类偏好在 `config/prompts/taxonomy.md`，不改变校验要求。
 
+例如在 `config/models.yml` 中指定一个服务，并只在本工作区 `.env` 中填写对应的 `OPENAI_API_KEY`：
+
+```yaml
+default: primary
+models:
+  - id: primary
+    name: 主服务
+    model: 替换为服务商的实际模型名
+    baseURL: https://api.openai.com/v1
+    apiKeyEnv: OPENAI_API_KEY
+```
+
+有多个模型时，`default` 填其中一个 `id`，不是模型名。只有 `models: []` 且省略 `default` 时才使用原有的 `.env` 单模型配置。更改服务地址前先确认接收方可信。
+
 未配置或服务失败时，新收藏留在 `links.md`，已有收藏不取消。本地笔记和草稿收录、普通博客归档、归档刷新、`link --refresh` 与浏览不需要模型。
 
 ## 3. 启动只读网页
@@ -111,10 +125,11 @@ lazynote web
 
 设置链接带访问凭据，不要转发。设置中心可保存常规及阅读偏好、配置模型、维护词典、检查历史与索引、预览公开范围；保存不会自动发布。遇到文件修订冲突先保留自己的输入再重载，对照合并。`lazynote check` 默认只读，修复前请核对影响。
 
+授权只保留在当前页面内存中。整页刷新后如需重新授权，请再次执行 `lazynote setting`，打开终端显示的完整地址。同一工作区的设置服务仍会复用。
+
 在本机地址后添加以下路径可直接打开列表：
 
 - 笔记：`#/notes`
-
 - 收藏：`#/links`
 - 博客：`#/blogs`
 
@@ -168,6 +183,8 @@ git diff --cached
 ## 4. 收藏：links.md
 
 `lazynote add https://example.com/article` 仅追加网址，不抓取正文。省略网址时读取剪贴板。`lazynote add https://example.com/article --now` 只立即处理本条，不消费其他待收藏行。
+
+在 Chrome 可安装[快捷记录扩展](../extension/README.md)。明确选择工作区后，按 `Alt+Shift+L`（Mac 用 `Option+Shift+L`）记录当前标签页。请勿记录含访问令牌或其他私密参数的网址。
 
 一行只写一个 HTTP(S) 地址，不附备注、日期、标题或分隔符：
 
@@ -243,6 +260,14 @@ lazynote blog drafts/我的文章.md
 `lazynote tag --drafts`、`--missing`、`--outdated` 分别预览草稿、缺失、过期范围。先审查文件和预计调用次数，再加 `--apply`。仅批量处理已确认范围，失败可重试；文章可能发往默认服务商并计费。
 
 `lazynote taxonomy` 查看最多两级的分类。`config/taxonomy.yml` 中 `categories` 和 `tags` 使用规范名称、稳定 slug 与别名。`tags` 查看引用，`tags pending` 查看候选，`tags check` 查看质量问题。每条记录只算一次；`threshold` 默认 3，达到后自动转正，减少后不降级。转正不等于授权公开。`tags merge`、`tags rename` 和 `tags normalize` 先预览，核对后再应用；不自动合并近义词。
+
+```sh
+lazynote tags normalize              # 只应用已有别名，不采纳猜测
+lazynote tags rename 原名称 新名称    # 保留原 slug
+lazynote tags merge 旧标签 目标标签   # 保留目标 slug
+```
+
+以上命令默认只预览。逐项检查后按输出追加 `--apply 修订值`；期间有编辑冲突请重新预览。
 
 标签按正文核心问题分类，普通主题使用中文，uni-app、Vue、TypeScript 等技术名保留标准写法。通常 3–5 个，内容单一时更少，不凑数；同义概念只留一种名称，避免“笔记、文章、教程、个人记录”等低区分度标签，不因依赖列表提到某技术就将它列为主题。已有手动标签仍保留，命名规则约束的是新生成结果，不会擅自删除用户标签。
 
