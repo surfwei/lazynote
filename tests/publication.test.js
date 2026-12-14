@@ -68,6 +68,7 @@ test('only eligible notes leave the workspace; malformed privacy metadata and dr
   await writeFile(join(root, 'notes/vault/hidden.md'), 'FORBIDDEN')
   await writeFile(join(root, 'notes/book/daily-local.md'), 'FORBIDDEN')
   await writeFile(join(root, 'notes/private.md'), '\ufeff---\nprivate: true\n---\nFORBIDDEN')
+  await writeFile(join(root, 'notes/commented.md'), '--- # metadata\nprivate: true\n---\nFORBIDDEN')
   await writeFile(join(root, 'notes/bad.md'), '---\nprivate: [\n---\nFORBIDDEN')
   await writeFile(join(root, 'notes/open.md'), '---\nprivate: true\nFORBIDDEN')
   await writeFile(join(root, 'notes/string.md'), '---\nprivate: "false"\n---\nFORBIDDEN')
@@ -75,6 +76,7 @@ test('only eligible notes leave the workspace; malformed privacy metadata and dr
   /** No index, model or revision writes in the source tree.
    * @type {string} */
   const before = await contents(root)
+  expect((await previewPublication(new Workspace(root))).selected).toEqual(['notes/book/read.md'])
   await publish()
   expect(await readFile(join(checkout, 'notes/book/read.md'), 'utf8')).toBe('# Read me\r\n')
   expect(await contents(checkout)).not.toContain('FORBIDDEN')

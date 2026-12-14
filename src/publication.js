@@ -93,9 +93,10 @@ function publicSource(text) {
   /** A UTF-8 BOM must not hide a privacy flag.
    * @type {string} */
   const raw = text.replace(/^\uFEFF/, '')
-  if (!/^\s*---[ \t]*(?:\r?\n|$)/.test(raw))
+  // A YAML document marker can carry a comment or inline data. Never treat it as headerless.
+  if (!/^\s*---(?:\s|$)/.test(raw))
     return { meta: {}, body: raw }
-  /** Require an unequivocal closing boundary.
+  /** Require unequivocal opening and closing boundaries.
    * @type {RegExpExecArray|null} */
   const header = frontMatter.exec(raw)
   if (!header)

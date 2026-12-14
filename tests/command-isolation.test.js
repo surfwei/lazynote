@@ -198,6 +198,7 @@ test('init 在空目录创建入口，重复执行不覆盖原文、配置或历
         { path: 'notes/笔记.md', content: '# 笔记\n' },
         { path: 'drafts/草稿.md', content: '# 草稿\n' },
         { path: 'publish.txt', content: 'blogs/2026/01/文章.md\n' },
+        { path: 'config/publish.yml', content: 'exclude: [私人/, "**/日志-*.md"]\n' },
         { path: 'config/taxonomy.yml', content: 'threshold: 8\n' },
         { path: '.github/workflows/pages.yml', content: 'name: custom\n' },
         { path: '.lazynote/history/keep.md', content: '不可变历史副本\n' },
