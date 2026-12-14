@@ -4,17 +4,18 @@ import { renderDiagram } from '../../../diagrams.js'
 import { renderMarkdown } from '../../../presentation.js'
 
 /** Original source stays separate from generated DOM and never changes through this view.
- * @type {Readonly<{content:string}>} */
+ * @type {Readonly<{content:string,context:import('../../../../references.js').ReferenceContext}>} */
 const props = defineProps({
   content: { type: String, required: true },
+  context: { type: Object, required: true },
 })
 /** This instance's sanitized Markdown output, independent of other displayed articles.
  * @type {import('vue').Ref<HTMLElement|null>} */
 const root = ref(null)
-/** Cache highlighting and Markdown parsing until the source actually changes.
+/** Re-render when edits change this body or its reference targets.
  * @type {import('vue').ComputedRef<string>} */
 const html = computed(/** Produce inert Markdown before enhancing diagram fences.
- * @returns {string} Sanitized initial markup. */ () => renderMarkdown(props.content),
+ * @returns {string} Sanitized initial markup. */ () => renderMarkdown(props.content, props.context),
 )
 
 /** Enhance only the current DOM generation; obsolete async layouts cannot replace a new article.
@@ -105,6 +106,7 @@ watch(html, enhance, { immediate: true, flush: 'post' })
 </template>
 
 <style scoped>
+:deep(.reference-problem) { color: var(--danger); overflow-wrap: anywhere; }
 :deep(.mermaid-block) { min-width: 0; max-width: 100%; margin: 20px 0; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
 :deep(.mermaid-block .code-heading) { justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); }
 :deep(.mermaid-status) { font-size: 14px; text-align: right; overflow-wrap: anywhere; }

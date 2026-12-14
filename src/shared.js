@@ -34,6 +34,7 @@
  * @property {2} version Supported on-disk index version.
  * @property {string} timeZone IANA time zone captured when the workspace index is first created.
  * @property {Record<string, StoredRecord>} records Records keyed by stable UUID, including marker-free local documents.
+ * @property {string} [documentTaxonomyRevision] Dictionary revision used when indexing notes and drafts.
  */
 
 /**
@@ -93,7 +94,10 @@
  * @property {string} createdAt ISO timestamp of first indexing, retained across edits and renames.
  * @property {string} updatedAt ISO timestamp of the latest content or source-path change.
  * @property {string} date First-seen draft date or first successful bookmark/blog archival date.
- * @property {string|null} [category] Authored primary category, or null for an uncategorized document.
+ * @property {string|null} category Canonical primary category, or null for an uncategorized record.
+ * @property {boolean} categoryLocked Effective protection of the primary category.
+ * @property {boolean} tagsLocked Effective protection of all topic tags.
+ * @property {boolean} taxonomyLocked Explicit joint protection of category and tags.
  * @property {string[]} tags Current topics; authored documents take them directly from their file header.
  * @property {TagStatus} tagStatus Topic-classification outcome, independent of metadata and article-body collection.
  * @property {string | null} tagError Latest classification failure; never a metadata or article-body error.
