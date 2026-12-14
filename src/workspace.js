@@ -1001,7 +1001,7 @@ export class Workspace {
       lazynote_id: record.id,
       tags: archived.tags,
       date: archived.date,
-      source: archived.source,
+      source: archived.kind === 'article' ? basename(archived.source) : archived.source,
       ...(archived.url
         ? { url: archived.url }
         : {}),
@@ -1057,59 +1057,129 @@ export class Workspace {
       await this.atomic(destination, output)
   }
 
-  /** Resolve the one supported authored draft or owned article archive.
-   * @param {string} file Explicit CLI argument.
-   * @param {import('./shared.js').State} state Index.
-   * @param {boolean} [rootOnly] Require an unarchived root original.
-   * @returns {Promise<{source: string; raw: string; id: string; archived: boolean}>} Safe selected source.
+  /** Resolve only eligible paths; never discover arbitrary root files or unowned archives.
+   * @param {string} file Explicit relative path or basename with optional extension.
+   * @param {import('./shared.js').State} state Current ownership index.
+   * @param {'blog'|'tag'|'refresh'} command Operation defining the selection scope.
+   * @returns {Promise<{source:string,raw:string,id:string,archived:boolean}>} One safe source revision.
+   * @throws {WorkspaceError} Reports ambiguous, unsupported, unsafe or conflicting sources.
    */
-  async selected(file, state, rootOnly = false) {
-    if (!file || !/\.md$/i.test(file) || file.includes('\\') || file.split('/').includes('..') || file.startsWith('/'))
-      throw new WorkspaceError('必须指定工作区根目录 Markdown 原稿或已归档文章')
-    /** Current source value.
- * @type {string}
- */
-    const source = file.replace(/^\.\//, '')
-    /** Current owned value.
- * @type {import('./shared.js').StoredRecord | undefined}
- */
-    const owned = Object.values(state.records).find(/** Handle the selected workflow values.
- * @param {import('./shared.js').StoredRecord} record Selected record value.
- * @returns {boolean} Operation result.
- */
-      record => ['article', 'link'].includes(record.kind) && record.archivePath === source,
-    )
-    if (source.startsWith('.') || source.toLowerCase() === 'links.md' || (source.includes('/') && (!owned || rootOnly)))
-      throw new WorkspaceError('不支持此来源；请指定根目录 Markdown 原稿')
-    /** Current raw value.
- * @type {string | null}
- */
+  async selected(file, state, command) {
+    /** Only a leading ./ may qualify a root file as an explicit path.
+     * @type {string} */
+    const path = file.replace(/^\.\//, '')
+    if (!path || /[\\\0]/.test(path) || /(?:^|\/)(?:\.|\/|$)/.test(path) || file.startsWith('-'))
+      throw new WorkspaceError('必须指定工作区内的 Markdown 文件')
+    /** Omitted extensions still select Markdown, never a similarly named non-document.
+     * @type {string} */
+    const name = /\.md$/i.test(path) ? path : `${path}.md`
+    /** Bare basenames must be unique across all allowed trees.
+     * @type {boolean} */
+    const shorthand = !file.includes('/')
+    /** Indexed owners are the only permitted archive inputs.
+     * @type {import('./shared.js').StoredRecord[]} */
+    const records = Object.values(state.records)
+    /** Collect paths only; do not read content until the choice is unambiguous.
+     * @type {string[]} */
+    const matches = []
+    if (command !== 'refresh') {
+      if (!path.includes('/') && /\.md$/i.test(path) && !/^(?:links|readme)\.md$/i.test(path)) {
+        try {
+          if ((await lstat(await this.safePath(path))).isFile())
+            matches.push(path)
+        }
+        catch (error) {
+          if (!isMissing(error))
+            throw error
+        }
+      }
+      if (!shorthand && /^(notes|drafts)\//.test(name))
+        matches.push(name)
+      if (shorthand) {
+        /** Non-documents and symlinks are never traversed by document discovery.
+         * @type {import('./shared.js').OperationReport} */
+        const scan = this.report()
+        for (/** Authoring tree.
+         * @type {string} */ const directory of ['notes', 'drafts']) {
+          for await (/** Candidate Markdown file.
+           * @type {string} */ const source of documentPaths(this, directory, scan)) {
+            if (basename(source).replace(/\.md$/i, '') === name.slice(0, -3))
+              matches.push(source)
+          }
+        }
+      }
+    }
+    if (command !== 'blog') {
+      for (/** Only persisted archives, not files in arbitrary directories.
+       * @type {import('./shared.js').StoredRecord} */ const record of records) {
+        /** Relative path under the owned monthly archive tree.
+         * @type {string|null} */
+        const archive = record.archivePath
+        if (!archive || !/^(blogs|links)\/\d{4}\/\d{2}\/[^.\\/][^\\/]*\.md$/i.test(archive))
+          continue
+        if (command === 'refresh' && (record.kind !== 'link' || record.resourceType !== 'article'))
+          continue
+        if ((shorthand ? basename(archive) : archive) === name)
+          matches.push(archive)
+      }
+    }
+    if (!matches.length)
+      throw new WorkspaceError('未找到此命令支持的 Markdown 文件')
+    if (matches.length > 1)
+      throw new WorkspaceError(`文件名不唯一，请指定相对路径：\n${matches.sort().join('\n')}`, 409)
+    /** Unambiguous path, guarded again when reading.
+     * @type {string} */
+    const [source] = matches
+    /** Exact bytes for optimistic write checks.
+     * @type {string|null} */
     const raw = await this.read(source)
-    if (raw === null || !raw.trim())
+    if (!raw?.trim())
       throw new WorkspaceError('指定的 Markdown 文件不存在或为空')
-    /** Validate source markers even when selecting a known archive.
+    /** A marker must agree with the path owner.
      * @type {string|undefined} */
     const marker = sourceMarker(raw)
-    /** Existing archive, tagged original, or path owner, before assigning a new identity.
-     * @type {string} */
-    const id = owned?.id || marker || Object.values(state.records).find(/** Handle the selected workflow values.
- * @param {import('./shared.js').StoredRecord} record Selected record value.
- * @returns {boolean} Operation result.
- */
-      record => record.kind === 'article' && record.source === source && (!record.archivePath || record.revision === hash(raw)),
-    )?.id || randomUUID()
-    /** Current existing value.
- * @type {import('./shared.js').StoredRecord}
- */
-    const existing = state.records[id]
-    if (existing && ((existing.kind !== 'article' && !(owned && existing.kind === 'link')) || (!owned && existing.source !== source && await this.read(existing.source) !== null)))
-      throw new WorkspaceError('文章标识已由其他来源使用', 409)
-    return {
-      source,
-      raw,
-      id,
-      archived: Boolean(owned),
+    /** Path owner before considering marker-free moves.
+     * @type {import('./shared.js').StoredRecord|undefined} */
+    const owner = records.find(/** Match archive paths only for archived records.
+     * @param {import('./shared.js').StoredRecord} record Indexed content.
+     * @returns {boolean} Whether it owns the selection.
+     */ record => (record.archivePath ?? record.source) === source)
+    if (owner && marker && marker !== owner.id)
+      throw new WorkspaceError('文章标识与现有来源冲突', 409)
+    if (owner)
+      return { source, raw, id: owner.id, archived: Boolean(owner.archivePath) }
+    if (source.includes('/')) {
+      /** Only potential moves need a full live comparison, never persist unrelated changes.
+       * @type {string} */
+      const revision = hash(raw)
+      if (marker || records.some(/** A disappeared document could have moved here.
+       * @param {import('./shared.js').StoredRecord} record Previous owner.
+       * @returns {boolean} Whether the revision could represent a move.
+       */ record => isLocalDocument(record) && record.revision === revision)) {
+        /** Reuse the same one-to-one move and duplicate-marker rules as local reading.
+         * @type {import('./shared.js').State} */
+        const view = { ...state, records: { ...state.records } }
+        await reconcileDocuments(this, view)
+        /** Accept only this exact revision.
+         * @type {import('./shared.js').StoredRecord|undefined} */
+        const found = Object.values(view.records).find(/** Select the live identity.
+         * @param {import('./shared.js').StoredRecord} record Live record.
+         * @returns {boolean} Whether this document was reconciled.
+         */ record => isLocalDocument(record) && record.source === source && record.revision === revision)
+        if (!found)
+          throw new WorkspaceError('文章标识冲突或来源已变化', 409)
+        return { source, raw, id: found.id, archived: false }
+      }
+      return { source, raw, id: documentId(source, state), archived: false }
     }
+    if (marker && state.records[marker]) {
+      /** A legacy marked draft may have moved but must never adopt an archive or a note.
+       * @type {import('./shared.js').StoredRecord} */
+      const previous = state.records[marker]
+      if (previous.archivePath || previous.kind !== 'article' || await this.read(previous.source) !== null)
+        throw new WorkspaceError('文章标识已由其他来源使用', 409)
+    }
+    return { source, raw, id: marker ?? randomUUID(), archived: false }
   }
 
   /** Reconcile local notes and drafts under the shared write lock, without rewriting sources.
@@ -1446,40 +1516,28 @@ export class Workspace {
      * @type {import('./shared.js').OperationReport} */
     const report = this.report()
     try {
-      /** Capture the exact indexed owner and file under the shared publication lock.
+      /** Resolve without creating private lock storage for an invalid file argument.
+       * @type {import('./shared.js').State} */
+      const state = await this.state()
+      /** Only already-owned article bookmarks can reach the collector.
+       * @type {Awaited<ReturnType<Workspace['selected']>>} */
+      const selected = await this.selected(file, state, 'refresh')
+      /** Capture the owner and exact file revision for revalidation before publication.
+       * @type {import('./shared.js').StoredRecord} */
+      const stored = state.records[selected.id]
+      if (!stored.url)
+        throw new WorkspaceError('正文重新获取仅支持已收藏的单篇文章归档')
+      /** Validate author edits and archive body delimiters before collection.
+       * @type {import('./shared.js').StoredRecord} */
+      const record = this.bookmarkMaterial(stored, selected.raw)
+      if (record.resourceType !== 'article')
+        throw new WorkspaceError('正文重新获取仅支持已收藏的单篇文章归档')
+      /** Capture the exact body boundaries from the selected file.
+       * @type {{start:number,end:number}} */
+      const range = this.archiveRange(stored, selected.raw)
+      /** Immutable input rechecked inside the publication lock.
        * @type {{stored:import('./shared.js').StoredRecord,record:import('./shared.js').StoredRecord,url:string,source:string,raw:string,start:number,end:number}} */
-      const input = await this.lock('write', /** Read only the explicitly selected article.
-       * @returns {Promise<{stored:import('./shared.js').StoredRecord,record:import('./shared.js').StoredRecord,url:string,source:string,raw:string,start:number,end:number}>} Immutable operation inputs.
-       */ async () => {
-        /** Current ownership index, never written before collection succeeds.
-         * @type {import('./shared.js').State} */
-          const state = await this.state()
-          /** Validated selected Markdown path.
-         * @type {{source:string,raw:string,id:string,archived:boolean}} */
-          const selected = await this.selected(file, state)
-          /** Existing durable bookmark owner.
-         * @type {import('./shared.js').StoredRecord|undefined} */
-          const stored = state.records[selected.id]
-          if (!selected.archived || stored?.kind !== 'link' || stored.resourceType !== 'article' || !stored.url)
-            throw new WorkspaceError('正文重新获取仅支持已收藏的单篇文章归档')
-          /** Reconcile user-owned YAML and validate the archive ownership and body delimiters.
-         * @type {import('./shared.js').StoredRecord} */
-          const record = this.bookmarkMaterial(stored, selected.raw)
-          if (record.resourceType !== 'article')
-            throw new WorkspaceError('正文重新获取仅支持已收藏的单篇文章归档')
-          /** Locate the body independently from custom YAML or authored surrounding notes.
-         * @type {{contentStart:number,markerStart:number,start:number,end:number}} */
-          const range = this.archiveRange(stored, selected.raw)
-          return {
-            stored,
-            record,
-            url: stored.url,
-            source: selected.source,
-            raw: selected.raw,
-            start: range.start,
-            end: range.end,
-          }
-        })
+      const input = { stored, record, url: stored.url, source: selected.source, raw: selected.raw, start: range.start, end: range.end }
       if (!this.services.collector)
         throw new WorkspaceError('公开资源获取尚未配置')
       /** Only the saved source URL is fetched, with full article extraction explicitly enabled.
@@ -1711,11 +1769,70 @@ export class Workspace {
       })
   }
 
+  /** Prepare the same portable metadata for an in-place tag or a new blog without writing either.
+   * @param {import('./shared.js').StoredRecord} record Current material at selection.
+   * @param {string} raw Complete source revision, including existing metadata.
+   * @param {string} timeZone Workspace calendar.
+   * @returns {Promise<{next:string,tags:string[],fresh:boolean}>} New Markdown and topics.
+   * @throws {Error} Propagates configuration, classification and invalid metadata failures.
+   */
+  async classify(record, raw, timeZone) {
+    /** Only this record's readable material crosses the model boundary.
+     * @type {string} */
+    const content = record.kind === 'link' ? resourceTagText(record) : record.content
+    /** Unchanged tagged prose already has a reusable classification.
+     * @type {boolean} */
+    const fresh = record.tagStatus === 'tagged' && record.taggedHash === tagDigest(content, null)
+    /** Existing topics survive unchanged when a successful classification can be reused.
+     * @type {string[]} */
+    let tags = record.tags
+    if (!fresh) {
+      if (record.kind === 'link' && !content)
+        throw new WorkspaceError('公开信息不足，请先在收藏文件中补充 description 或正文，再运行 tag')
+      if (!this.services.tagger)
+        throw new WorkspaceError(`模型 API 未配置，请编辑 ${modelConfigPath()}，填写 OPENAI_API_KEY 和 OPENAI_MODEL；配置属于当前笔记项目，不是 CLI 安装目录`)
+      tags = await this.services.tagger({ title: record.title, content })
+      if (!tags.length)
+        throw new WorkspaceError('模型未返回有效标签')
+    }
+    /** Authored topics are not subject to the generated topic limit.
+     * @type {unknown} */
+    const manual = articleMetadata(record.kind === 'link' ? raw : content).tags
+    if (Array.isArray(manual)) {
+      tags = XEUtils.uniq([...tags, ...manual.filter(/** Do not reintroduce generated bookmark topics.
+       * @param {unknown} value Authored tag candidate.
+       * @returns {boolean} Whether it is a topic to retain.
+       */ value => typeof value === 'string' && (record.kind !== 'link' || !record.archived?.tags.includes(value)))])
+    }
+    /** Existing user-authored metadata must not be replaced by inferred values.
+     * @type {Record<string,unknown>} */
+    const metadata = articleMetadata(raw)
+    /** Calendar date of the successful update.
+     * @type {string} */
+    const today = localDate(this.now(), timeZone)
+    /** Only the leading metadata changes; body and identity stay in place.
+     * @type {string} */
+    const next = withArticleMetadata(raw, {
+      title: record.kind === 'link' ? record.collectedTitle : metadata.title ?? record.title,
+      created: metadata.created ?? localDate(record.createdAt, timeZone),
+      updated: fresh ? metadata.updated ?? today : today,
+      tags,
+      ...(record.kind === 'link' ? { tag_status: 'tagged', tag_error: null } : {}),
+    })
+    return { next, tags, fresh }
+  }
+
   /** Classify exactly one authored file; never crawl its embedded URLs or write archives.
-   * @param {string} file Explicit root draft or owned archived article.
+   * @param {string} file Relative source path or unique Markdown basename.
    * @returns {Promise<import('./shared.js').OperationReport>} Single-file result.
    */
   async tag(file) {
+    /** Resolve and reject invalid requests without creating private storage or holding a lock during scans.
+     * @type {import('./shared.js').State} */
+    const initial = await this.state()
+    /** Stable selection for both tagging phases.
+     * @type {Awaited<ReturnType<Workspace['selected']>>} */
+    const selected = await this.selected(file, initial, 'tag')
     return this.lock('tag', /** Handle the selected workflow values.
  * @returns {Promise<import('./shared.js').OperationReport>} Operation result.
  */
@@ -1725,20 +1842,18 @@ export class Workspace {
  */
         const report = this.report()
         /** Current input value.
- * @type {{ record: import('./shared.js').StoredRecord; source: string; raw: string; id: string; archived: boolean; }}
+ * @type {{ record: import('./shared.js').StoredRecord; source: string; raw: string; id: string; archived: boolean; timeZone: string }}
  */
         const input = await this.lock('write', /** Handle the selected workflow values.
- * @returns {Promise<{ record: import('./shared.js').StoredRecord; source: string; raw: string; id: string; archived: boolean; }>} Operation result.
+ * @returns {Promise<{ record: import('./shared.js').StoredRecord; source: string; raw: string; id: string; archived: boolean; timeZone: string }>} Operation result.
  */
           async () => {
             /** Current state value.
  * @type {import('./shared.js').State}
  */
             const state = await this.state()
-            /** Current selected value.
- * @type {{ source: string; raw: string; id: string; archived: boolean; }}
- */
-            const selected = await this.selected(file, state)
+            if (!XEUtils.isEqual(state.records[selected.id], initial.records[selected.id]) || await this.read(selected.source) !== selected.raw)
+              throw new WorkspaceError('打标签前来源发生变化，请重新运行', 409)
             /** Current body value.
  * @type {string}
  */
@@ -1752,7 +1867,7 @@ export class Workspace {
              * @type {import('./shared.js').StoredRecord} */
             const record = selected.archived && owner?.kind === 'link'
               ? this.bookmarkMaterial(owner, selected.raw)
-              : this.record(state, selected.id, 'article', selected.source, body)
+              : this.record(state, selected.id, selected.source.startsWith('notes/') ? 'note' : 'article', selected.source, body)
             if (selected.archived) {
               record.source = state.records[selected.id].source
             }
@@ -1768,37 +1883,19 @@ export class Workspace {
             await this.preserve(record.id, selected.archived ? body : record.content)
             state.records[record.id] = record
             await this.saveState(state)
-            return { ...selected, record }
+            return { ...selected, record, timeZone: state.timeZone }
           })
-        /** Only local readable article text is sent to the classifier.
-         * @type {string} */
-        const content = input.record.kind === 'link'
-          ? resourceTagText(input.record)
-          : input.record.content
-        /** Shared article-text digest avoids repeated classification after collection.
-         * @type {string} */
-        const digest = tagDigest(content, null)
-        /** Reuse successful classification while still materializing missing frontmatter.
-         * @type {boolean} */
-        const fresh = input.record.taggedHash === digest && input.record.tagStatus === 'tagged'
         /** Whether both classification and file metadata were already current.
          * @type {boolean} */
         let unchanged = false
-        /** Current tags value.
- * @type {string[]}
- */
-        let tags = input.record.tags
+        /** Only commit a complete, validated classification.
+         * @type {Awaited<ReturnType<Workspace['classify']>>|undefined} */
+        let result
         /** Retain successful tags when the model or configuration fails.
          * @type {unknown} */
         let failure = null
         try {
-          if (!fresh) {
-            if (input.record.kind === 'link' && !content)
-              throw new WorkspaceError('公开信息不足，请先在收藏文件中补充 description 或正文，再运行 tag')
-            if (!this.services.tagger)
-              throw new WorkspaceError(`模型 API 未配置，请编辑 ${modelConfigPath()}，填写 OPENAI_API_KEY 和 OPENAI_MODEL；配置属于当前笔记项目，不是 CLI 安装目录`)
-            tags = await this.services.tagger({ title: input.record.title, content })
-          }
+          result = await this.classify(input.record, input.raw, input.timeZone)
         }
         catch (error) { failure = error }
         try {
@@ -1818,46 +1915,12 @@ export class Workspace {
               const record = state.records[input.id]
               if (!record || record.hash !== input.record.hash)
                 throw new WorkspaceError('打标签期间索引发生变化', 409)
-              if (!failure) {
-                /** Current manual value.
- * @type {unknown}
- */
-                const manual = articleMetadata(record.kind === 'link'
-                  ? input.raw
-                  : content).tags
-                record.tags = XEUtils.uniq([
-                  ...tags,
-                  ...(Array.isArray(manual)
-                    ? manual.filter(/** Handle the selected workflow values.
- * @param {any} value Selected value value.
- * @returns {boolean} Operation result.
- */
-                        value => typeof value === 'string' && (record.kind !== 'link' || !record.archived?.tags.includes(value)),
-                      )
-                    : []),
-                ])
-                /** Existing user-authored metadata must not be replaced by inferred values.
-                 * @type {Record<string, unknown>} */
-                const metadata = articleMetadata(input.raw)
-                /** Calendar date of this successful metadata update.
+              if (result) {
+                /** Metadata can be published only after rechecking the source and index.
                  * @type {string} */
-                const today = localDate(this.now(), state.timeZone)
-                /** Only the leading metadata changes; body and identity stay in place.
-                 * @type {string} */
-                const next = withArticleMetadata(input.raw, {
-                  title: record.kind === 'link'
-                    ? record.collectedTitle
-                    : metadata.title ?? record.title,
-                  created: metadata.created ?? localDate(record.createdAt, state.timeZone),
-                  updated: fresh
-                    ? metadata.updated ?? today
-                    : today,
-                  tags: record.tags,
-                  ...(record.kind === 'link'
-                    ? { tag_status: 'tagged', tag_error: null }
-                    : {}),
-                })
-                unchanged = fresh && next === input.raw
+                const next = result.next
+                record.tags = result.tags
+                unchanged = result.fresh && next === input.raw
                 if (next !== input.raw) {
                   await this.replaceSource(input.source, input.raw, next)
                   record.revision = hash(next)
@@ -1893,86 +1956,98 @@ export class Workspace {
       })
   }
 
-  /** Move one root original to its first successful monthly archive, without AI.
-   * @param {string} file Root Markdown original.
-   * @returns {Promise<import('./shared.js').OperationReport>} Move outcome.
+  /** Move a draft or independently copy a note to a monthly blog archive.
+   * @param {string} file Relative source path or unique Markdown basename.
+   * @param {{tag?:boolean}} [options] Explicitly classify before committing the archive.
+   * @returns {Promise<import('./shared.js').OperationReport>} Move or copy outcome.
    */
-  async blog(file) {
-    return this.lock('write', /** Handle the selected workflow values.
- * @returns {Promise<import('./shared.js').OperationReport>} Operation result.
- */
-      async () => {
-      /** Current state value.
- * @type {import('./shared.js').State}
- */
-        const state = await this.state()
-        /** Current selected value.
- * @type {{ source: string; raw: string; id: string; archived: boolean; }}
- */
-        const selected = await this.selected(file, state, true)
-        /** Current report value.
- * @type {import('./shared.js').OperationReport}
- */
-        const report = this.report()
-        try {
-        /** Current record value.
- * @type {import('./shared.js').StoredRecord}
- */
-          const record = this.record(state, selected.id, 'article', selected.source, selected.raw)
-          if (record.archivePath) {
-          /** Current indexed value.
- * @type {import('./shared.js').StoredRecord}
- */
-            const indexed = state.records[selected.id]
-            /** Current archived value.
- * @type {string | null}
- */
-            const archived = await this.read(record.archivePath)
-            if (indexed.revision === hash(selected.raw) && archived !== null && this.render(indexed, archived) === archived) {
-              await this.replaceSource(selected.source, selected.raw, null)
-              indexed.sourceAvailable = false
-              await this.saveState(state)
-              report.skipped++
-              return report
-            }
-            throw new WorkspaceError('此原稿已有归档，请先解决来源冲突', 409)
-          }
-          /** Current date value.
- * @type {string}
- */
+  async blog(file, { tag = false } = {}) {
+    /** Selection and any remote work are read-only, outside the short publication lock.
+     * @type {import('./shared.js').State} */
+    const initial = await this.state()
+    /** Exactly one eligible draft or independent note, never an archive.
+     * @type {Awaited<ReturnType<Workspace['selected']>>} */
+    const selected = await this.selected(file, initial, 'blog')
+    /** Only drafts transfer identity. A copy must not own the note's history or route.
+     * @type {boolean} */
+    const copy = selected.source.startsWith('notes/')
+    /** Read authored metadata under the original kind before converting a copy.
+     * @type {import('./shared.js').StoredRecord} */
+    const record = this.record(initial, copy ? randomUUID() : selected.id, copy ? 'note' : 'article', selected.source, selected.raw)
+    /** One result, even when both classification and archive work are requested.
+     * @type {import('./shared.js').OperationReport} */
+    const report = this.report()
+    /** Keep the untouched original for history and optimistic concurrency checks.
+     * @type {string} */
+    const original = record.content
+    try {
+      if (tag) {
+        /** Stage metadata in memory so failure cannot edit a draft or the retained note.
+         * @type {Awaited<ReturnType<Workspace['classify']>>} */
+        const result = await this.lock('tag', /** Reuse the single-file classifier without writing its input.
+         * @returns {ReturnType<Workspace['classify']>} Portable article metadata.
+         */ () => this.classify(record, original, initial.timeZone))
+        record.content = result.next
+        record.tags = result.tags
+        record.tagStatus = 'tagged'
+        record.tagError = null
+      }
+      record.kind = 'article'
+      await this.lock('write', /** Publish after validating the selected source, index and archive destination.
+       * @returns {Promise<void>} Commits the target before removing any draft.
+       */ async () => {
+          /** Reload to preserve unrelated updates made while waiting for the model.
+           * @type {import('./shared.js').State} */
+          const state = await this.state()
+          if (!XEUtils.isEqual(state.records[selected.id], initial.records[selected.id]) || state.timeZone !== initial.timeZone)
+            throw new WorkspaceError('归档期间索引发生变化，请重新运行', 409)
+          /** Archive date belongs to the first successful publication, not draft creation.
+           * @type {string} */
           const date = localDate(this.now(), state.timeZone)
           /** Current destination value.
  * @type {string}
  */
           const destination = `blogs/${date.slice(0, 7).replace('-', '/')}/${basename(selected.source)}`
-          /** Current content value.
- * @type {string}
- */
-          const content = relocateReferences(record.content, '../../../')
-          await this.preserve(record.id, record.content)
+          /** Never carry an attachment through a symlink outside the workspace.
+           * @type {Set<string>} */
+          const paths = new Set()
+          /** Resolve paths from the source directory, not the invocation directory.
+           * @type {string} */
+          const content = relocateReferences(record.content, '../../../', dirname(selected.source), paths)
+          for (/** Distinct local references, excluding code samples.
+           * @type {string} */ const path of paths)
+            await this.safePath(path)
+          await this.preserve(record.id, original)
           record.content = content
           record.hash = hash(content)
           record.date = date
           record.archivedAt = this.now().toISOString()
           record.archivePath = destination
           record.archived = archiveProjection(record)
-          if (content !== stripMarker(selected.raw)) {
-            record.taggedHash = record.tagStatus === 'tagged'
-              ? tagDigest(content, null)
-              : record.taggedHash
-          }
-          await this.writeStandalone(state, record, destination, await this.read(destination))
+          if (record.tagStatus === 'tagged')
+            record.taggedHash = tagDigest(content, null)
+          /** Validate the exact generated bytes before publishing or removing a draft.
+           * @type {string} */
+          const output = this.render(record)
+          this.archiveRange(record, output)
+          if (await this.read(selected.source) !== selected.raw)
+            throw new WorkspaceError('归档期间源文件发生变化，未覆盖新内容', 409)
+          await this.writeStandalone(state, record, destination, await this.read(destination), output)
           record.archiveStatus = 'archived'
           record.archiveError = null
           record.sourceAvailable = false
           state.records[record.id] = record
           await this.saveState(state)
-          await this.replaceSource(selected.source, selected.raw, null)
+          if (!copy) {
+            if (await this.read(destination) !== output)
+              throw new WorkspaceError('归档文件发生变化，已保留草稿', 409)
+            await this.replaceSource(selected.source, selected.raw, null)
+          }
           report.processed++
-        }
-        catch (error) { this.failure(report, selected.id, selected.source, error) }
-        return report
-      })
+        })
+    }
+    catch (error) { this.failure(report, selected.id, selected.source, error) }
+    return report
   }
 
   /** Refresh existing article/link archives locally; never intake fixed inputs or drafts.
