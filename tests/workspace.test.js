@@ -660,6 +660,31 @@ test('stale abandoned locks recover; live mutation locks reject concurrent comma
       })
   })
 
+test('editing the configured time zone affects new archive dates, never existing paths', /** Two calendars straddle New Year at the same instant.
+ * @returns {Promise<void>} Verifies dates through a real archive and a read-only refresh.
+ */ async () => {
+    /** Keep time fixed while changing the calendar in the workspace file.
+     * @type {{root:string,store:Workspace}} */
+    const { root, store } = await workspace({
+      now: /** Return a UTC instant close to midnight.
+       * @returns {Date} Same instant for both archives.
+       */ () => new Date('2026-12-31T23:30:00Z'),
+    })
+    await writeFile(join(root, 'config/settings.yml'), 'timeZone: Asia/Shanghai\n')
+    await writeFile(join(root, '东.md'), '新年')
+    await store.blog('东.md')
+    await writeFile(join(root, 'config/settings.yml'), 'timeZone: America/Los_Angeles\n')
+    await writeFile(join(root, '西.md'), '年末')
+    await store.blog('西.md')
+    expect(await store.snapshot()).toMatchObject({
+      timeZone: 'America/Los_Angeles',
+      records: expect.arrayContaining([
+        expect.objectContaining({ archivePath: 'blogs/2027/01/东.md', date: '2027-01-01' }),
+        expect.objectContaining({ archivePath: 'blogs/2026/12/西.md', date: '2026-12-31' }),
+      ]),
+    })
+  })
+
 test('calendar conversion uses explicit workspace timezone around midnight', /** calendar conversion uses explicit workspace timezone around midnight.
  * @returns {void} Operation result.
  */

@@ -17,7 +17,8 @@ const usage = `用法：lazynote <命令>
   tag 文件      为指定笔记、草稿或已归档文章生成标签，不归档
   blog 文件 [--tag]  归档草稿或复制笔记；仅 --tag 先打标签，成功后才移走草稿
   archive       仅刷新已归档文章的本地正文和标签
-  web           启动本机只读网页
+  taxonomy      查看主分类、规范标签、别名与转正门槛
+  web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   update        按安装来源升级 LazyNote 自身
   -v            显示当前版本（也支持 --version）
@@ -138,6 +139,17 @@ async function main() {
   /** The refresh flag accepts exactly one non-option Markdown archive path.
    * @type {string|undefined} */
   const refreshFile = refresh ? process.argv[4] : undefined
+  if (command === 'taxonomy') {
+    if (process.argv.length !== 3)
+      throw new Error(usage)
+    /** No model or network integrations are needed to inspect the dictionary.
+     * @type {[typeof import('./config.js'), typeof import('./workspace.js'), typeof import('./taxonomy.js')]} */
+    const [{ workspaceRoot }, { Workspace }, { readTaxonomy, taxonomySummary }] = await Promise.all([
+      import('./config.js'), import('./workspace.js'), import('./taxonomy.js'),
+    ])
+    console.log(taxonomySummary(await readTaxonomy(new Workspace(workspaceRoot()))))
+    return
+  }
   if (command === 'add') {
     /** Immediate collection is opt-in, with or without a URL argument.
      * @type {boolean} */
@@ -191,20 +203,16 @@ async function main() {
     if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--template'))
       throw new Error(usage)
   }
-  else if (process.argv.length !== 3 || ![
-    'link',
-    'archive',
-    'web',
-  ].includes(command || '')) {
-    throw new Error(usage)
-  }
-  if (command === 'web') {
+  else if (command === 'web') {
     /** Load frontend tooling only for web, leaving tag and archive independent from the web server.
      * @type {typeof import('./server.js')}
      */
     const { start } = await import('./server.js')
-    await start()
+    await start(process.argv.slice(3))
     return
+  }
+  else if (command !== 'archive' || process.argv.length !== 3) {
+    throw new Error(usage)
   }
   /** File operations initialize only after an explicit content operation was selected.
    * @type {[typeof import('./config.js'), typeof import('./workspace.js')]}

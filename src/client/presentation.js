@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
-import { isMap, parseDocument } from 'yaml'
+import { articleBody, referenceLinks } from '../references.js'
 import { highlightCode } from './highlight.js'
 import { icons } from './icons.js'
 import { isPublic } from './public-mode.js'
@@ -33,7 +33,7 @@ const resourceTypes = {
 /** Source HTML is inert; Markdown checklist markers and links use constrained markup.
  * @type {InstanceType<typeof MarkdownIt>}
  */
-const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true })
+const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true }).use(referenceLinks)
 markdown.renderer.rules.image = renderImage
 markdown.renderer.rules.link_open = renderLink
 markdown.renderer.rules.text = renderText
@@ -120,29 +120,13 @@ export function safeUrl(value) {
     ? value
     : ''
 }
-/** Hide valid leading YAML metadata in previews and reading without changing stored Markdown.
- * @param {string} content Original Markdown, optionally beginning with a metadata mapping.
- * @returns {string} Authored body; malformed headers and ordinary thematic rules remain visible.
- */
-function articleBody(content) {
-  /** Only a document-leading, closed metadata block can be removed.
-   * @type {RegExpMatchArray|null} */
-  const front = content.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if (!front)
-    return content
-  /** Inspect the YAML node without resolving aliases or constructing arbitrary application objects.
-   * @type {import('yaml').Document} */
-  const document = parseDocument(front[1])
-  return !document.errors.length && isMap(document.contents)
-    ? content.slice(front[0].length)
-    : content
-}
 /** Sanitize the generated HTML independently of Markdown's raw-HTML prohibition.
  * @param {string} content Exact source or retained article Markdown.
+ * @param {import('../references.js').ReferenceContext} context Local reader's current authorized destinations.
  * @returns {string} Readonly sanitized HTML with no form controls or executable source tags.
  */
-export function renderMarkdown(content) {
-  return DOMPurify.sanitize(markdown.render(articleBody(content)), {
+export function renderMarkdown(content, context) {
+  return DOMPurify.sanitize(markdown.render(content, context), {
     ADD_ATTR: ['target', 'rel'],
     FORBID_TAGS: [
       'input',

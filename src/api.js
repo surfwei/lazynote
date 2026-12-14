@@ -1,4 +1,5 @@
 import express from 'express'
+import { readSettings, workspaceId } from './settings.js'
 import { WorkspaceError } from './workspace.js'
 
 /**
@@ -11,8 +12,8 @@ export function createApplication(workspace) {
  * @type {import('express').Express} */
   const app = express()
   app.disable('x-powered-by')
-  app.use('/api', /**
-   * Reject cross-origin requests and every browser mutation method.
+  app.use(/**
+   * Protect both the installed frontend and the API from cross-origin requests and mutations.
    * @param {import('express').Request} req Incoming request.
    * @param {import('express').Response} res Outgoing response.
    * @param {import('express').NextFunction} next Continue a permitted request.
@@ -25,14 +26,14 @@ export function createApplication(workspace) {
       /** Parsed request target used to compare the browser Origin against the local service.
  * @type {URL} */
         const target = new URL(`http://${host}`)
-        if (!['localhost', '127.0.0.1', '[::1]'].includes(target.hostname))
+        if (target.host !== host || !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname))
           throw new Error('请求目标不是本机地址')
         /** Optional browser Origin header; a different origin is rejected before reading notes.
  * @type {string | undefined} */
         const origin = req.get('origin')
-        if (origin && new URL(origin).origin !== target.origin)
+        if (origin !== undefined && origin !== target.origin)
           throw new Error('请求来源与本机服务不同源')
-        if (req.get('sec-fetch-site') === 'cross-site')
+        if (!['same-origin', 'none'].includes(req.get('sec-fetch-site') ?? 'none'))
           throw new Error('拒绝跨站请求')
       }
       catch {
@@ -46,6 +47,17 @@ export function createApplication(workspace) {
         return
       }
       next()
+    })
+  app.get('/api/settings', /** Expose only validated general preferences, never the source file.
+   * @param {import('express').Request} _req Guarded same-origin request.
+   * @param {import('express').Response} res Readonly preferences response.
+   * @returns {Promise<void>} Supplies a stable local storage scope and current settings.
+   */ async (_req, res) => {
+      res.json({
+        code: 0,
+        data: { workspaceId: await workspaceId(workspace.root), ...await readSettings(workspace) },
+        message: '',
+      })
     })
   app.get('/api/workspace', /**
    * Return the current workspace using the standard response envelope.
