@@ -4,6 +4,7 @@ import { parseHTML } from 'linkedom'
 import { publicRecords } from './publication-records.js'
 import { publicGroups } from './publication-groups.js'
 import { termKey } from './taxonomy.js'
+import { scopeSeo } from './seo.js'
 import { relatedRecords, topicArchive } from './topics.js'
 
 /** @typedef {import('./publication-records.js').PublicRecord} PublicRecord */
@@ -100,6 +101,9 @@ export async function buildSite(site, selection, taxonomy, seo) {
   /** Every group and its count is scoped to this exact public build.
    * @type {ReturnType<typeof publicGroups>} */
   const groups = publicGroups(records, taxonomy)
+  /** Never derive permissions from just the visible subset of a dictionary.
+   * @type {Record<string,import('./seo.js').TopicSeo>} */
+  const { topics } = scopeSeo(seo, taxonomy)
   /** Invert only links actually rendered on public pages. No local backlink index is consulted.
    * @type {Map<string,PublicRecord[]>} */
   const incoming = new Map()
@@ -384,7 +388,7 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
      * @type {Group} */ const group of entries) {
       /** Renaming a topic does not change its canonical slug.
        * @type {import('./seo.js').TopicSeo|undefined} */
-      const topic = group.slug ? seo.topics[group.slug] : undefined
+      const topic = group.slug ? topics[`${kind}/${group.slug}`] : undefined
       links.push(`<li><a class="title" href="${relativeHref(section, group.href)}">${escape(group.name)}</a><span class="count">${group.records.length} 条</span></li>`)
       await listing(section, group.href, topic?.title ?? group.name, group.records,
         Boolean(topic?.index && topic.description.trim() && group.records.length > 1), topic?.description,

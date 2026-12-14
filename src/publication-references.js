@@ -47,9 +47,10 @@ function checkTokens(tokens, check) {
  * @param {Article[]} documents Authorized full sources.
  * @param {Bookmark[]} bookmarks Authorized bookmark summaries only.
  * @param {NoteRecord[]} records Local names used only for disambiguation.
+ * @param {import('./seo.js').Seo} seo Site and topic metadata destined for the same build.
  * @returns {Map<string,string>} Necessary assets mapped to the public source authorizing them.
  */
-export function checkPublicReferences(documents, bookmarks, records) {
+export function checkPublicReferences(documents, bookmarks, records, seo) {
   /** Only approved full sources can be a target of a path exposed in Markdown.
    * @type {Set<string>} */
   const selected = new Set()
@@ -145,16 +146,35 @@ export function checkPublicReferences(documents, bookmarks, records) {
       for (/** Even unused reference definitions and HTML attributes remain in the original file.
        * @type {RegExpExecArray} */ const match of text.matchAll(/(?:\]\(\s*|^\s*\[[^\]\n]+\]:\s*|\b(?:src|href)\s*=\s*["']?)(?:<([^>\n]+)>|([^\s)"'<>]+))/gim))
         check(match[1] || match[2])
-      if (/(?:^|[\s"'`(<=])(?:\.{0,2}[\\/])*(?:(?:drafts|config|\.lazynote)[\\/]|\.env\b|publish\.txt\b|links\.md\b)/im.test(text))
+      /** Normalize separators before recognizing paths; keep escaped spaces inside tokens.
+       * Comment delimiters are not part of a bare filename.
+       * @type {string} */
+      const raw = text.replace(/%(?:2e|2f|5c)/gi, decodeURIComponent).replaceAll('\\', '/').replaceAll('<!--', ' ')
+      if (/(?<![\w/])(?:\.{0,2}\/)*(?:(?:drafts|config|\.lazynote)\/|\.env\b|publish\.txt\b|links\.md\b)/i.test(raw))
         throw new Error('含私有工作区路径')
       for (/** Do not leave unapproved asset paths in comments or metadata.
-       * @type {RegExpExecArray} */ const [, target] of text.matchAll(/(?:^|[\s"'`(<=])(?:\.{0,2}\/)*(assets\/[^\s"'`<>?#)]+)/gim)) {
+       * @type {RegExpExecArray} */ const [, target] of raw.matchAll(/(?<![\w/])(?:\.{0,2}\/)*(assets\/[^\s"'`<>?#)]+)/gi)) {
         if (!needed.has(decodeURIComponent(target)))
           throw new Error('含未公开附件路径')
       }
-      for (/** A literal path in a comment or custom field can reveal a private file, too.
-       * @type {RegExpExecArray} */ const [, target] of text.matchAll(/(?:^|[\s"'`(<=])(?:\.{0,2}\/)*((?:notes|blogs|links)\/[^\n"'`<>]*?\.md)\b/gim)) {
-        if (!selected.has(decodeURIComponent(target)))
+      for (/** Explicit workspace paths and dot-relative references can include spaces.
+       * @type {RegExpExecArray} */ const [literal] of raw.matchAll(/(?<![\w/])(?:\/?(?:notes|blogs|links)\/|\.\.?\/)[^\r\n"'`<>()\[\]]*?\.md\b/gi)) {
+        /** Decode the matched filename, never the rest of the surrounding prose.
+         * @type {string} */
+        const target = decodeURIComponent(literal)
+        /** Resolve relative references from this document, not from the checkout root.
+         * @type {string} */
+        const resolved = target.startsWith('.') ? posix.join(posix.dirname(path), target) : posix.normalize(target.replace(/^\//, ''))
+        if (!selected.has(resolved))
+          throw new Error('含未公开路径')
+      }
+      for (/** Bare filenames may also be plain prose or old archive provenance. Reject a
+       * local sibling or subdirectory path when it actually identifies private material.
+       * @type {RegExpExecArray} */ const [target] of raw.matchAll(/(?<![\p{L}\p{M}\p{N}_./%-])[\p{L}\p{M}\p{N}_./%-]+\.md\b/giu)) {
+        /** Use the same live snapshot that disambiguates WikiLinks.
+         * @type {string} */
+        const resolved = posix.join(posix.dirname(path), decodeURIComponent(target))
+        if (candidates.has(resolved) && !selected.has(resolved))
           throw new Error('含未公开路径')
       }
     }
@@ -163,8 +183,15 @@ export function checkPublicReferences(documents, bookmarks, records) {
     }
   }
   for (/** Include the exact blog or note bytes, not just the displayed body.
-   * @type {Article} */ const document of documents)
+   * @type {Article} */ const document of documents) {
     inspect(document.path, document.original.toString('utf8'), document)
+    // YAML escapes can produce a private reference that is not literal in the original.
+    inspect(document.path, [document.title, document.description, document.category, ...document.tags].join('\n'))
+  }
+  inspect('config/seo.yml', `${seo.title}\n${seo.description}`)
+  for (/** The renderer may publish topic titles and descriptions, not just site-wide fields.
+   * @type {import('./seo.js').TopicSeo} */ const topic of Object.values(seo.topics))
+    inspect('config/seo.yml', `${topic.title ?? ''}\n${topic.description}`)
   for (/** Never inspect captured text or use it to authorize attachments.
    * @type {Bookmark} */ const item of bookmarks)
     inspect('publish.txt 收藏标题或标签', [item.title, ...item.tags].join('\n'))

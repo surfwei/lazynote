@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument } from 'yaml'
 import { checkedFile, previewPublication, publicationAllowlist } from './publication.js'
-import { publicationExclusions } from './publication-rules.js'
+import { validateTaxonomy } from './taxonomy.js'
+import { publicationExclusions, publicationMapping } from './publication-rules.js'
 import { parseSeo, validateSeo } from './seo.js'
 import { WorkspaceError } from './workspace.js'
 
@@ -13,7 +14,7 @@ import { WorkspaceError } from './workspace.js'
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 /** Only the form's fixed filenames can reach the filesystem.
  * @type {string[]} */
-const files = ['config/seo.yml', 'config/publish.yml', 'publish.txt', 'config/settings.yml']
+const files = ['config/seo.yml', 'config/publish.yml', 'publish.txt', 'config/settings.yml', 'config/taxonomy.yml']
 
 /** Match the publisher's regular-file checks even when the editor has replaced a path.
  * @param {Workspace} workspace Local workspace.
@@ -73,9 +74,12 @@ function exclusions(raw) {
  * @param {Awaited<ReturnType<typeof snapshot>>} state Private snapshot.
  * @returns {object} Current form.
  */
-function project({ revision, raw: [seo, rules, manifest] }) {
+function project({ revision, raw: [seo, rules, manifest, , dictionary] }) {
   try {
-    return { revision, seo: parseSeo(seo), exclude: exclusions(rules), manifest: manifest ?? '' }
+    /** The same snapshot determines both legacy ownership and the submitted revision.
+     * @type {import('./taxonomy.js').Taxonomy} */
+    const taxonomy = validateTaxonomy(dictionary === null ? {} : publicationMapping(dictionary))
+    return { revision, seo: parseSeo(seo, taxonomy), exclude: exclusions(rules), manifest: manifest ?? '' }
   }
   catch (error) {
     throw new WorkspaceError(error.message)
@@ -140,7 +144,7 @@ function prepare([seo, rules], body) {
  * @returns {Promise<object>} Fresh projection and revision.
  */
 async function save(workspace, body) {
-  return workspace.lock('write', /** Check all four files before starting any replacement.
+  return workspace.lock('write', /** Check all files before starting any replacement.
    * @returns {Promise<object>} Reloaded form.
    */ async () => {
     /** All displayed files must still match even if the user edited only one field.
@@ -164,7 +168,7 @@ async function save(workspace, body) {
       /** Catch concurrent edits to unchanged files while replacements were being made.
        * @type {Awaited<ReturnType<typeof snapshot>>} */
       const saved = await snapshot(workspace)
-      if (!isDeepStrictEqual(saved.raw, [...next, raw[3]]))
+      if (!isDeepStrictEqual(saved.raw, [...next, ...raw.slice(next.length)]))
         throw new WorkspaceError('保存时设置文件发生变化，请重新载入核对。', 409)
       return project(saved)
     }

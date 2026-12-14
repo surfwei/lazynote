@@ -191,10 +191,11 @@ export function publicationAllowlist(manifest) {
 
 /** Build a closed public set. Keep diagnostics and private lookup records out of renderer inputs.
  * @param {Workspace} workspace Private content workspace.
+ * @param {import('./seo.js').Seo} seo The same metadata checked here must be used to render pages.
  * @param {string[]} [warnings] Local notices for the operator, never published.
  * @returns {Promise<{articles:Article[],notes:Article[],bookmarks:Bookmark[],assets:Map<string,Asset>}>} Selected sources, public summaries and required asset bytes.
  */
-export async function selectPublication(workspace, warnings = []) {
+export async function selectPublication(workspace, seo, warnings = []) {
   warnings.push('新增笔记可能公开。请审查笔记和博客的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
   /** The missing file is different from an intentionally empty allowlist.
    * @type {string}
@@ -318,7 +319,7 @@ export async function selectPublication(workspace, warnings = []) {
   const notes = excluded ? await selectNotes(workspace, records, ids, warnings, excluded) : []
   /** Unique dependencies from visible sources, not comments or bookmark captures.
    * @type {Map<string,string>} */
-  const required = checkPublicReferences([...articles, ...notes], bookmarks, records)
+  const required = checkPublicReferences([...articles, ...notes], bookmarks, records, seo)
   /** Store the validated bytes so a replacement between preview and staging is not read through.
    * @type {Map<string,Asset>} */
   const assets = new Map()
@@ -562,9 +563,8 @@ export async function previewPublication(workspace, checkout) {
   const warnings = []
   /** Catch unsafe or ambiguous public addresses and malformed SEO before any export.
    * @type {Awaited<ReturnType<typeof selectPublication>>} */
-  const selection = await selectPublication(workspace, warnings)
+  const selection = await selectPublication(workspace, parseSeo(await workspace.read('config/seo.yml')), warnings)
   documentRoutes(selection)
-  parseSeo(await workspace.read('config/seo.yml'))
   return publicationDiff(selection, previous, warnings).report
 }
 
@@ -588,9 +588,12 @@ export async function publishSite(workspace, checkout) {
     /** Local exclusion reasons are not public data.
      * @type {string[]} */
     const warnings = []
+    /** Hold the verified metadata through staging, without rereading a changed file.
+     * @type {import('./seo.js').Seo} */
+    const seo = parseSeo(await workspace.read('config/seo.yml'))
     /** Content safe for the renderer.
      * @type {Awaited<ReturnType<typeof selectPublication>>} */
-    const selection = await selectPublication(workspace, warnings)
+    const selection = await selectPublication(workspace, seo, warnings)
     /** Match the review against the exact bytes going into staging.
      * @type {ReturnType<typeof publicationDiff>} */
     const { report, entries } = publicationDiff(selection, previous.entries, warnings)
@@ -625,7 +628,7 @@ export async function publishSite(workspace, checkout) {
         await mkdir(join(next, posix.dirname(path)), { recursive: true })
         await writeFile(join(next, path), original, { flag: 'wx' })
       }
-      await buildSite(join(next, 'site'), selection, await readTaxonomy(workspace), parseSeo(await workspace.read('config/seo.yml')))
+      await buildSite(join(next, 'site'), selection, await readTaxonomy(workspace), seo)
       await sealPublication(next, entries)
       await ensurePagesWorkflow(destination)
       await mkdir(backup)

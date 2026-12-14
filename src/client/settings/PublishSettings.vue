@@ -2,7 +2,7 @@
 import { nextTick, ref, shallowRef } from 'vue'
 import { settingApi } from '../api/modules/setting.api.js'
 
-/** @typedef {{slug:string,title:string,description:string,index:boolean}} Topic */
+/** @typedef {{kind:'categories'|'tags'|'',slug:string,title:string,description:string,index:boolean}} Topic */
 /** Editable form paired with its last successful read or save.
  * @type {import('vue').Ref<object|null>} */
 const form = ref(null)
@@ -47,10 +47,10 @@ function edit() {
  * @returns {Promise<void>} Wait for the new input to exist.
  */
 async function addTopic() {
-  topics.value.push({ slug: '', title: '', description: '', index: false })
+  topics.value.push({ kind: '', slug: '', title: '', description: '', index: false })
   edit()
   await nextTick()
-  document.getElementById(`slug-${topics.value.length - 1}`)?.focus()
+  document.getElementById(`categories-${topics.value.length - 1}`)?.focus()
 }
 
 /** Map editable rows to slug keys without overwriting duplicates.
@@ -65,10 +65,13 @@ function submission() {
    * @type {Record<string,object>} */
   const entries = Object.create(null)
   for (/** An individual topic override.
-   * @type {Topic} */ const { slug, title, description, index } of topics.value) {
-    if (Object.hasOwn(entries, slug))
-      throw new Error(`主题地址重复：${slug}。请合并或修改后再保存。`)
-    entries[slug] = title ? { title, description, index } : { description, index }
+   * @type {Topic} */ const { kind, slug, title, description, index } of topics.value) {
+    /** Category and tag addresses are independent even if their slugs coincide.
+     * @type {string} */
+    const address = `${kind}/${slug}`
+    if (Object.hasOwn(entries, address))
+      throw new Error(`主题地址重复：${address}。请合并或修改后再保存。`)
+    entries[address] = title ? { title, description, index } : { description, index }
   }
   /** Blank lines are not patterns. Keep surrounding spaces for the server to validate.
    * @type {string[]} */
@@ -94,9 +97,14 @@ async function run(action) {
     patterns.value = form.value.exclude?.join('\n') ?? ''
     replaceInvalid.value = false
     topics.value = Object.entries(form.value.seo.topics).map(/** Load persisted topics for editing.
-     * @param {[string,object]} pair Slug and SEO fields.
-     * @returns {Topic} Editable row.
-     */ ([slug, entry]) => ({ slug, title: '', ...entry }))
+     * @param {[string,object]} pair Address and SEO fields.
+     * @returns {Topic} Editable row, requiring a new grant for ambiguous old addresses.
+     */ ([address, entry]) => {
+      /** An unresolved legacy address has no namespace.
+       * @type {number} */
+      const slash = address.indexOf('/')
+      return { title: '', ...entry, kind: slash < 0 ? '' : address.slice(0, slash), slug: address.slice(slash + 1), index: slash >= 0 && entry.index }
+    })
     dirty.value = false
     saved.value = action === 'save'
   }
@@ -147,9 +155,14 @@ run('load')
     </fieldset>
     <fieldset :disabled="!!busy">
       <legend>主题页</legend>
-      <p id="topic-help">使用词典中的稳定地址（slug），不要填别名。主题索引还需站点许可，不会改变内容的公开范围。</p>
+      <p id="topic-help">使用词典中的稳定地址（slug），不要填别名。主分类与主题标签分别授权。旧地址无法唯一匹配时不生效，请选择类型并重新确认索引许可。主题索引还需站点许可，不会改变内容的公开范围。</p>
       <fieldset v-for="(topic, i) in topics" :key="i" class="topic">
         <legend>主题 {{ i + 1 }}</legend>
+        <fieldset>
+          <legend>主题类型（必选）</legend>
+          <label class="check" :for="`categories-${i}`"><input :id="`categories-${i}`" v-model="topic.kind" type="radio" :name="`kind-${i}`" value="categories" required aria-describedby="topic-help">主分类</label>
+          <label class="check" :for="`tags-${i}`"><input :id="`tags-${i}`" v-model="topic.kind" type="radio" :name="`kind-${i}`" value="tags" required aria-describedby="topic-help">主题标签</label>
+        </fieldset>
         <label :for="`slug-${i}`">主题地址（必填）</label>
         <input :id="`slug-${i}`" v-model.trim="topic.slug" :name="`slug-${i}`" aria-describedby="topic-help" required spellcheck="false" autocapitalize="none" autocorrect="off">
         <label :for="`title-${i}`">主题标题（选填）</label>

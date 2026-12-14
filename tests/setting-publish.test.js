@@ -93,7 +93,7 @@ test('保存域名、主题索引和两类许可，预览只列获准内容，�
   /** Absolute base including a deployment subpath.
    * @type {object} */
   const seo = { title: '站点', description: '读书笔记', url: 'https://example.org/blog/', index: true,
-    topics: { reading: { title: '阅读', description: '每月书单', index: false } } }
+    topics: { 'tags/reading': { title: '阅读', description: '每月书单', index: false } } }
   /** Full form save, not a generic file editor.
    * @type {object} */
   const form = { ...await load(), seo, exclude: ['skip*.md'], manifest: '# selected\nblogs/2026/06/post.md\n' }
@@ -108,6 +108,34 @@ test('保存域名、主题索引和两类许可，预览只列获准内容，�
   expect(await (await request('POST', { revision: saved.revision }, '/preview')).json()).toMatchObject({
     data: { selected: ['blogs/2026/06/post.md', 'notes/yes.md'], notes: 1, articles: 1 },
   })
+})
+
+test('旧主题许可仅在词典中唯一时补齐类型；重名必须指定分类或标签才能保存', /** Follow a real legacy file through review, rejection, and repair.
+ * @returns {Promise<void>} Both overrides survive reloading and stale dictionary snapshots cannot save.
+ */ async () => {
+  /** Isolated settings client and the files an editor can change.
+   * @type {Awaited<ReturnType<typeof start>>} */
+  const { workspace, request, load } = await start()
+  await workspace.atomic('config/taxonomy.yml', 'tags: [{name: 语言, slug: shared}]\n')
+  await workspace.atomic('config/seo.yml', 'topics:\n  shared: {description: 语言手册, index: true}\n')
+  /** Unambiguous old keys can be reviewed and saved without reentering fields.
+   * @type {object} */
+  const old = await load()
+  expect(old.seo.topics).toEqual({ 'tags/shared': { description: '语言手册', index: true } })
+  await workspace.atomic('config/taxonomy.yml', 'tags: [{name: 语言, slug: shared}]\ncategories: [{name: 开发, slug: shared}]\n')
+  expect((await request('PUT', old)).status).toBe(409)
+  /** A fresh form preserves the ambiguous original for an explicit choice.
+   * @type {object} */
+  const form = await load()
+  expect(form.seo.topics.shared.description).toBe('语言手册')
+  expect((await request('PUT', form)).status).toBe(400)
+  expect(await load()).toEqual(form)
+  form.seo.topics = {
+    'categories/shared': { description: '开发分类', index: false },
+    'tags/shared': { description: '语言手册', index: true },
+  }
+  expect((await request('PUT', form)).status).toBe(200)
+  expect((await load()).seo.topics).toEqual(form.seo.topics)
 })
 
 test('损坏规则不等于空列表；无效或越权的输入不会改动任何文件', /** Invalid settings cannot broaden publication.
@@ -133,7 +161,9 @@ test('损坏规则不等于空列表；无效或越权的输入不会改动任�
     { exclude: ['../escape'] }, { manifest: 'drafts/post.md' }, { manifest: 'blogs/2026/06/a.md\nblogs/2026/06/a.md' },
     { seo: { url: 'https://user:password@example.org/' } }, { seo: { index: 'false' } },
     { seo: { topics: { '../outside': { description: 'x', index: true } } } },
-    { seo: { topics: { reading: { description: 'x', index: 'no' } } } },
+    { seo: { topics: { 'archive/reading': { description: 'x', index: true } } } },
+    { seo: { topics: { 'tags/extra/reading': { description: 'x', index: true } } } },
+    { seo: { topics: { 'tags/reading': { description: 'x', index: 'no' } } } },
     { seo: { url: 'https://example.org/%zz' } }, { path: '.env' },
   ]) {
     expect((await request('PUT', { ...form, seo: { ...form.seo, title: 'Not saved' }, ...change })).status).toBe(400)

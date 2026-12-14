@@ -81,6 +81,29 @@ test('only eligible notes leave the workspace; malformed privacy metadata and dr
   expect(await contents(root)).toBe(before)
 })
 
+test('an empty exclusion list never publishes a nested workspace or its attachments', /** A child has its own publication permissions.
+ * @returns {Promise<void>} The outer checkout contains only the parent note, even without a prior sync.
+ */ async () => {
+  /** Real nested workspace markers, not a directory naming convention.
+   * @type {Workspace} */
+  const child = new Workspace(join(root, 'notes/other'))
+  await child.initialize()
+  await child.atomic('drafts/unfinished.md', 'NESTED_SENTINEL')
+  await child.atomic('notes/local.md', 'NESTED_SENTINEL')
+  await writeFile(join(root, 'notes/parent.md'), 'Parent only')
+  expect((await previewPublication(new Workspace(root))).selected).toEqual(['notes/parent.md'])
+  await publish()
+  expect(await contents(checkout)).not.toMatch(/NESTED_SENTINEL|unfinished\.md|local\.md/)
+  /** Even an explicit image link cannot borrow a child workspace's assets.
+   * @type {Workspace} */
+  const media = new Workspace(join(root, 'assets/other'))
+  await media.initialize()
+  await writeFile(join(media.root, 'assets/private.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+  await writeFile(join(root, 'notes/parent.md'), '![](../assets/other/assets/private.png)')
+  await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('notes/parent.md') })
+  expect(await readFile(join(checkout, 'notes/parent.md'), 'utf8')).toBe('Parent only')
+})
+
 /** Create distinct archived originals with stable, non-personal identities.
  * @param {number} index Fixture identity.
  * @param {string} fields Additional archive metadata.
@@ -175,6 +198,60 @@ test('unsafe references in original bytes stop preview and export without replac
   }
   await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('notes/guide.md') })
   expect(await contents(checkout)).toBe(before)
+})
+
+test('raw paths in comments and metadata cannot disclose private documents or attachments', /** Check literal paths even outside Markdown syntax.
+ * @returns {Promise<void>} Block both preview and export, without printing the private path.
+ */ async () => {
+  await mkdir(join(root, 'notes/book'))
+  await writeFile(join(root, 'notes/private.md'), '---\nprivate: true\n---\nHidden')
+  await writeFile(join(root, 'notes/book/secret.md'), '---\nprivate: true\n---\nHidden sibling')
+  await writeFile(join(root, 'notes/book/public.md'), 'Safe')
+  await writeFile(join(root, 'notes/book/guide.md'), '<!--参考：./public.md-->')
+  await publish()
+  /** Keep the last safe export intact for every kind of rejected source.
+   * @type {string} */
+  const before = await contents(checkout)
+  for (/** Raw fields, comments and punctuation are part of exported source.
+   * @type {string} */ const source of [
+    '<!--来源：notes/private.md-->',
+    '<!-- 参见 ./secret.md -->',
+    '---\nsource: “../private.md”\n---\nGuide',
+    '---\ndescription: 参见：secret.md\n---\nGuide',
+    '<!--来源：drafts/private.md-->',
+    '<!--附件：assets/secret.png-->',
+    '<!--来源：./%73ecret.md-->',
+  ]) {
+    await writeFile(join(root, 'notes/book/guide.md'), source)
+    await expect(publish('--preview')).rejects.toMatchObject({ stderr: expect.stringContaining('notes/book/guide.md') })
+  }
+  await expect(publish()).rejects.toMatchObject({ stderr: expect.not.stringMatching(/private\.md|secret\.md/) })
+  expect(await contents(checkout)).toBe(before)
+})
+
+test('publication checks interpreted presentation fields and compact comments but allows public URLs and encoded assets', /** Quoted YAML escapes must not bypass the source check.
+ * @returns {Promise<void>} Only real public destinations and necessary assets survive.
+ */ async () => {
+  /** A private sibling and a public image with a space in its name.
+   * @type {Workspace} */
+  const workspace = new Workspace(root)
+  await workspace.atomic('notes/secret.md', '---\nprivate: true\n---\nHidden')
+  await writeFile(join(root, 'assets/site icon.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
+  await workspace.atomic('notes/guide.md', '[Docs](https://example.org/config/docs) ![icon](../assets/site%20icon.png)')
+  await publish()
+  for (/** Compact syntax and interpreted fields leak the same private address.
+   * @type {string} */ const source of [
+    '<!--secret.md-->',
+    '---\ndescription: "详情：./secret.\\u006dd"\n---\nGuide',
+  ]) {
+    await workspace.atomic('notes/guide.md', source)
+    await expect(previewPublication(workspace)).rejects.toThrow('notes/guide.md')
+  }
+  await workspace.atomic('notes/guide.md', 'Guide')
+  await workspace.atomic('config/seo.yml', 'description: 来源：notes/secret.md\n')
+  await expect(previewPublication(workspace)).rejects.toThrow('config/seo.yml')
+  await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('config/seo.yml') })
+  expect(await contents(checkout)).not.toContain('secret.md')
 })
 
 test('public links and raster attachments are closed over the selected notes; excluded assets and private homonyms block publication', /** Review file and wiki targets, covers and changed image bytes together.
