@@ -82,6 +82,9 @@ export function publicationDiff(selection, previous) {
   for (/** No source filename, archive date or captured text.
    * @type {import('./publication.js').Bookmark} */ const item of selection.bookmarks)
     entries[item.url] = digest(JSON.stringify([item.title, item.tags, item.url]))
+  for (/** The original authored reference already appears in the approved source bytes.
+   * @type {[string,import('./publication.js').Asset]} */ const [source, asset] of selection.assets)
+    entries[source] = asset.path
   /** Stable order across readdir implementations.
    * @type {string[]} */
   const selected = Object.keys(entries).sort()

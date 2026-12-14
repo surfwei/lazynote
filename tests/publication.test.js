@@ -148,3 +148,61 @@ test('preview diffs full sources without writing; missing and damaged rules retr
   expect(await contents(checkout)).not.toContain('Version')
   expect(await readFile(join(checkout, 'CNAME'), 'utf8')).toBe('public.example')
 })
+
+test('unsafe references in original bytes stop preview and export without replacing the previous checkout', /** Rendered HTML alone cannot protect comments, links and raw Markdown.
+ * @returns {Promise<void>} The conflict names the public source and no private target is copied.
+ */ async () => {
+  await writeFile(join(root, 'notes/guide.md'), '# Previously safe')
+  await writeFile(join(root, 'notes/secret.md'), '---\nprivate: true\ntitle: FORBIDDEN\n---\nPrivate body')
+  await publish()
+  /** Existing public content must survive an unsafe replacement.
+   * @type {string} */
+  const before = await contents(checkout)
+  for (/** Both Markdown syntax and raw source references are public in the checkout.
+   * @type {string} */ const source of [
+    '[[FORBIDDEN|innocent label]]',
+    '[link](%73ecret.md#top)',
+    '<!-- [[secret]] -->',
+    '---\ndescription: \"[go](secret.md)\"\n---\n# Head',
+    '---\nsource: drafts/private.md\n---\n# Head',
+    '[ref]: secret.md',
+    '<a href=\"secret.md\">also in raw HTML</a>',
+    '![image](../drafts/FORBIDDEN.png)',
+  ]) {
+    await writeFile(join(root, 'notes/guide.md'), source)
+    await expect(publish('--preview')).rejects.toMatchObject({ stderr: expect.stringContaining('notes/guide.md') })
+  }
+  await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('notes/guide.md') })
+  expect(await contents(checkout)).toBe(before)
+})
+
+test('public links and raster attachments are closed over the selected notes; excluded assets and private homonyms block publication', /** Review file and wiki targets, covers and changed image bytes together.
+ * @returns {Promise<void>} Only a currently required approved image survives a replacement.
+ */ async () => {
+  /** A checked PNG signature with readable fixture payload.
+   * @type {Buffer} */
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+  await writeFile(join(root, 'assets/image.png'), Buffer.concat([png, Buffer.from('IMAGE_ONE')]))
+  await writeFile(join(root, 'assets/cover.png'), Buffer.concat([png, Buffer.from('COVER')]))
+  await writeFile(join(root, 'assets/secret.png'), Buffer.concat([png, Buffer.from('FORBIDDEN')]))
+  await writeFile(join(root, 'notes/target.md'), 'Useful')
+  await writeFile(join(root, 'notes/guide.md'), '---\ncover: ../assets/cover.png\n---\n[[target|here]] [go](target.md)\n\n![here](../assets/image.png)')
+  await publish()
+  /** Both a cover and an actually used image have to be included.
+   * @type {string} */
+  const first = await contents(checkout)
+  expect(first).toContain('IMAGE_ONE')
+  expect(first).toContain('COVER')
+  expect(first).not.toContain('FORBIDDEN')
+  await writeFile(join(root, 'assets/image.png'), Buffer.concat([png, Buffer.from('IMAGE_TWO')]))
+  expect((await publish('--preview')).stdout).toMatch(/变更.*assets\/image.png/)
+  await writeFile(join(root, 'config/publish.yml'), 'exclude: [assets/image.png]')
+  await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('notes/guide.md') })
+  await writeFile(join(root, 'config/publish.yml'), 'exclude: []')
+  await mkdir(join(root, 'notes/vault'))
+  await writeFile(join(root, 'notes/vault/target.md'), '---\nprivate: true\n---\nFORBIDDEN')
+  await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('notes/guide.md') })
+  await writeFile(join(root, 'notes/guide.md'), '[unambiguous](target.md)')
+  await publish()
+  expect(await contents(checkout)).not.toMatch(/IMAGE_ONE|IMAGE_TWO|FORBIDDEN|COVER/)
+})

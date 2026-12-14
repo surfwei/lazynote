@@ -7,10 +7,12 @@ import { renderPublicContent } from './publication-html.js'
 import { ensurePagesWorkflow } from './publication-pages.js'
 import { exclusionMatcher, publicationExclusions, publicationMapping } from './publication-rules.js'
 import { previousEntries, publicationDiff, sealPublication } from './publication-output.js'
+import { checkPublicReferences, localReference } from './publication-references.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
 /** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer,category?:string,slug?:string,description?:string,cover?:string}} Article */
 /** @typedef {{id:string,title:string,tags:string[],url:string,path:string}} Bookmark */
+/** @typedef {{path:string,bytes:Buffer}} Asset */
 
 /** Only archived article and bookmark paths are selectable, never arbitrary workspace files.
  * @type {RegExp}
@@ -100,28 +102,38 @@ function publicSource(text) {
   return { meta, body: raw.slice(header[0].length) }
 }
 
+/** Project only authored presentation fields, never arbitrary YAML objects.
+ * @param {Record<string,unknown>} meta Privacy-checked header.
+ * @returns {Partial<Article>} Explicitly supported optional public fields.
+ */
+function publicMetadata(meta) {
+  /** Preserve text only; avoid exposing private objects to derived products.
+   * @type {Partial<Article>} */
+  const result = {}
+  for (/** SEO, navigation and visual fields consumed by static pages.
+   * @type {string} */ const field of ['category', 'slug', 'description', 'cover']) {
+    if (typeof meta[field] === 'string' && meta[field].trim())
+      result[field] = meta[field].trim()
+  }
+  if (result.cover?.startsWith('assets/'))
+    result.cover = `/${result.cover}`
+  return result
+}
+
 /** Select fresh notes only, never relying on a cached permission, tag or rendered body.
  * @param {Workspace} workspace Private workspace.
+ * @param {import('./shared.js').NoteRecord[]} records Local identity candidates.
  * @param {Set<string>} ids Previously selected identities.
  * @param {string[]} warnings Locally visible exclusion reasons.
+ * @param {(path:string)=>boolean} excluded Validated exclusion policy.
  * @returns {Promise<Article[]>} Complete originals with safe, current projections.
  */
-async function selectNotes(workspace, ids, warnings) {
-  /** A missing or damaged configuration vetoes every note, not unrelated archives.
-   * @type {(path:string)=>boolean} */
-  let excluded
-  try {
-    excluded = exclusionMatcher(publicationExclusions(await readFile(await checkedFile(workspace, 'config/publish.yml'), 'utf8')))
-  }
-  catch {
-    warnings.push('config/publish.yml 缺失或无效，所有笔记均不公开；请检查 exclude 列表。')
-    return []
-  }
+async function selectNotes(workspace, records, ids, warnings, excluded) {
   /** Only selected note records escape this scope.
    * @type {Article[]} */
   const notes = []
   for (/** Use the reader's identity reconciliation without changing the private index.
-   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.snapshot()).records) {
+   * @type {import('./shared.js').NoteRecord} */ const record of records) {
     /** Only ordinary, visible Markdown in notes/ can qualify.
      * @type {string} */
     const path = record.source
@@ -142,14 +154,14 @@ async function selectNotes(workspace, ids, warnings) {
     if (!uuid.test(record.id) || ids.has(record.id))
       throw new Error(`${path} 标识无效或重复`)
     ids.add(record.id)
-    notes.push({ id: record.id, title: record.title, tags: record.tags, date: record.date, path, original, body: source.body })
+    notes.push({ id: record.id, title: record.title, tags: record.tags, date: record.date, path, original, body: source.body, ...publicMetadata(source.meta) })
   }
   return notes
 }
 
 /** Read only the explicitly approved entries, not the private workspace index.
  * @param {Workspace} workspace Private content workspace.
- * @returns {Promise<{articles:Article[],notes:Article[],bookmarks:Bookmark[],warnings:string[]}>} Reviewable publishable projections.
+ * @returns {Promise<{articles:Article[],notes:Article[],bookmarks:Bookmark[],assets:Map<string,Asset>,warnings:string[]}>} Selected sources and required asset bytes; warnings stay local.
  */
 export async function selectPublication(workspace) {
   /** The missing file is different from an intentionally empty allowlist.
@@ -261,6 +273,7 @@ export async function selectPublication(workspace) {
           path,
           original,
           body: authored.body,
+          ...publicMetadata(meta),
         })
       }
     }
@@ -273,32 +286,48 @@ export async function selectPublication(workspace) {
    * @param {Article} b Second article.
    * @returns {number} Date order.
    */ (a, b) => b.date.localeCompare(a.date))
-  /** Unexcluded originals outside the archive allowlist.
-   * @type {Article[]} */
-  const notes = await selectNotes(workspace, ids, warnings)
-  return { articles, notes, bookmarks, warnings }
-}
-
-/** Resolve an archive-authored Markdown reference without turning URL paths into filesystem redirects.
- * @param {string} path Current archived article path.
- * @param {string} href Relative Markdown destination.
- * @returns {{path:string,hash:string}|null} Workspace-relative reference and original fragment.
- */
-function localReference(path, href) {
-  if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(href))
-    return null
+  /** Local names are used only for permission checks, not passed to downstream generators.
+   * @type {import('./shared.js').WorkspaceSnapshot} */
+  const { records } = await workspace.snapshot()
+  /** Missing or invalid rules must not silently turn into an empty exclusion list.
+   * @type {((path:string)=>boolean)|undefined} */
+  let excluded
   try {
-    /** Decoded path only, with optional site query/fragment stripped for local lookups.
-     * @type {string}
-     */
-    const target = decodeURIComponent(href.split(/[?#]/, 1)[0])
-    if (!target || /^[\\/]{2}/.test(target) || /[\\\u0000-\u001f]/.test(target))
-      return null
-    return { path: posix.normalize(target.startsWith('/') ? target.slice(1) : posix.join(posix.dirname(path), target)), hash: href.includes('#') ? href.slice(href.indexOf('#')) : '' }
+    excluded = exclusionMatcher(publicationExclusions(await readFile(await checkedFile(workspace, 'config/publish.yml'), 'utf8')))
   }
   catch {
-    return null
+    warnings.push('config/publish.yml 缺失或无效，所有笔记均不公开；请检查 exclude 列表。')
   }
+  /** Unexcluded originals outside the archive allowlist.
+   * @type {Article[]} */
+  const notes = excluded ? await selectNotes(workspace, records, ids, warnings, excluded) : []
+  /** Unique dependencies from visible sources, not comments or bookmark captures.
+   * @type {Map<string,string>} */
+  const required = checkPublicReferences([...articles, ...notes], bookmarks, records)
+  /** Store the validated bytes so a replacement between preview and staging is not read through.
+   * @type {Map<string,Asset>} */
+  const assets = new Map()
+  for (/** A public source that would disclose this dependency if copied unchanged.
+   * @type {[string,string]} */ const [source, owner] of required) {
+    if (!excluded || excluded(source) || source.includes('/.') || !/\.(?:png|jpe?g|gif|webp|avif)$/i.test(source))
+      throw new Error(`${owner} 引用了排除或不支持的附件，请检查 config/publish.yml 和图片路径`)
+    /** Only ordinary files under the guarded asset root are admissible.
+     * @type {Buffer} */
+    let bytes
+    try {
+      bytes = await readFile(await checkedFile(workspace, source))
+    }
+    catch {
+      throw new Error(`${owner} 引用了缺失或不安全的附件，请检查图片路径`)
+    }
+    /** Do not rely on an author-provided filename for the public content type.
+     * @type {string|null} */
+    const ext = rasterExtension(bytes)
+    if (!ext)
+      throw new Error(`${owner} 引用的图片不是受支持的栅格格式`)
+    assets.set(source, { path: `assets/${createHash('sha256').update(bytes).digest('hex')}.${ext}`, bytes })
+  }
+  return { articles, notes, bookmarks, assets, warnings }
 }
 
 /** Accept browser-rendered raster formats only; extensions do not establish file type.
@@ -590,10 +619,11 @@ export async function publishSite(workspace, checkout) {
        * @param {Article} article Selected article.
        * @returns {[string,string]} Source and public ID.
        */ article => [article.path, article.id]))
-      /** Avoid reading the same attachment twice when it is referenced by several articles.
-       * @type {Map<string,string>}
-       */
-      const images = new Map()
+      if (selection.assets.size)
+        await mkdir(join(next, 'assets'))
+      for (/** Write the reviewed bytes under the public content-addressed path.
+       * @type {Asset} */ const asset of selection.assets.values())
+        await writeFile(join(next, asset.path), asset.bytes)
       for (/** One complete article.
        * @type {Article}
        */ const article of articles) {
@@ -606,7 +636,7 @@ export async function publishSite(workspace, checkout) {
            * @returns {string|null} Rewritten navigation target.
            */
           link(href) {
-            if (href.startsWith('#'))
+            if (!href || href.startsWith('#') || /^mailto:/i.test(href))
               return null
             if (/^https?:\/\//i.test(href)) {
               try { return publicResourceLink(href) }
@@ -619,8 +649,8 @@ export async function publishSite(workspace, checkout) {
             /** Stable article URL relative to this page.
              * @type {string|undefined}
              */
-            const id = ref && selected.get(ref.path)
-            return id ? `#/record/${id}` : null
+            const id = selected.get(ref)
+            return id ? `#/record/${id}` : selection.assets.get(ref)?.path ?? null
           },
           /** Include only referenced local raster assets; do not fetch remote images.
            * @param {string} href Markdown image destination.
@@ -630,29 +660,8 @@ export async function publishSite(workspace, checkout) {
             /** Local reference after path normalization.
              * @type {ReturnType<typeof localReference>}
              */
-            const ref = localReference(article.path, href)
-            if (!ref?.path.startsWith('assets/') || !/\.(?:png|jpe?g|gif|webp|avif)$/i.test(ref.path))
-              return null
-            if (images.has(ref.path))
-              return images.get(ref.path)
-            /** Original, explicitly referenced image bytes.
-             * @type {Buffer}
-             */
-            const bytes = await readFile(await checkedFile(workspace, ref.path))
-            /** Canonical file type based on bytes, not just the extension.
-             * @type {string|null}
-             */
-            const ext = rasterExtension(bytes)
-            if (!ext)
-              throw new Error('文章引用的图片不是受支持的栅格格式')
-            /** Content-addressed asset path, without private source names.
-             * @type {string}
-             */
-            const file = `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
-            await mkdir(join(next, 'assets'), { recursive: true })
-            await writeFile(join(next, 'assets', file), bytes)
-            images.set(ref.path, `assets/${file}`)
-            return images.get(ref.path)
+            const ref = !href || /^(?:https?:\/\/|#|mailto:)/i.test(href) ? null : localReference(article.path, href)
+            return selection.assets.get(ref)?.path ?? null
           },
         })
         add(article.path, { kind: 'article', id: article.id, title: article.title, date: article.date, tags: article.tags, publishedHtml })
