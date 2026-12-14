@@ -1,4 +1,5 @@
 import { stringify } from 'yaml'
+import { defaultSettings } from './settings.js'
 
 /** Content-root guide; examples remain documentation rather than live intake.
  * @type {string}
@@ -118,17 +119,7 @@ export function workspaceTemplates(timeZone, template = false) {
     'publish.txt': '',
     'README.md': workspaceReadme,
     '.env': workspaceEnv,
-    'config/settings.yml': stringify({
-      webPort: 4310,
-      settingPort: 4320,
-      timeZone,
-      language: 'zh-CN',
-      home: 'home',
-      theme: 'system',
-      fontSize: 18,
-      lineWidth: 760,
-      density: 'comfortable',
-    }),
+    'config/settings.yml': stringify(defaultSettings(timeZone)),
     'config/taxonomy.yml': stringify({ categories, tags: [], disabled: [], threshold: 3 }),
     'config/models.yml': 'models: []\n',
     'config/seo.yml': '{}\n',

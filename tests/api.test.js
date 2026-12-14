@@ -115,6 +115,41 @@ test('同源网页也不能新建、编辑或删除内容，归档保持不变',
     )
   })
 
+test('网页只读当前工作区的阅读设置，不泄露其他配置或路径', /** Read settings as a local reader, not as an administrator.
+ * @returns {Promise<void>} Checks the live projection and its access policy.
+ */
+  async () => {
+    await withApplication(/** Change the file in an editor while web is running.
+     * @param {string} address Loopback origin.
+     * @param {string} root Isolated content directory.
+     * @returns {Promise<void>} Checks settings refresh, scope and source preservation.
+     */ async (address, root) => {
+        /** Public preferences endpoint, guarded just like article reads.
+         * @type {string} */
+        const url = `${address}/api/settings`
+        /** Workspace identity must not depend on preference revisions.
+         * @type {{data:{workspaceId:string}}} */
+        const initial = await (await fetch(url)).json()
+        expect(initial.data.workspaceId).toMatch(/^[a-f0-9]{64}$/)
+        /** Unknown YAML fields can contain credentials and are never public settings.
+         * @type {string} */
+        const raw = 'theme: dark\nwebPort: 5891\nhome: notes\nsecret: private-value\n'
+        await writeFile(join(root, 'config/settings.yml'), raw)
+        /** Read back the complete response to check for unexpected disclosures.
+         * @type {string} */
+        const body = await (await fetch(url)).text()
+        expect(body).not.toContain('private-value')
+        expect(body).not.toContain(root)
+        expect(JSON.parse(body)).toMatchObject({
+          code: 0, message: '',
+          data: { workspaceId: initial.data.workspaceId, theme: 'dark', webPort: 5891, settingPort: 4320, home: 'notes' },
+        })
+        expect((await fetch(url, { headers: { Origin: 'https://untrusted.example' } })).status).toBe(403)
+        expect((await fetch(url, { method: 'PUT', headers: { Origin: address } })).status).toBe(405)
+        expect(await readFile(join(root, 'config/settings.yml'), 'utf8')).toBe(raw)
+      })
+  })
+
 test('其他网站不能读取本机笔记', /** Verify an unrelated web origin cannot read local workspace records.
  * @returns {Promise<void>} Resolves after asserting the cross-origin 403 envelope.
  */

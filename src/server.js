@@ -1,19 +1,18 @@
-import { once } from 'node:events'
 import { access, readFile } from 'node:fs/promises'
-import { createServer as createHttpServer } from 'node:http'
 import { extname, join, relative, resolve, sep } from 'node:path'
-import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { createApplication } from './api.js'
 import { workspaceRoot } from './config.js'
+import { startLocalService } from './local-service.js'
 import { Workspace } from './workspace.js'
 
 /** Serve the installed production frontend and readonly API on loopback.
+ * @param {string[]} args Explicit web options.
  * @returns {Promise<void>} Resolves after the loopback server is listening and shutdown handlers are installed.
  * @throws {Error} Rejects missing built assets, workspace failures, or listener startup failures.
  */
-export async function start() {
+export async function start(args) {
   /** Bun flattens the compiled entry into its virtual root; npm retains the src directory.
    * @type {boolean} */
   const compiled = import.meta.url.startsWith('file:///$bunfs/')
@@ -29,6 +28,19 @@ export async function start() {
   /** Content workspace exposed only through readonly browser routes.
  * @type {import('./workspace.js').Workspace} */
   const workspace = new Workspace(workspaceRoot())
+  await startLocalService(workspace, 'web', args, /** Assemble the readonly frontend only for a new listener.
+   * @returns {import('express').Express} Application with no management routes.
+   */ () => webApplication(workspace, frontendRoot, compiled))
+  console.log('按需另开终端执行：lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
+}
+
+/** Restrict static responses to the installed or embedded frontend.
+ * @param {import('./workspace.js').Workspace} workspace Selected workspace.
+ * @param {string} frontendRoot Installation-owned built assets.
+ * @param {boolean} compiled Whether the installation is an embedded Bun executable.
+ * @returns {import('express').Express} Protected reader application.
+ */
+function webApplication(workspace, frontendRoot, compiled) {
   /** Same-origin readonly API application receiving frontend middleware after its protected routes.
  * @type {import('express').Express} */
   const app = createApplication(workspace)
@@ -104,27 +116,5 @@ export async function start() {
       redirect: false,
     }))
   }
-  /** HTTP listener owns no development watchers or runtime build services.
-   * @type {import('node:http').Server} */
-  const server = createHttpServer(app)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  /** Actual loopback address allocated atomically by the operating system.
-   * @type {import('node:net').AddressInfo} */
-  const address = /** @type {import('node:net').AddressInfo} */ (server.address())
-  console.log(`懒记已启动：http://127.0.0.1:${address.port}`)
-  console.log(`内容目录：${workspace.root}`)
-  console.log('按需另开终端执行：lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
-  /** Close the listener and active loopback connections without leaving background resources.
-   * @type {() => void}
-   */
-  const stop /** Release the loopback port and terminate active HTTP connections.
-   * @returns {void} Initiates graceful listener shutdown.
-   */
-    = () => {
-      server.close()
-      server.closeAllConnections()
-    }
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
+  return app
 }
