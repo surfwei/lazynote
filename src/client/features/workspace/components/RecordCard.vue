@@ -1,6 +1,25 @@
+<script>
+/** Measure natural card heights once per resize batch. The grid uses 4px tracks;
+ * padding on the wrapper includes the current density's gutter in the span.
+ * @param {ResizeObserverEntry[]} entries Resized card wrappers.
+ * @returns {void}
+ */
+function sizeCards(entries) {
+  for (/** Natural size independent of the allocated grid tracks.
+    * @type {ResizeObserverEntry} */ const entry of entries) {
+    entry.target.style.gridRowEnd = `span ${Math.ceil(entry.borderBoxSize[0].blockSize / 4)}`
+  }
+}
+/** A single observer serves all mounted cards, including topic sections.
+ * @type {ResizeObserver} */
+const cardSizes = new ResizeObserver(sizeCards)
+</script>
+
 <script setup>
 import { inject } from 'vue'
-import { kinds, recordMetadata, resourceTypes, titleOf } from '../../../presentation.js'
+import { kinds, recordMetadata, resourceTypes } from '../../../presentation.js'
+import { titleOf } from '../../../titles.js'
+import SearchMatch from './SearchMatch.vue'
 import { useWorkspace } from '../../../stores/workspace.js'
 import RecordTags from './RecordTags.vue'
 /** Immutable source record; object props are fully described by the shared contract.
@@ -16,9 +35,28 @@ const store = useWorkspace()
 /** Capture the enclosing list or topic's full results without changing native link behavior.
  * @type {(()=>void)|null} */
 const startReading = inject('startReading', null)
+/** Observe only while this card is visible in a list.
+ * @type {import('vue').ObjectDirective<HTMLElement>} */
+const vCardSize = {
+  /** Track title wraps, font changes and tag rows.
+   * @param {HTMLElement} element Grid item.
+   * @returns {void}
+   */
+  mounted(element) {
+    cardSizes.observe(element, { box: 'border-box' })
+  },
+  /** Release paged-out records.
+   * @param {HTMLElement} element Grid item.
+   * @returns {void}
+   */
+  unmounted(element) {
+    cardSizes.unobserve(element)
+  },
+}
 </script>
 
 <template>
+  <div v-card-size class="card-slot">
   <article class="record-card">
     <div class="record-topline">
       <span class="record-kind"><i
@@ -32,21 +70,16 @@ const startReading = inject('startReading', null)
         <span class="record-title">{{ titleOf(record) }}</span><span class="sr-only">{{ record.kind === 'link' ? '，查看收藏详情' : '，打开全文阅读' }}</span>
       </RouterLink>
     </h2>
+    <SearchMatch v-if="$route.meta.category && store.query.trim()" :record="record" />
     <div class="record-meta">
       <span v-for="label in recordMetadata(record, store.zone)" :key="label" :title="label">{{ label }}</span>
     </div>
-    <slot name="tags">
-      <RecordTags
-        class="record-tags"
-        :tags="record.tags"
-        :active-tags="store.selectedTags"
-        @select="store.applyTag"
-      />
-    </slot>
-    <footer class="record-bottom">
+    <RecordTags class="record-tags" :tags="record.tags" :record-id="record.id" />
+    <footer v-if="record.kind !== 'link' || record.tagStatus === 'error' || record.archiveStatus === 'error'" class="record-bottom">
       <span class="record-source" :title="record.source">{{
         record.sourceAvailable ? record.source : record.archivePath ? "已归档" : "源文件不可用"
       }}</span><span v-if="record.tagStatus === 'error'" class="error-text">标签未生成</span><span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>
     </footer>
   </article>
+  </div>
 </template>

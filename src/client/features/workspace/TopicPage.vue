@@ -116,22 +116,7 @@ onBeforeUnmount(store.cancel)
       <section v-for="group in results.groups" :key="group.kind" class="topic-section" :aria-busy="store.loading">
         <h2>{{ kinds[group.kind].label }}</h2>
         <div class="card-browser card-grid">
-          <RecordCard v-for="record in group.records" :key="record.id" :record="record">
-            <template #tags>
-              <div class="record-tags tag-list">
-                <RouterLink
-                  v-for="name in record.tags"
-                  :key="name"
-                  class="tag"
-                  :class="{ 'tag--active': name === tag }"
-                  :to="{ name: 'topic', params: { tag: name } }"
-                  :aria-label="`查看主题：${name}`"
-                >
-                  <span class="tag-prefix" aria-hidden="true">#</span><span class="tag-label">{{ name }}</span>
-                </RouterLink>
-              </div>
-            </template>
-          </RecordCard>
+          <RecordCard v-for="record in group.records" :key="record.id" :record="record" />
         </div>
       </section>
       <WorkspacePagination
@@ -148,6 +133,4 @@ onBeforeUnmount(store.cancel)
 .topic-page { max-inline-size: 76rem; margin: 1rem auto 3rem; padding-inline: var(--gutter); overflow-wrap: anywhere; }
 .back { display: inline-flex; align-items: center; gap: 0.25rem; min-block-size: 44px; margin-block-end: 0.5rem; }
 .topic-section h2 { margin-block: 1.25rem 0.625rem; font-size: 1.125rem; font-weight: 600; }
-.tag { color: var(--accent); text-decoration: underline; }
-.tag[aria-current='page'] { border-color: var(--accent-rule); text-decoration: none; }
 </style>

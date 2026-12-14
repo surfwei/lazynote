@@ -1,5 +1,6 @@
 import { createPinia } from 'pinia'
 import { expect, test } from 'vitest'
+import { useLocalView } from '../src/client/stores/local-view.js'
 import { useWorkspace } from '../src/client/stores/workspace.js'
 
 /** Create isolated local list state from the fields a reader can filter on.
@@ -49,24 +50,100 @@ test('nested notes paginate by document in reading order and retain the selected
     { id: 'draft', kind: 'article', source: 'drafts/01.md', tags: [] },
   ])
   store.nav = 'note'
-  expect(store.noteView).toBe('tree')
+  expect(store.listView).toBe('tree')
   expect(store.noteTree[0]).toMatchObject({ name: 'a', children: [{ name: 'sub' }] })
   expect(leaves(store.noteTree)).toHaveLength(24)
   expect(leaves(store.noteTree).slice(-2)).toEqual(['23', '24'])
   expect(store.filtered.slice(23).map(recordId)).toEqual(['24', 'other', 'root'])
   store.page = 2
   expect(leaves(store.noteTree)).toEqual(['other', 'root'])
-  store.noteView = 'cards'
+  store.listView = 'cards'
   store.selectedId = 'other'
   expect(store.selected.source).toBe('notes/b/01.md')
   store.selectedId = ''
   store.nav = 'article'
+  store.listView = 'table'
   store.nav = 'note'
-  expect(store.noteView).toBe('cards')
+  expect(store.listView).toBe('cards')
+  store.listView = 'table'
+  expect(store.page).toBe(2)
   expect(store.pagedRecords.map(recordId)).toEqual(['other', 'root'])
   store.toggleTag('工作')
   expect(store.page).toBe(1)
   expect(store.pageCount).toBe(1)
+})
+
+test('notes leave tree order for title sorting and restore contiguous paths on return', /** Exercise one shared presentation per section and reader order across view changes.
+ * @returns {void}
+ */ () => {
+  /** Paths, first-seen dates, updated dates and titles deliberately disagree.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = library([
+    { id: 'a', kind: 'note', source: 'notes/a/z.md', title: '记录 12', createdAt: '2026-01-01', updatedAt: '2026-04-03', tags: [] },
+    { id: 'b', kind: 'note', source: 'notes/b/b.md', title: '记录 2', createdAt: '2026-03-01', updatedAt: '2026-04-02', tags: [] },
+    { id: 'c', kind: 'note', source: 'notes/a/a.md', title: '记录 1', createdAt: '2026-02-01', updatedAt: '2026-04-01', tags: [] },
+  ])
+  /** Read the per-section display choices written by the list.
+   * @type {ReturnType<typeof useLocalView>} */
+  const local = useLocalView()
+  store.nav = 'note'
+  expect(leaves(store.noteTree)).toEqual(['c', 'a', 'b'])
+  store.sort = 'title-asc'
+  expect(store.listView).toBe('cards')
+  expect(store.filtered.map(recordId)).toEqual(['c', 'b', 'a'])
+  store.listView = 'table'
+  store.sort = 'title-desc'
+  expect(store.pagedRecords.map(recordId)).toEqual(['a', 'b', 'c'])
+  store.sort = 'newest'
+  expect(store.filtered.map(recordId)).toEqual(['b', 'c', 'a'])
+  store.sort = 'oldest'
+  expect(store.filtered.map(recordId)).toEqual(['a', 'c', 'b'])
+  store.sort = 'updated'
+  expect(store.filtered.map(recordId)).toEqual(['a', 'b', 'c'])
+  store.nav = 'article'
+  store.sort = 'oldest'
+  store.nav = 'note'
+  expect(store.sort).toBe('updated')
+  expect(store.listView).toBe('table')
+  store.listView = 'tree'
+  expect(store.sort).toBe('path')
+  expect(leaves(store.noteTree)).toEqual(['c', 'a', 'b'])
+  expect(local.sorts).toMatchObject({ note: 'path', article: 'oldest' })
+  expect(local.views.note).toBe('tree')
+  expect(store.records.map(recordId)).toEqual(['a', 'b', 'c'])
+})
+
+test('mixed list drafts intersect kind, uncategorized, period and local day without leaking across navigation', /** A browser history move abandons an open drawer.
+ * @returns {void}
+ */ () => {
+  /** The blog crosses into January only in the workspace time zone.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = library([
+    { id: 'blog', kind: 'article', category: null, archivedAt: '2026-12-31T16:30:00Z', archivePath: 'blogs/new.md', tags: ['工作'] },
+    { id: 'note', kind: 'note', category: null, date: '2027-01-01', tags: ['工作'] },
+    { id: 'link', kind: 'link', category: '开发', date: '2027-01-01', archivePath: 'links/new.md', tags: ['工作'] },
+    { id: 'old', kind: 'article', category: null, date: '2026-12-31', archivePath: 'blogs/old.md', tags: [] },
+  ])
+  store.nav = 'archives'
+  store.beginFilters()
+  store.filterDraft.period = '2027-01'
+  expect(store.previewCount).toBe(3)
+  store.filterDraft.category = null
+  expect(store.previewCount).toBe(2)
+  store.filterDraft.kind = 'article'
+  expect(store.previewCount).toBe(1)
+  store.filterDraft.start = '2027-01-02'
+  expect(store.previewCount).toBe(0)
+  expect(store.filtered).toHaveLength(4)
+  store.filterDraft.start = '2027-01-01'
+  store.applyFilters()
+  expect(store.filtered.map(recordId)).toEqual(['blog'])
+  store.beginFilters()
+  store.resetFilters()
+  store.nav = 'categories'
+  expect(store.filterDraft).toBeNull()
+  store.nav = 'archives'
+  expect(store.filtered.map(recordId)).toEqual(['blog'])
 })
 
 test('categories and tags span notes, drafts, blogs and bookmarks without inheriting type-specific filters', /** Compose topic intersections and recover an empty selection.

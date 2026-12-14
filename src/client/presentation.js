@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
-import { articleBody, referenceLinks } from '../references.js'
+import { referenceLinks } from '../references.js'
 import { highlightCode } from './highlight.js'
 import { icons } from './icons.js'
 import { displayDate } from './stores/workspace.js'
@@ -10,7 +10,7 @@ import './syntax.css'
  * @type {Record<import('../shared.js').RecordKind,import('./types.js').KindInfo>}
  */
 const kinds = {
-  note: { label: '笔记', icon: icons.article },
+  note: { label: '笔记', icon: icons.note },
   article: { label: '博客', icon: icons.article },
   link: { label: '收藏', icon: icons.link },
 }
@@ -142,40 +142,14 @@ export function renderMarkdown(content, context) {
     ],
   })
 }
-/** Reduce source formatting only for card previews; original Markdown remains untouched.
- * @param {string} value Source Markdown.
- * @returns {string} Compact plain-text excerpt input.
- */
-export function plainText(value) {
-  return articleBody(value)
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[#>*`~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-/** Choose a readable title without creating or rewriting source content.
- * @param {import('../shared.js').NoteRecord} record File-backed record.
- * @returns {string} Nonempty display title.
- */
-export function titleOf(record) {
-  if (record.kind === 'link')
-    return record.collectedTitle?.trim() || record.url || record.resolvedUrl || '网址未提供'
-  return (
-    record.title.trim()
-    || record.collectedTitle?.trim()
-    || plainText(record.content).slice(0, 60)
-    || record.url
-    || '无标题记录'
-  )
-}
 
 /** Calendar and archive metadata shared by cards and the full reader.
  * @param {import('../shared.js').NoteRecord} record File-backed record.
  * @param {string} zone Workspace time zone.
+ * @param {boolean} [withDate] Include the archive date unless a table already has a date column.
  * @returns {string[]} Readonly lifecycle labels.
  */
-export function recordMetadata(record, zone) {
+export function recordMetadata(record, zone, withDate = true) {
   /** Format a retained date without shifting explicit calendar days.
    * @param {string|null|undefined} value Recorded calendar day or instant.
    * @returns {string} Local readable date or an explicit unknown label.
@@ -195,26 +169,22 @@ export function recordMetadata(record, zone) {
     }
     catch { /* Invalid source metadata must not prevent reading the retained body. */ }
     return [
-      record.archivePath ? '收藏已保存' : '待收藏',
+      hostname,
+      record.archivePath ? '' : '待收藏',
       record.metadataStatus !== 'saved'
         ? '元信息未获取'
         : !record.collectedTitle?.trim()
             ? '标题未获取 · 使用网址显示'
             : '',
       resourceBodyStatus(record),
-      [
-        hostname,
-        record.archivePath
-          ? `归档 ${date(record.archivedAt || record.date)}`
-          : '尚未归档',
-      ].filter(Boolean).join(' · '),
+      withDate && record.archivePath ? `归档 ${date(record.archivedAt || record.date)}` : '',
     ].filter(Boolean)
   }
   if (record.kind === 'note')
     return record.date ? [date(record.date)] : []
-  return record.archivePath
-    ? [`归档 ${date(record.archivedAt || record.date)}`]
-    : ['草稿 · 尚未归档']
+  if (!record.archivePath)
+    return ['草稿']
+  return withDate ? [`归档 ${date(record.archivedAt || record.date)}`] : ['已归档']
 }
 
 /** Explain intentional metadata-only storage separately from incomplete article downloads.
@@ -224,7 +194,7 @@ export function recordMetadata(record, zone) {
 function resourceBodyStatus(record) {
   if (record.resourceType === 'article') {
     return record.collectionStatus === 'saved' && record.collectedContent?.trim()
-      ? '文章正文已保存'
+      ? '已存正文'
       : record.collectionStatus === 'error'
         ? '已收藏，正文未保存 · 获取失败'
         : record.archivePath ? '已收藏，正文未保存' : '文章正文待获取'

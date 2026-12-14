@@ -1,216 +1,297 @@
 <script setup>
-import { nextTick, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import BaseIcon from '../../../components/base/BaseIcon.vue'
+import { kinds, resourceTypes } from '../../../presentation.js'
 import { useWorkspace } from '../../../stores/workspace.js'
+import LibraryBrowse from './LibraryBrowse.vue'
 
-/** Layout and scroll ownership are supplied by the parent rather than inferred from its CSS.
- * @type {{narrow:boolean,scrollOwner:HTMLElement|null}} */
-const props = defineProps({
-  narrow: { type: Boolean, required: true },
-  scrollOwner: { type: Object, default: null },
-})
-
-/** Category-local filters never mutate content files.
+/** Each chip represents a removable condition, not the separate live keyword.
+ * @typedef {{key:string,label:string,tag?:string}} Condition */
+/** Applied list and the isolated drawer transaction.
  * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
-/** Associate the narrow-screen disclosure with its mounted filter panel.
+/** Stable associations for this toolbar's dialog and tag input.
  * @type {string} */
 const id = useId()
-/** Stable owner for filter controls inside this component.
+/** Native modal handles inert content, Escape and returning focus to the opener.
+ * @type {import('vue').Ref<HTMLDialogElement|null>} */
+const drawer = ref(null)
+/** Always present even when the last condition disappears.
+ * @type {import('vue').Ref<HTMLButtonElement|null>} */
+const trigger = ref(null)
+/** Retain a keyboard target when a chip is removed.
  * @type {import('vue').Ref<HTMLElement|null>} */
-const panelRoot = ref(null)
-/** Keep the name-search control mounted as candidates change.
+const summary = ref(null)
+/** Name search stays available when no candidate matches.
  * @type {import('vue').Ref<HTMLInputElement|null>} */
 const search = ref(null)
-/** Stable fallback when the final selected tag disappears.
- * @type {import('vue').Ref<HTMLButtonElement|null>} */
-const toggle = ref(null)
+/** Selected tags remain removable even if the draft has no results.
+ * @type {import('vue').Ref<HTMLElement|null>} */
+const selection = ref(null)
+/** Only applied filters appear outside the drawer.
+ * @type {import('vue').ComputedRef<Condition[]>} */
+const conditions = computed(activeConditions)
 
-/** Find an exact selected-tag control without interpolating names into selectors.
- * @param {string} tag Exact source tag, including punctuation.
- * @returns {HTMLButtonElement|undefined} Mounted removal control.
+/** Name each constraint using the same vocabulary as its input.
+ * @returns {Condition[]} Independently removable filters.
  */
-function selectedButton(tag) {
-  return Array.from(panelRoot.value?.querySelectorAll('button[data-selected-tag]') || [])
-    .find(/** Match a retained tag name.
-     * @param {HTMLButtonElement} button Removal control.
-     * @returns {boolean} Whether it owns this tag.
-     */ button => button.dataset.selectedTag === tag)
+function activeConditions() {
+  /** Preserve the selected tag order for keyboard removal.
+   * @type {Condition[]} */
+  const chips = []
+  if (store.kindFilter)
+    chips.push({ key: 'kind', label: `内容类型：${kinds[store.kindFilter].label}` })
+  if (store.category !== '')
+    chips.push({ key: 'category', label: `主分类：${store.category ?? '未分类'}` })
+  if (store.nav === 'article' && store.blogFilter !== 'all')
+    chips.push({ key: 'blog', label: `状态：${store.blogFilter === 'draft' ? '草稿' : '已归档'}` })
+  if (store.nav === 'link' && store.resourceFilter)
+    chips.push({ key: 'resource', label: `资源类型：${resourceTypes[store.resourceFilter]}` })
+  if (store.period)
+    chips.push({ key: 'period', label: `归档年月：${store.period}` })
+  if (store.dateStart || store.dateEnd)
+    chips.push({ key: 'date', label: `日期：${store.dateStart || '不限'} 至 ${store.dateEnd || '不限'}` })
+  for (/** Exact tag name, including punctuation.
+   * @type {string} */ const tag of store.selectedTags)
+    chips.push({ key: `tag:${tag}`, label: tag, tag })
+  return chips
 }
-/** Keep recovery focus visible inside its local scroll owner, never scroll the article page.
- * @param {HTMLButtonElement|HTMLInputElement|null|undefined} target Surviving filter control.
+/** Clear the requested constraint without opening a drawer or changing unrelated filters.
+ * @param {number} [index] Chip position, or all conditions if omitted.
+ * @returns {Promise<void>} Focus follows the surviving list of controls.
+ */
+async function remove(index) {
+  /** Capture the selected field before the reactive summary changes.
+   * @type {Condition|null} */
+  const chip = index === undefined ? null : conditions.value[index]
+  if (!chip) {
+    store.resetFilters()
+    store.applyFilters()
+    trigger.value.focus()
+    return
+  }
+  if (chip.tag)
+    store.toggleTag(chip.tag)
+  else if (chip.key === 'kind')
+    store.kindFilter = ''
+  else if (chip.key === 'category')
+    store.category = ''
+  else if (chip.key === 'blog')
+    store.blogFilter = 'all'
+  else if (chip.key === 'resource')
+    store.resourceFilter = ''
+  else if (chip.key === 'period')
+    store.period = ''
+  else if (chip.key === 'date') {
+    store.dateStart = ''
+    store.dateEnd = ''
+  }
+  await nextTick()
+  focusChip(summary.value, index, trigger.value)
+}
+/** Prefer the next chip or the last remaining chip; otherwise use the group's stable control.
+ * @param {HTMLElement|null} group Scope the lookup to the updated group.
+ * @param {number} index Preferred chip index.
+ * @param {HTMLElement} fallback Control to focus after clearing the group.
  * @returns {void}
  */
-function focusControl(target) {
-  target?.focus({ preventScroll: true })
-  /** Chips have their own bounded region; other controls use the responsive filter scroll owner.
-   * @type {HTMLElement|null|undefined} */
-  const region = target?.closest('.tag-list')
-    || (props.narrow ? target?.closest('.topic-panel') : props.scrollOwner)
-  if (!target || !region)
-    return
-  /** Actual control bounds after the reactive layout update.
-   * @type {DOMRect} */
-  const bounds = target.getBoundingClientRect()
-  /** Visible scrollport begins below the desktop sidebar's sticky selection summary.
-   * @type {number} */
-  const viewportTop = region.getBoundingClientRect().top + region.clientTop
-  /** Sticky summary must not obscure a recovered search control.
-   * @type {number} */
-  const summaryBottom = region === props.scrollOwner
-    ? panelRoot.value?.querySelector('.topic-summary')?.getBoundingClientRect().bottom || viewportTop
-    : viewportTop
-  /** Leave space for the focus outline at the visible upper edge.
-   * @type {number} */
-  const top = Math.max(viewportTop, summaryBottom) + 4
-  /** Lower focus boundary within the same scrollport.
-   * @type {number} */
-  const bottom = viewportTop + region.clientHeight - 4
-  if (bounds.top < top)
-    region.scrollTop -= top - bounds.top
-  else if (bounds.bottom > bottom)
-    region.scrollTop += bounds.bottom - bottom
+function focusChip(group, index, fallback) {
+  /** Never interpolate user-authored names into selectors.
+   * @type {NodeListOf<HTMLButtonElement>|undefined} */
+  const buttons = group?.querySelectorAll('.filter-chip')
+  /** Reveal only the nearest edge when a previously focused button disappears.
+   * @type {HTMLElement} */
+  const target = buttons?.length ? buttons[Math.min(index, buttons.length - 1)] : fallback
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
-/** Mutate selection while retaining sidebar position and a live keyboard target.
- * @param {string} tag Exact tag to add or remove.
- * @returns {Promise<void>} Completion after focus reaches a surviving control.
+/** Add or remove one draft tag, then focus a surviving removal control.
+ * @param {string} tag Exact name from the local records.
+ * @returns {Promise<void>} Completion after the updated selection renders.
  */
 async function choose(tag) {
-  /** Select the next removal control when an existing one is removed.
+  /** Only the draft array is editable while the dialog is open.
+   * @type {string[]} */
+  const tags = store.filterDraft.tags
+  /** Removing a chip should retain its position in the tab sequence.
    * @type {number} */
-  const index = store.selectedTags.indexOf(tag)
-  /** The outer sidebar scrolls on desktop; the expanded filter panel scrolls on narrow screens.
-   * @type {HTMLElement|null|undefined} */
-  const sidebar = props.narrow ? null : props.scrollOwner
-  /** Preserve both independent scroll contexts through the DOM update.
-   * @type {number} */
-  const top = sidebar?.scrollTop || 0
-  /** Keep the entire narrow-screen filter panel bounded and stable during selection.
-   * @type {HTMLElement|null|undefined} */
-  const candidates = panelRoot.value?.querySelector('.topic-panel')
-  /** Restore the candidate viewport independently of the shared page.
-   * @type {number} */
-  const candidateTop = candidates?.scrollTop || 0
-  store.toggleTag(tag)
-  await nextTick()
-  if (sidebar)
-    sidebar.scrollTop = top
-  if (candidates?.isConnected)
-    candidates.scrollTop = candidateTop
-  /** Added candidates disappear, so focus their selected counterpart instead.
-   * @type {HTMLButtonElement|HTMLInputElement|null|undefined} */
-  const target = index < 0
-    ? selectedButton(tag)
-    : selectedButton(store.selectedTags[Math.min(index, store.selectedTags.length - 1)])
-      || (store.tagView.expanded || !props.narrow ? search.value : toggle.value)
-  focusControl(target)
-}
-/** Clear only topics and return focus to an always-available filter control.
- * @returns {Promise<void>} Completion after the removed controls have unmounted.
- */
-async function clear() {
-  store.clearTags()
-  await nextTick()
-  if (store.tagView.expanded || !props.narrow)
-    focusControl(search.value)
+  const index = tags.indexOf(tag)
+  if (index < 0)
+    tags.push(tag)
   else
-    focusControl(toggle.value)
+    tags.splice(index, 1)
+  await nextTick()
+  focusChip(selection.value, index < 0 ? tags.length - 1 : index, search.value)
 }
-/** Clear candidate-name search without leaving focus on a removed clear button.
+/** Clear only the proposed tags, preserving other proposed constraints.
  * @returns {void}
  */
-function clearSearch() {
-  store.tagView.query = ''
-  focusControl(search.value)
+function clearTags() {
+  store.filterDraft.tags = []
+  search.value.focus()
 }
+/** Populate the controls before native initial-focus selection.
+ * @returns {Promise<void>} Completion once the top layer opens.
+ */
+async function open() {
+  store.beginFilters()
+  await nextTick()
+  drawer.value.showModal()
+}
+/** Commit explicitly; all other close paths discard the draft.
+ * @returns {void}
+ */
+function apply() {
+  store.applyFilters()
+  drawer.value.close()
+}
+/** Support backdrop dismissal where native closedby is unavailable.
+ * @param {MouseEvent} event Pointer click targeting the dialog itself.
+ * @returns {void}
+ */
+function backdrop(event) {
+  if ('closedBy' in HTMLDialogElement.prototype)
+    return
+  /** Exclude clicks on the drawer's own background and padding.
+   * @type {DOMRect} */
+  const rect = drawer.value.getBoundingClientRect()
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)
+    drawer.value.close()
+}
+/** Browser history may switch sections without unmounting the toolbar.
+ * @returns {void}
+ */
+function closeOnNavigation() {
+  drawer.value?.close()
+  store.cancelFilters()
+}
+watch(/** Follow route-driven section changes.
+ * @returns {import('../../../types.js').Navigation} Current section.
+ */ () => store.nav, closeOnNavigation)
+onBeforeUnmount(closeOnNavigation)
 </script>
 
 <template>
-  <section ref="panelRoot" class="article-filters" :class="{ 'article-filters--narrow': props.narrow }" aria-label="内容筛选">
-    <div class="topic-summary">
-      <div class="topic-heading">
-        <h2 class="desktop-filter-title">筛选</h2>
-        <button ref="toggle" type="button" class="topic-toggle" :aria-expanded="store.tagView.expanded" :aria-controls="id" @click="store.tagView.expanded = !store.tagView.expanded">
-          全部筛选<span aria-hidden="true">{{ store.tagView.expanded ? '⌃' : '⌄' }}</span>
-        </button>
-        <span v-if="store.selectedTags.length" class="topic-hint">已选 {{ store.selectedTags.length }} 个 · 全部满足</span>
+  <button ref="trigger" type="button" class="filter-trigger" :class="{ active: conditions.length }" aria-haspopup="dialog" :aria-controls="id" @click="open">
+    <BaseIcon name="filter" />{{ store.nav === 'tags' ? '筛选标签' : store.nav === 'categories' ? '筛选分类' : store.nav === 'archives' ? '筛选年月' : '筛选' }}<span v-if="conditions.length">{{ conditions.length }}</span>
+  </button>
+  <div v-if="conditions.length" ref="summary" class="filter-summary" role="group" aria-label="已应用的筛选条件">
+    <button v-for="(chip, index) in conditions" :key="chip.key" type="button" class="filter-chip" :aria-label="chip.tag ? `移除标签：${chip.tag}` : `移除${chip.label}`" @click="remove(index)">
+      <span>{{ chip.label }}</span><BaseIcon name="close" />
+    </button>
+    <button type="button" class="text-button" @click="remove()">清除筛选</button>
+  </div>
+  <dialog :id="id" ref="drawer" class="filter-drawer" closedby="any" :aria-labelledby="`${id}-title`" @close="store.cancelFilters" @click.self="backdrop">
+    <header class="drawer-heading">
+      <h2 :id="`${id}-title`">筛选条件</h2>
+      <button class="icon-button" type="button" aria-label="关闭筛选" autofocus @click="drawer.close()"><BaseIcon name="close" /></button>
+    </header>
+    <template v-if="store.filterDraft">
+      <div class="drawer-content">
+        <LibraryBrowse v-if="store.nav !== 'tags'" />
+        <fieldset class="tag-picker">
+          <legend>主题标签</legend>
+          <p class="tag-hint">需同时匹配所有已选标签。数字为再选该标签后的结果数。</p>
+          <div v-if="store.filterDraft.tags.length" ref="selection" class="draft-tags" role="group" aria-label="已选标签">
+            <button v-for="tag in store.filterDraft.tags" :key="tag" type="button" class="filter-chip" :aria-label="`移除标签：${tag}`" @click="choose(tag)">
+              <span>{{ tag }}</span><BaseIcon name="close" />
+            </button>
+            <button type="button" class="text-button" @click="clearTags">清空标签</button>
+          </div>
+          <label class="search-field" :for="`${id}-search`">
+            <BaseIcon name="search" /><span class="sr-only">搜索标签名</span>
+            <input :id="`${id}-search`" ref="search" v-model="store.tagView.query" type="search" placeholder="搜索标签名">
+          </label>
+          <div v-if="store.tagOptions.length" class="tag-options">
+            <button v-for="option in store.tagOptions" :key="option.name" type="button" :aria-label="`选择标签：${option.name}，再选后 ${option.count} 条`" @click="choose(option.name)">
+              <span>{{ option.name }}</span><span>{{ option.count }}</span>
+            </button>
+          </div>
+          <p v-else class="tag-hint" role="status">
+            {{ store.tagCandidateCount ? '没有匹配的标签，请更换搜索词。' : store.previewCount ? '没有可继续组合的标签。' : '没有匹配的内容，请调整筛选条件。' }}
+          </p>
+        </fieldset>
+        <LibraryBrowse v-if="store.nav === 'tags'" />
       </div>
-      <div v-if="store.selectedTags.length" class="selected-topics">
-        <div class="tag-list" role="group" aria-label="已选标签">
-          <button v-for="tag in store.selectedTags" :key="tag" type="button" class="tag tag--active" :data-selected-tag="tag" :aria-label="`移除标签：${tag}`" @click="choose(tag)">
-            <span class="tag-prefix" aria-hidden="true">#</span><span class="tag-label">{{ tag }}</span><span aria-hidden="true">×</span>
-          </button>
-        </div>
-        <button type="button" class="text-button clear-topics" @click="clear">清空标签筛选</button>
-      </div>
-    </div>
-    <div :id="id" class="topic-panel" :class="{ 'topic-panel--expanded': store.tagView.expanded }">
-      <div class="filter-toolbar">
-        <slot name="search" />
-        <div class="topic-search">
-          <label class="search-field"><span class="tag-search-icon" aria-hidden="true">#</span><span class="sr-only">搜索候选标签名</span><input ref="search" v-model="store.tagView.query" type="search" placeholder="搜索标签…"></label>
-          <button v-if="store.tagView.query" type="button" class="text-button" aria-label="清空标签搜索" @click="clearSearch">清空</button>
-        </div>
-        <slot />
-      </div>
-      <fieldset v-if="store.tagOptions.length" class="topic-options">
-        <legend>候选标签 · 全部满足</legend>
-        <div class="topic-choices">
-          <button v-for="option in store.tagOptions" :key="option.name" type="button" class="topic-choice" :aria-label="`选择标签：${option.name}，再选后 ${option.count} 条`" @click="choose(option.name)">
-            <span class="tag-prefix" aria-hidden="true">#</span><span class="topic-name">{{ option.name }}</span><span class="topic-count">{{ option.count }} 条</span>
-          </button>
-        </div>
-      </fieldset>
-      <p v-else class="topic-hint candidate-empty" role="status">
-        {{ !store.filtered.length ? '没有匹配文章，请调整筛选或移除已选标签。' : !store.tagCandidateCount ? '当前文章没有可继续组合的标签。' : '名称搜索无匹配标签，可清空标签搜索。' }}
-      </p>
-    </div>
-  </section>
+      <footer class="drawer-actions">
+        <button type="button" class="reset" @click="store.resetFilters">重置</button>
+        <button type="button" class="cancel" @click="drawer.close()">取消</button>
+        <button type="button" class="apply" @click="apply">查看 <span aria-live="polite">{{ store.previewCount }}</span> 条结果</button>
+      </footer>
+    </template>
+  </dialog>
 </template>
 
 <style scoped>
-.article-filters, .topic-panel, .topic-options, .topic-name { min-inline-size: 0; }
-.topic-summary { position: sticky; inset-block-start: 0; z-index: 20; padding-block: 2px 10px; background: var(--paper-inset); }
-.topic-heading, .topic-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.desktop-filter-title { color: var(--muted); font-size: .875rem; font-weight: 600; }
-.topic-toggle { display: none; align-items: center; gap: 12px; min-block-size: var(--row-height); padding-inline: 10px; border: 1px solid var(--muted); font-size: .875rem; }
-.topic-toggle[aria-expanded="true"] { border-color: var(--accent-rule); background: var(--accent-wash); }
-.topic-hint { color: var(--muted); font-size: .875rem; line-height: 1.6; overflow-wrap: anywhere; }
-.selected-topics { margin-block-start: 10px; }
-.selected-topics .tag-list { max-block-size: 24dvh; overflow: auto; overscroll-behavior: contain; padding: 4px; }
-.selected-topics .tag { min-block-size: var(--row-height); align-items: center; justify-content: center; }
-.selected-topics .tag > :last-child { flex: none; }
-.clear-topics { margin-block-start: 6px; }
-.topic-panel { display: grid; gap: 12px; }
-.article-filters { container: article-filters / inline-size; }
-.filter-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 8px; min-inline-size: 0; padding: 4px; }
-.filter-toolbar :deep(.search-field) { min-inline-size: 0; min-block-size: var(--row-height); padding: .25rem .75rem; background: var(--paper); gap: 8px; }
-.filter-toolbar :deep(.range-trigger), .filter-toolbar :deep(.filter-select-trigger) { inline-size: 100%; padding: .25rem .75rem; }
-.filter-toolbar :deep(.source-filter) { min-inline-size: 0; max-inline-size: none; }
-.topic-search { flex-wrap: nowrap; min-inline-size: 0; gap: 8px; }
-.topic-search .search-field { flex: 1 1 0; }
-.topic-search .text-button { flex: none; min-inline-size: 44px; min-block-size: 44px; }
-.tag-search-icon { flex: none; color: var(--muted); }
-.topic-options { margin: 0; padding: 0; border: 0; }
-.topic-options legend { margin-block-end: 10px; font-size: .875rem; }
-.topic-choices { display: grid; gap: 2px; padding: 4px; }
-.topic-choice { display: flex; align-items: center; gap: 8px; min-inline-size: 0; max-inline-size: 100%; min-block-size: var(--row-height); padding: 6px 8px; font-size: .875rem; text-align: start; }
-.topic-choice:hover { background: var(--accent-wash); }
-.topic-choice:focus-visible, .selected-topics .tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.topic-name { overflow-wrap: anywhere; }
-.topic-count { flex: none; margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.candidate-empty { padding-block-end: 8px; }
-.article-filters--narrow { display: flex; flex-direction: column; max-block-size: min(44dvh, 360px); }
-.article-filters--narrow .topic-summary { position: static; display: flex; flex-direction: column; flex: none; min-block-size: 0; padding-block-end: 0; }
-.article-filters--narrow .topic-heading { flex: none; }
-.article-filters--narrow .filter-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.article-filters--narrow .desktop-filter-title { display: none; }
-.article-filters--narrow .topic-toggle { display: inline-flex; }
-.article-filters--narrow .selected-topics { display: flex; flex-direction: column; min-block-size: 0; flex: 0 1 auto; }
-.article-filters--narrow .selected-topics .tag-list { flex: 1 1 auto; min-block-size: 44px; max-block-size: min(24dvh, 140px); }
-.article-filters--narrow .clear-topics { flex: none; align-self: flex-start; }
-.article-filters--narrow .topic-panel { display: none; flex: 1 1 auto; min-block-size: 0; max-block-size: min(26dvh, 220px); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; margin-block-start: 18px; padding: 4px; }
-.article-filters--narrow .topic-panel--expanded { display: grid; }
-@container article-filters (width < 560px) {
-  .article-filters .filter-toolbar { grid-template-columns: minmax(0, 1fr); }
+.filter-trigger, .filter-chip, .filter-summary, .draft-tags, .drawer-heading, .drawer-actions, .tag-options button {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .875rem;
+}
+.filter-trigger {
+  flex: none;
+  min-block-size: var(--row-height);
+  padding-inline: 1rem;
+  background: var(--paper);
+  border-block-end: 1px solid var(--muted);
+}
+.filter-trigger:hover { background: var(--paper-inset); }
+.filter-trigger.active, .filter-chip { background: var(--accent-wash); color: var(--accent-hover); }
+.filter-trigger.active { border-color: var(--accent-rule); }
+.filter-trigger span, .tag-options span:last-child, .drawer-actions span { font-variant-numeric: tabular-nums; }
+.filter-summary, .draft-tags { flex-wrap: wrap; min-inline-size: 0; }
+.filter-summary { flex-basis: 100%; }
+.filter-chip { min-block-size: 2rem; padding: .25rem .625rem; max-inline-size: 100%; text-align: start; }
+.filter-chip span, .tag-options span:first-child { overflow-wrap: anywhere; }
+.filter-chip:hover, .filter-trigger.active:hover { background: var(--primary-hover); color: var(--on-primary); }
+.filter-drawer {
+  inset: 0 0 0 auto;
+  margin: 0;
+  inline-size: min(100%, 28rem);
+  max-inline-size: 100%;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--overlay-shadow);
+  font-size: .875rem;
+  --drawer-pad: 1.5rem;
+}
+.filter-drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
+.filter-drawer::backdrop { background: rgb(0 0 0 / 40%); overflow: hidden; overscroll-behavior: contain; }
+.drawer-heading { justify-content: space-between; padding: .5rem .5rem .5rem var(--drawer-pad); border-block-end: 1px solid var(--rule); }
+.drawer-heading h2 { font-size: 1.25rem; }
+.drawer-content { overflow-y: auto; overscroll-behavior: contain; padding: var(--drawer-pad); }
+.tag-picker { min-inline-size: 0; }
+.drawer-content > * + * { margin-block-start: 1.5rem; }
+.tag-picker legend { font-weight: 600; }
+.tag-hint { color: var(--muted); margin-block-start: .5rem; }
+.draft-tags, .search-field { margin-block-start: .75rem; }
+.search-field { min-block-size: var(--row-height); padding-inline: .75rem; background: var(--canvas); }
+.tag-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .75rem; }
+.tag-options button { min-block-size: var(--row-height); padding: .5rem; text-align: start; justify-content: space-between; border-block-end: 1px solid var(--rule); }
+.tag-options button:hover { background: var(--paper-inset); }
+.tag-options span:last-child { color: var(--muted); }
+.drawer-actions { gap: 0; padding-block-end: env(safe-area-inset-bottom); border-block-start: 1px solid var(--rule); }
+.drawer-actions .reset { margin-inline-end: auto; }
+.drawer-actions button { min-block-size: 3.5rem; padding-inline: 1.125rem; flex: none; }
+.drawer-actions .reset { color: var(--accent); }
+.drawer-actions .reset:hover { background: var(--paper-inset); }
+.drawer-actions .cancel { background: var(--paper-inset); }
+.drawer-actions .cancel:hover { background: var(--rule); }
+.drawer-actions .apply { background: var(--primary); color: var(--on-primary); }
+.drawer-actions .apply:hover { background: var(--primary-hover); }
+.drawer-actions button:focus-visible { outline-offset: -3px; }
+.drawer-actions .apply:focus-visible { outline-color: var(--on-primary); }
+@media (max-width: 35rem) {
+  .filter-drawer { inset: auto 0 0; inline-size: 100%; block-size: 94dvh; --drawer-pad: 1rem; }
+  .drawer-actions button { padding-inline: .875rem; min-block-size: 3rem; }
+  .filter-trigger { padding-inline: .75rem; }
+}
+@media (pointer: coarse) {
+  .filter-chip, .filter-summary .text-button, .draft-tags .text-button { min-block-size: var(--row-height); }
 }
 </style>

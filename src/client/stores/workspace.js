@@ -7,7 +7,9 @@ import XEUtils from 'xe-utils'
 import { readWorkspace } from '../api/modules/workspace.api.js'
 import { formatDay } from '../locale.js'
 import { preferences } from '../preferences.js'
+import { titleOf } from '../titles.js'
 import { useErrors } from './errors.js'
+import { useLocalView } from './local-view.js'
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -17,11 +19,18 @@ dayjs.extend(timezone)
  */
 const useWorkspace = defineStore('workspace', createWorkspace)
 
-/** Each list owns its retrieval, disclosure and pagination state across navigation.
- * @returns {{query:string,start:string,end:string,period:string,category:string|null,kind:import('../types.js').KindFilter,tags:string[],page:number,tagView:import('../types.js').TagView}} Initial list state.
+/** A filter reset never changes the live keyword, sort or view.
+ * @returns {import('../types.js').ListFilters} Unrestricted drawer fields.
+ */
+function emptyFilters() {
+  return { start: '', end: '', category: '', kind: '', period: '', tags: [], blog: 'all', resource: '' }
+}
+
+/** Each list owns its retrieval and pagination state across navigation.
+ * @returns {{query:string,applied:import('../types.js').ListFilters,page:number,tagView:import('../types.js').TagView}} Initial list state.
  */
 function listState() {
-  return { query: '', start: '', end: '', category: '', kind: '', period: '', tags: [], page: 1, tagView: { expanded: false, query: '' } }
+  return { query: '', applied: emptyFilters(), page: 1, tagView: { query: '' } }
 }
 
 /** Order by the complete slash-separated path so a directory stays contiguous.
@@ -65,18 +74,9 @@ function createWorkspace() {
    * @type {import('vue').Ref<import('../types.js').Navigation>}
    */
   const nav = ref('link')
-  /** Full-text keyword, retained across file refreshes.
-   * @type {import('vue').Ref<string>}
-   */
-  const query = categoryFilter('query')
-  /** Exact topics combined with AND.
-   * @type {import('vue').ComputedRef<string[]>}
-   */
-  const selectedTags = computed(getSelectedTags)
-  /** Bookmark-only destination kind; ignored by blogs.
-   * @type {import('vue').Ref<import('../types.js').ResourceFilter>}
-   */
-  const resourceFilter = ref('')
+  /** Only view and ordering preferences survive a browser reload.
+   * @type {ReturnType<typeof useLocalView>} */
+  const local = useLocalView()
   /** Category-local retrieval fields survive switching tabs.
    * @type {import('vue').Ref<Record<import('../types.js').Navigation,ReturnType<typeof listState>>>}
    */
@@ -84,15 +84,90 @@ function createWorkspace() {
     link: listState(), article: listState(), note: listState(),
     categories: listState(), tags: listState(), archives: listState(),
   })
+  /** Live keyword belongs to the list, not the drawer transaction.
+   * @type {import('vue').WritableComputedRef<string>} */
+  const query = computed({
+    /** Read the active list's text search.
+     * @returns {string} Current keyword.
+     */
+    get() {
+      return filters.value[nav.value].query
+    },
+    /** Restart pagination only for an actual text change.
+     * @param {string} value New keyword.
+     * @returns {void}
+     */
+    set(value) {
+      if (query.value !== value) {
+        filters.value[nav.value].page = 1
+        filters.value[nav.value].query = value
+      }
+    },
+  })
+  /** Exact topics combined with AND.
+   * @type {import('vue').ComputedRef<string[]>} */
+  const selectedTags = computed(getSelectedTags)
+  /** Bookmark-only destination kind, even while another section is active.
+   * @type {import('vue').WritableComputedRef<import('../types.js').ResourceFilter>} */
+  const resourceFilter = categoryFilter('resource', 'link')
+  /** Unapplied conditions cannot affect the list or reader.
+   * @type {import('vue').Ref<import('../types.js').ListFilters|null>} */
+  const filterDraft = ref(null)
+  /** Name search narrows available tags but never the preview or committed results.
+   * @type {import('vue').Ref<import('../types.js').TagView|null>} */
+  const draftTagView = ref(null)
   /** An empty category covers every domain, including uncategorized records.
    * @type {import('vue').WritableComputedRef<string|null>} */
   const category = categoryFilter('category')
   /** Mixed lists can be narrowed to one record kind without inheriting another list's filters.
    * @type {import('vue').WritableComputedRef<import('../types.js').KindFilter>} */
   const kindFilter = categoryFilter('kind')
-  /** Switching presentation never changes the set or order of note results.
-   * @type {import('vue').Ref<'tree'|'cards'>} */
-  const noteView = ref('tree')
+  /** Unlike retrieval changes, switching views must not reset the page.
+   * @type {import('vue').WritableComputedRef<import('../types.js').ListView>} */
+  const listView = computed({
+    /** Read the active list's presentation.
+     * @returns {import('../types.js').ListView} Current view.
+     */
+    get() {
+      return local.views[nav.value] ?? (nav.value === 'note' ? 'tree' : nav.value === 'article' ? 'cards' : 'table')
+    },
+    /** Retain the choice through reader and category navigation.
+     * @param {import('../types.js').ListView} view Selected presentation.
+     * @returns {void}
+     */
+    set(view) {
+      if (view === 'tree') {
+        if (nav.value !== 'note')
+          return
+        local.sorts.note = 'path'
+      }
+      local.views[nav.value] = view
+    },
+  })
+  /** Cards, tables and reader navigation share one order before pagination.
+   * @type {import('vue').WritableComputedRef<import('../types.js').ListSort>} */
+  const sort = computed({
+    /** Directory traversal always requires contiguous paths.
+     * @returns {import('../types.js').ListSort} Current ordering.
+     */
+    get() {
+      if (listView.value === 'tree')
+        return 'path'
+      return local.sorts[nav.value] ?? (nav.value === 'note' ? 'path' : 'newest')
+    },
+    /** Leave the directory when a different order would split folders.
+     * @param {import('../types.js').ListSort} value Selected order.
+     * @returns {void}
+     */
+    set(value) {
+      if (sort.value === value || (value === 'path' && nav.value !== 'note'))
+        return
+      filters.value[nav.value].page = 1
+      if (listView.value === 'tree')
+        listView.value = 'cards'
+      local.sorts[nav.value] = value
+    },
+  })
   /** Keep explicit disclosure choices when the routed list remounts.
    * @type {import('vue').Ref<Set<string>>} */
   const closedFolders = ref(new Set())
@@ -110,7 +185,7 @@ function createWorkspace() {
   /** Blogs include all local drafts and archived material.
    * @type {import('vue').Ref<import('../types.js').BlogFilter>}
    */
-  const blogFilter = ref('all')
+  const blogFilter = categoryFilter('blog', 'article')
   /** Bound rendered cards while leaving search and topic choices workspace-wide.
    * @type {number}
    */
@@ -195,6 +270,16 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<import('../types.js').TagView>}
    */
   const tagView = computed(getTagView)
+  /** Share unsorted draft matches between preview and candidate counts.
+   * @type {import('vue').ComputedRef<import('../../shared.js').NoteRecord[]>} */
+  const preview = computed(/** Evaluate only while the drawer is in use.
+   * @returns {import('../../shared.js').NoteRecord[]} Matching documents before pagination.
+   */ () => filterDraft.value ? matchingRecords(filterDraft.value) : filtered.value)
+  /** Match count includes every page and the current live keyword.
+   * @type {import('vue').ComputedRef<number>} */
+  const previewCount = computed(/** Read the same set used for prospective tag counts.
+   * @returns {number} Number of matching records.
+   */ () => preview.value.length)
   /** Count unselected topics over the complete matching result, never just its page.
    * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
    */
@@ -207,21 +292,48 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<import('../types.js').TagOption[]>}
    */
   const tagOptions = computed(searchTags)
-  watch(blogFilter, resetBlogPage, { flush: 'sync' })
-  watch(resourceFilter, resetLinkPage, { flush: 'sync' })
+  watch(nav, cancelFilters, { flush: 'sync' })
   watch(pageCount, clampPage, { flush: 'sync' })
 
-  /** Return changed list filters to their first result.
+  /** Copy only drawer fields; in-place tag changes stay isolated until Apply.
    * @returns {void}
    */
-  function resetBlogPage() {
-    filters.value.article.page = 1
+  function beginFilters() {
+    /** Current section's committed conditions.
+     * @type {ReturnType<typeof listState>} */
+    const list = filters.value[nav.value]
+    filterDraft.value = { ...list.applied, tags: [...list.applied.tags] }
+    draftTagView.value = { ...list.tagView }
   }
-  /** Return changed resource filters to their first result.
+  /** Reset the draft, leaving the underlying page intact.
    * @returns {void}
    */
-  function resetLinkPage() {
-    filters.value.link.page = 1
+  function resetFilters() {
+    filterDraft.value = emptyFilters()
+    draftTagView.value = { query: '' }
+  }
+  /** Discard all uncommitted changes, including tag-name search.
+   * @returns {void}
+   */
+  function cancelFilters() {
+    filterDraft.value = null
+    draftTagView.value = null
+  }
+  /** Commit every field together so pagination never sees an intermediate result.
+   * @returns {void}
+   */
+  function applyFilters() {
+    if (!filterDraft.value)
+      return
+    /** Only an actual change to retrieval criteria restarts pagination.
+     * @type {ReturnType<typeof listState>} */
+    const list = filters.value[nav.value]
+    if (!XEUtils.isEqual(list.applied, filterDraft.value)) {
+      list.page = 1
+      list.applied = filterDraft.value
+    }
+    list.tagView = draftTagView.value
+    cancelFilters()
   }
   /** Commit a shortened result range without resetting valid page context.
    * @returns {void}
@@ -277,27 +389,31 @@ function createWorkspace() {
   }
 
   /** Bind a retrieval field to its active category without leaking between tabs.
-   * @template {'query'|'start'|'end'|'category'|'kind'|'period'} K
+   * @template {keyof import('../types.js').ListFilters} K
    * @param {K} field Category-local field.
-   * @returns {import('vue').WritableComputedRef<ReturnType<typeof listState>[K]>} Active filter binding.
+   * @param {import('../types.js').Navigation} [section] Section for type-specific constraints.
+   * @returns {import('vue').WritableComputedRef<import('../types.js').ListFilters[K]>} Active filter binding.
    */
-  function categoryFilter(field) {
+  function categoryFilter(field, section) {
     return computed({
       /** Read only the active category's saved value.
-       * @returns {ReturnType<typeof listState>[K]} Current constraint.
+       * @returns {import('../types.js').ListFilters[K]} Current constraint.
        */
       get() {
-        return filters.value[nav.value][field]
+        return filters.value[section ?? nav.value].applied[field]
       },
       /** Preserve each category's retrieval context independently.
-       * @param {ReturnType<typeof listState>[K]} value New constraint.
+       * @param {import('../types.js').ListFilters[K]} value New constraint.
        * @returns {void}
        */
       set(value) {
-        if (filters.value[nav.value][field] === value)
+        /** Scope a type-specific filter to its own page.
+         * @type {ReturnType<typeof listState>} */
+        const list = filters.value[section ?? nav.value]
+        if (list.applied[field] === value)
           return
-        filters.value[nav.value].page = 1
-        filters.value[nav.value][field] = value
+        list.page = 1
+        list.applied[field] = value
       },
     })
   }
@@ -306,7 +422,7 @@ function createWorkspace() {
    * @returns {string[]} Current topic intersection.
    */
   function getSelectedTags() {
-    return filters.value[nav.value].tags
+    return filters.value[nav.value].applied.tags
   }
   /** Replace topic selection atomically and reset only its category's page.
    * @param {string[]} values Exact topic names.
@@ -316,7 +432,7 @@ function createWorkspace() {
     if (values.length === selectedTags.value.length && values.every((value, index) => value === selectedTags.value[index]))
       return
     filters.value[nav.value].page = 1
-    filters.value[nav.value].tags = values
+    filters.value[nav.value].applied.tags = values
   }
   /** Add or remove one topic without changing other retrieval constraints.
    * @param {string} value Existing topic.
@@ -418,50 +534,98 @@ function createWorkspace() {
     return record.id === selectedId.value
   }
   /** Order before paginating so view switches and reader navigation agree.
-   * @returns {import('../../shared.js').NoteRecord[]} Notes by path, other results newest first.
+   * @returns {import('../../shared.js').NoteRecord[]} Matching records in the selected list order.
    */
   function filterRecords() {
+    /** Matching records are a fresh array; sorting never changes the snapshot.
+     * @type {import('../../shared.js').NoteRecord[]} */
+    const results = matchingRecords(filters.value[nav.value].applied)
+    if (results.length < 2)
+      return results
+    if (sort.value === 'path')
+      return results.sort(comparePaths)
+    if (sort.value === 'title-asc' || sort.value === 'title-desc') {
+      /** Natural ordering for numbered titles in the user's language.
+       * @type {Intl.Collator} */
+      const collator = new Intl.Collator(preferences.value?.language ?? 'zh-CN', { numeric: true })
+      /** Keep records with identical titles in snapshot order.
+       * @type {number} */
+      const direction = sort.value === 'title-asc' ? 1 : -1
+      return results.sort(/** Use the same display title as the card, table and reader.
+       * @param {import('../../shared.js').NoteRecord} left First record.
+       * @param {import('../../shared.js').NoteRecord} right Second record.
+       * @returns {number} Locale-aware display order.
+       */ (left, right) => direction * collator.compare(titleOf(left), titleOf(right)))
+    }
+    /** Explicit date sorts keep ties in snapshot order.
+     * @type {number} */
+    const direction = sort.value === 'oldest' ? 1 : -1
+    /** Modification time is independent of first collection and archival.
+     * @type {boolean} */
+    const updated = sort.value === 'updated'
+    /** Fall back to retained dates for records lacking a first-seen instant.
+     * @param {import('../../shared.js').NoteRecord} record Matching record.
+     * @returns {string} ISO instant or calendar date.
+     */
+    function recordDate(record) {
+      return (updated && record.updatedAt) || record.createdAt || record.archivedAt || record.date || ''
+    }
+    return results.sort(/** Compare the selected ISO dates without mutating the snapshot.
+     * @param {import('../../shared.js').NoteRecord} left First record.
+     * @param {import('../../shared.js').NoteRecord} right Second record.
+     * @returns {number} Date order in the selected direction.
+     */ (left, right) => {
+      /** First item's date in the selected column.
+       * @type {string} */
+      const a = recordDate(left)
+      /** Second item's date in the selected column.
+       * @type {string} */
+      const b = recordDate(right)
+      return a === b ? 0 : a < b ? -direction : direction
+    })
+  }
+  /** Use identical retrieval semantics for the drawer preview and applied list.
+   * @param {import('../types.js').ListFilters} conditions Committed or proposed constraints.
+   * @returns {import('../../shared.js').NoteRecord[]} Complete matching set before sorting.
+   */
+  function matchingRecords(conditions) {
     /** Normalize the search once, not for every candidate.
      * @type {string}
      */
     const keyword = query.value.trim().toLocaleLowerCase()
     /** A direct list fixes its type; other sections default to all three.
      * @type {import('../types.js').KindFilter} */
-    const kind = nav.value === 'article' || nav.value === 'link' || nav.value === 'note' ? nav.value : kindFilter.value
-    /** A new matching list may be sorted without rearranging the snapshot.
-     * @type {import('../../shared.js').NoteRecord[]} */
-    const results = records.value.filter(/** Apply the active retrieval constraints.
+    const kind = nav.value === 'article' || nav.value === 'link' || nav.value === 'note' ? nav.value : conditions.kind
+    return records.value.filter(/** Apply the active retrieval constraints.
      * @param {import('../../shared.js').NoteRecord} record Candidate record.
      * @returns {boolean} Whether every active filter matches.
-     */ record => (!kind || record.kind === kind) && matches(record, keyword))
-    if (nav.value === 'note')
-      return results.sort(comparePaths)
-    return XEUtils.orderBy(results, [
-      [record => record.archivedAt || record.date, 'desc'],
-      ['createdAt', 'desc'],
-    ])
+     */ record => (!kind || record.kind === kind) && matches(record, keyword, conditions))
   }
   /** Match metadata before reading source and collected text.
    * @param {import('../../shared.js').NoteRecord} record Candidate record.
    * @param {string} keyword Normalized keyword.
+   * @param {import('../types.js').ListFilters} conditions Committed or proposed constraints.
    * @returns {boolean} Whether every active filter matches.
    */
-  function matches(record, keyword) {
-    if (category.value !== '' && (record.category ?? null) !== category.value)
+  function matches(record, keyword, conditions) {
+    if (conditions.category !== '' && (record.category ?? null) !== conditions.category)
       return false
-    if (!selectedTags.value.every(tag => record.tags.includes(tag)))
+    for (/** Exact matches combine with AND.
+     * @type {string} */ const tag of conditions.tags) {
+      if (!record.tags.includes(tag))
+        return false
+    }
+    if (nav.value === 'article' && conditions.blog !== 'all' && conditions.blog !== (record.archivePath ? 'archived' : 'draft'))
       return false
-    if (nav.value === 'article' && blogFilter.value !== 'all' && blogFilter.value !== (record.archivePath ? 'archived' : 'draft'))
+    if (nav.value === 'link' && conditions.resource && (record.resourceType || 'unknown') !== conditions.resource)
       return false
-    if (nav.value === 'link' && resourceFilter.value && (record.resourceType || 'unknown') !== resourceFilter.value)
-      return false
-    if (nav.value === 'archives' || dateStart.value || dateEnd.value) {
+    if (nav.value === 'archives' || conditions.start || conditions.end) {
       /** Both the calendar and the archive use the same workspace-local day.
        * @type {string|undefined} */
       const day = archiveDays.value.get(record.id)
-      if (!day || !day.startsWith(period.value))
+      if (!day || !day.startsWith(conditions.period))
         return false
-      if ((dateStart.value && day < dateStart.value) || (dateEnd.value && day > dateEnd.value))
+      if ((conditions.start && day < conditions.start) || (conditions.end && day > conditions.end))
         return false
     }
     if (!keyword)
@@ -485,7 +649,7 @@ function createWorkspace() {
    * @returns {import('../types.js').TagView} In-memory disclosure and tag-name search.
    */
   function getTagView() {
-    return filters.value[nav.value].tagView
+    return draftTagView.value ?? filters.value[nav.value].tagView
   }
   /** Count viable next topics under every active article constraint.
    * @returns {import('../types.js').TagOption[]} Unselected topics ordered by prospective count and name.
@@ -494,11 +658,14 @@ function createWorkspace() {
     /** Duplicate source labels must not count a record twice.
      * @type {Map<string,number>} */
     const counts = new Map()
+    /** Selected names are displayed separately from prospective additions.
+     * @type {string[]} */
+    const selected = filterDraft.value?.tags ?? selectedTags.value
     for (/** Matching record already satisfies all current filters, including selected topics.
-     * @type {import('../../shared.js').NoteRecord} */ const record of filtered.value) {
+     * @type {import('../../shared.js').NoteRecord} */ const record of preview.value) {
       for (/** Unique topic within this record.
        * @type {string} */ const name of new Set(record.tags)) {
-        if (!selectedTags.value.includes(name))
+        if (!selected.includes(name))
           counts.set(name, (counts.get(name) || 0) + 1)
       }
     }
@@ -528,6 +695,8 @@ function createWorkspace() {
     /** Case-insensitive substring shared by all displayed options.
      * @type {string} */
     const query = tagView.value.query.trim().toLocaleLowerCase()
+    if (!query)
+      return candidateTags.value
     return candidateTags.value.filter(/** Match only the topic name, never article text.
      * @param {import('../types.js').TagOption} option Counted topic.
      * @returns {boolean} Whether its name contains the search text.
@@ -609,17 +778,7 @@ function createWorkspace() {
    * @returns {void}
    */
   function clearFilters() {
-    query.value = ''
-    clearTags()
-    dateStart.value = ''
-    dateEnd.value = ''
-    category.value = ''
-    kindFilter.value = ''
-    period.value = ''
-    if (nav.value === 'link')
-      resourceFilter.value = ''
-    if (nav.value === 'article')
-      blogFilter.value = 'all'
+    filters.value[nav.value] = listState()
   }
   /** Select an exact topic without changing any source content.
    * @param {string} value Existing record tag.
@@ -654,13 +813,20 @@ function createWorkspace() {
     filtered,
     pagedRecords,
     noteTree,
-    noteView,
+    listView,
+    sort,
     closedFolders,
     page,
     pageCount,
     tagView,
     tagOptions,
     tagCandidateCount,
+    filterDraft,
+    previewCount,
+    beginFilters,
+    resetFilters,
+    applyFilters,
+    cancelFilters,
     refresh,
     cancel,
     retry,

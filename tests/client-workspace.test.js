@@ -143,7 +143,6 @@ test('category pages survive reader and category switches, reset on filters and 
     store.resourceFilter = 'unknown'
     expect(store.page).toBe(1)
     store.page = 2
-    store.tagView.expanded = true
     store.tagView.query = '工作'
     expect(store.page).toBe(2)
     store.toggleTag('工作')
@@ -160,9 +159,8 @@ test('category pages survive reader and category switches, reset on filters and 
     expect(store.page).toBe(2)
     store.nav = 'article'
     expect(store.tagView.query).toBe('')
-    expect(store.tagView.expanded).toBe(false)
     store.nav = 'link'
-    expect(store.tagView).toEqual({ expanded: true, query: '工作' })
+    expect(store.tagView.query).toBe('工作')
     expect(store.selectedTags).toEqual(['工作'])
     store.clearTags()
     expect(store.page).toBe(1)
@@ -209,6 +207,96 @@ test('bookmark topics require every selected tag while preserving other filters 
   store.applyTag('TypeScript')
   expect(store.selectedTags).toEqual(['TypeScript'])
   expect(store.filtered.map(recordId)).toEqual(['vue-types'])
+})
+
+test('drawer previews all matching pages without committing tag, resource, keyword or pagination changes', /** Apply, reset and cancel operate on a single section-local transaction.
+ * @returns {void}
+ */ () => {
+  /** One intersecting topic occurs only beyond the first page.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = workspace()
+  store.snapshot.records = Array.from({ length: 26 }, /** Include one non-article and one candidate unique to page two.
+   * @param {unknown} _ Unused slot.
+   * @param {number} index Stable identity.
+   * @returns {import('../src/shared.js').NoteRecord} Matching bookmark.
+   */ (_, index) => record(String(index), {
+    resourceType: index === 25 ? 'tool' : 'article',
+    tags: ['Vue', index === 24 ? 'TypeScript' : '常规'],
+  }))
+  store.snapshot.records.push(record('other', { title: '不匹配', tags: ['Vue', 'TypeScript'], resourceType: 'article' }))
+  store.query = '示例'
+  store.applyTag('Vue')
+  store.page = 2
+  store.beginFilters()
+  store.filterDraft.resource = 'article'
+  store.tagView.query = 'ScR'
+  expect(store.previewCount).toBe(25)
+  expect(store.tagOptions).toEqual([{ name: 'TypeScript', count: 1 }])
+  store.filterDraft.tags.push('TypeScript')
+  expect(store.previewCount).toBe(1)
+  expect(store.selectedTags).toEqual(['Vue'])
+  expect(store.resourceFilter).toBe('')
+  expect(store.pagedRecords.map(recordId)).toEqual(['24', '25'])
+  store.cancelFilters()
+  expect(store.tagView.query).toBe('')
+  expect(store.page).toBe(2)
+  store.beginFilters()
+  store.applyFilters()
+  expect(store.page).toBe(2)
+  store.beginFilters()
+  store.filterDraft.resource = 'article'
+  store.filterDraft.tags.push('TypeScript')
+  store.applyFilters()
+  expect(store.page).toBe(1)
+  expect(store.filtered.map(recordId)).toEqual(['24'])
+  store.beginFilters()
+  store.resetFilters()
+  expect(store.previewCount).toBe(26)
+  expect(store.filtered.map(recordId)).toEqual(['24'])
+  store.applyFilters()
+  expect(store.query).toBe('示例')
+  expect(store.filtered).toHaveLength(26)
+})
+
+test('blog publication status previews use the proposed range and preserve empty intersections', /** Drafts have no archive day.
+ * @returns {void}
+ */ () => {
+  /** Overlapping tags with separate lifecycle states.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = workspace()
+  store.snapshot.records = [
+    record('draft', { kind: 'article', tags: ['草稿'] }),
+    record('blog', { kind: 'article', archivePath: 'blogs/blog.md', tags: ['归档'] }),
+  ]
+  store.nav = 'article'
+  store.beginFilters()
+  store.filterDraft.blog = 'draft'
+  expect(store.tagOptions).toEqual([{ name: '草稿', count: 1 }])
+  store.filterDraft.start = '2026-11-10'
+  expect(store.previewCount).toBe(0)
+  store.applyFilters()
+  expect(store.filtered).toEqual([])
+  store.blogFilter = 'archived'
+  expect(store.filtered.map(recordId)).toEqual(['blog'])
+})
+
+test('bookmark ordering uses retained display titles and first-seen dates rather than archive time', /** Compare the reader sequence to the selected display order.
+ * @returns {void}
+ */ () => {
+  /** Archived dates intentionally reverse first-seen chronology.
+   * @type {ReturnType<typeof useWorkspace>} */
+  const store = workspace()
+  store.snapshot.records = [
+    record('a', { title: 'A', collectedTitle: 'B', createdAt: '2026-02-01', archivedAt: '2026-02-02' }),
+    record('b', { title: 'B', collectedTitle: 'A', createdAt: '2026-01-01', archivedAt: '2026-03-01' }),
+  ]
+  expect(store.filtered.map(recordId)).toEqual(['a', 'b'])
+  store.sort = 'oldest'
+  expect(store.filtered.map(recordId)).toEqual(['b', 'a'])
+  store.sort = 'title-desc'
+  expect(store.filtered.map(recordId)).toEqual(['a', 'b'])
+  store.sort = 'title-asc'
+  expect(store.filtered.map(recordId)).toEqual(['b', 'a'])
 })
 
 test('topic candidates show prospective AND counts, exclude selected tags and respect all blog filters', /** Follow continued filtering without mixing discovery search with article retrieval.

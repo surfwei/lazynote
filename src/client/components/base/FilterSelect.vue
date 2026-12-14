@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import BaseIcon from './BaseIcon.vue'
 /** Options are presentation-only values from the existing category filters.
  * @type {{modelValue:string,label:string,options:{value:string,label:string}[]}}
  */
@@ -151,7 +152,7 @@ onBeforeUnmount(dispose)
 <template>
   <div class="source-filter">
     <button ref="trigger" class="filter-select-trigger" type="button" role="combobox" :aria-label="label" :aria-expanded="opened" aria-haspopup="listbox" :aria-controls="id" @click="toggle" @keydown.down.prevent="open" @keydown.up.prevent="open">
-      <span>{{ selected }}</span><span class="filter-select-chevron" aria-hidden="true">⌄</span>
+      <span>{{ selected }}</span><BaseIcon name="next" class="filter-select-chevron" />
     </button>
     <div :id="id" ref="panel" class="filter-select-panel" popover="auto" role="listbox" :aria-label="label" @toggle="onToggle" @keydown="onKeydown">
       <button v-for="option in options" :key="option.value" type="button" role="option" :aria-selected="option.value === modelValue" tabindex="-1" @click="choose(option.value)">
@@ -165,7 +166,8 @@ onBeforeUnmount(dispose)
 .filter-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: var(--row-height); border-bottom: 1px solid var(--muted); padding: 0 8px; background: var(--paper); font-size: .875rem; text-align: left; }
 .filter-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .filter-select-trigger[aria-expanded="true"] { border-color: var(--accent-rule); }
-.filter-select-chevron { flex: none; color: var(--muted); }
+.filter-select-chevron { color: var(--muted); transform: rotate(90deg); }
+.filter-select-trigger[aria-expanded="true"] .filter-select-chevron { transform: rotate(-90deg); color: var(--accent); }
 .filter-select-panel { position: fixed; inset: auto; margin: 0; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); font: inherit; box-shadow: var(--overlay-shadow); }
 .filter-select-panel button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: var(--row-height); padding: .375rem .75rem; text-align: left; font-size: .875rem; }
 .filter-select-panel button > span:first-child { min-width: 0; overflow-wrap: anywhere; }

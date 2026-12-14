@@ -1,8 +1,9 @@
 <script setup>
 import { inject, useId } from 'vue'
 import BaseIcon from '../../../components/base/BaseIcon.vue'
-import { titleOf } from '../../../presentation.js'
 import { displayDate, useWorkspace } from '../../../stores/workspace.js'
+import { titleOf } from '../../../titles.js'
+import SearchMatch from './SearchMatch.vue'
 
 /** The current page supplies the ordered contents of one directory.
  * @type {{entries:import('../../../types.js').NoteEntry[],depth:number}} */
@@ -35,7 +36,7 @@ function toggle(path) {
     <li v-for="(entry, index) in props.entries" :key="entry.path">
       <template v-if="entry.children">
         <button type="button" :aria-controls="`${id}-${index}`" :aria-expanded="!store.closedFolders.has(entry.path)" @click="toggle(entry.path)">
-          <BaseIcon name="next" />{{ entry.name }}
+          <BaseIcon name="next" /><span>{{ entry.name }}</span>
         </button>
         <NoteDirectory
           v-show="!store.closedFolders.has(entry.path)"
@@ -45,21 +46,46 @@ function toggle(path) {
         />
       </template>
       <RouterLink v-else :id="`record-${entry.record.id}`" :to="{ name: 'record', params: { id: entry.record.id } }" :title="entry.path" @click.left.exact="startReading">
-        <span>{{ titleOf(entry.record) }}<small v-if="entry.name.replace(/\.md$/i, '') !== entry.record.title">{{ entry.name }}</small></span>
-        <time :datetime="entry.record.date">{{ displayDate(entry.record.date, store.zone) }}</time>
+        <BaseIcon name="article" />
+        <div class="document">
+          <span>{{ titleOf(entry.record) }}</span>
+          <small v-if="entry.name.replace(/\.md$/i, '') !== entry.record.title">{{ entry.name }}</small>
+          <SearchMatch v-if="store.query.trim()" :record="entry.record" />
+        </div>
+        <time v-if="entry.record.date" :datetime="entry.record.date">{{ displayDate(entry.record.date, store.zone) }}</time>
       </RouterLink>
     </li>
   </ul>
 </template>
 
 <style scoped>
-.directory { background: var(--paper); }
-.nested { margin-inline-start: 1rem; border-inline-start: 1px solid var(--rule); }
-button, a { display: flex; align-items: center; gap: 8px; inline-size: 100%; min-block-size: var(--row-height); padding: calc(.5 * var(--space)) .75rem; border-block-end: 1px solid var(--rule); overflow-wrap: anywhere; text-align: start; }
+.directory { background: var(--paper); font-size: .875rem; }
+.nested { margin-inline-start: 1.5rem; border-inline-start: 1px solid var(--rule); }
+button, a {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  align-items: center;
+  gap: .25rem .75rem;
+  inline-size: 100%;
+  min-block-size: var(--row-height);
+  padding: calc(.5 * var(--space)) 1rem;
+  border-block-end: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
 button { background: var(--paper-inset); font-weight: 600; }
 button[aria-expanded="true"] i { transform: rotate(90deg); }
-a { justify-content: space-between; flex-wrap: wrap; color: var(--accent); }
+a { grid-template-columns: 1rem minmax(0, 1fr) auto; }
+a i { color: var(--muted); }
+.document > span { color: var(--accent); font-size: 1rem; }
+a:hover .document > span { text-decoration: underline; }
 button:hover, a:hover { background: var(--accent-wash); }
 button:focus-visible, a:focus-visible { outline-offset: -2px; }
-small, time { display: block; color: var(--muted); font: .875rem/1.5 var(--mono); }
+small, time { display: block; color: var(--muted); font: .8125rem/1.5 var(--mono); }
+@media (max-width: 42rem) {
+  .nested { margin-inline-start: .75rem; }
+  button, a { padding-inline: .75rem; column-gap: .5rem; }
+  a { grid-template-columns: 1rem minmax(0, 1fr); align-items: baseline; }
+  time { grid-column: 2; }
+}
 </style>

@@ -14,6 +14,7 @@ const emit = defineEmits(['change'])
 
 <template>
   <nav class="workspace-pagination" aria-label="列表分页">
+    <slot />
     <button :disabled="props.page === 1" aria-label="第一页" @click="emit('change', 1)">
       首页
     </button>

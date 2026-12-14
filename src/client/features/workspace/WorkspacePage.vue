@@ -1,360 +1,206 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch } from 'vue'
 import { useEventListener, useInterval } from 'vue-hooks-plus'
 import { useRoute } from 'vue-router'
 import BaseIcon from '../../components/base/BaseIcon.vue'
-import DateRangePicker from '../../components/base/DateRangePicker.vue'
 import FilterSelect from '../../components/base/FilterSelect.vue'
-import { categoryRoutes, kinds, resourceTypes } from '../../presentation.js'
+import { kinds } from '../../presentation.js'
 import { scrollToTop } from '../../router/index.js'
 import { useReading } from '../../stores/reading.js'
 import { useWorkspace } from '../../stores/workspace.js'
+import ArticleFilters from './components/ArticleFilters.vue'
 import CardGridSkeleton from './components/CardGridSkeleton.vue'
-import LibraryBrowse from './components/LibraryBrowse.vue'
 import NoteDirectory from './components/NoteDirectory.vue'
 import RecordCard from './components/RecordCard.vue'
-import ArticleFilters from './components/ArticleFilters.vue'
-import TopicLinks from './components/TopicLinks.vue'
+import RecordTable from './components/RecordTable.vue'
 import WorkspacePagination from './components/WorkspacePagination.vue'
+import WorkspaceReadStatus from './components/WorkspaceReadStatus.vue'
 
-/** All user filters and request state live in the shared store.
- * @type {ReturnType<typeof useWorkspace>}
- */
+/** Route changes select an independent list without resetting other sections.
+ * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
-/** Both the tree and the cards open the same complete, already sorted result set.
+/** Cards, tables and tree links capture the entire ordered sequence at activation.
  * @type {ReturnType<typeof useReading>} */
 const reading = useReading()
-provide('startReading', /** Capture only on activation, not on every filter change.
+provide('startReading', /** Save only on entry, never while typing.
  * @returns {void}
  */ () => reading.start(store.filtered.map(record => record.id)))
-/** Route metadata owns category selection, including direct entry with fresh state.
- * @type {ReturnType<typeof useRoute>}
- */
+/** Canonical section comes from route metadata, not from search state.
+ * @type {ReturnType<typeof useRoute>} */
 const route = useRoute()
-/** Keep the names of mixed browsing sections separate from record kinds.
+/** Mixed sections share the same tools as content types.
  * @type {Record<import('../../types.js').Navigation,string>} */
 const labels = {
   note: kinds.note.label, article: kinds.article.label, link: kinds.link.label,
   categories: '分类', tags: '标签', archives: '时间归档',
 }
-/** The side index shows only categories available in the active workspace.
- * @type {import('../../types.js').Navigation[]}
- */
-const navigation = ['note', 'article', 'link', 'categories', 'tags', 'archives']
-watch(routeCategory, selectCategory, { immediate: true, flush: 'sync' })
-/** An empty collection needs guidance, while an empty intersection needs a reset.
+/** Only path-backed notes can switch to the directory tree.
+ * @type {Record<import('../../types.js').ListView,string>} */
+const views = { tree: '目录树', cards: '卡片', table: '表格' }
+/** The table header and toolbar always reflect the same ordering.
+ * @type {{value:import('../../types.js').ListSort,label:string}[]} */
+const sorts = [
+  { value: 'newest', label: '最新收录' }, { value: 'oldest', label: '最早收录' },
+  { value: 'updated', label: '最近更新' }, { value: 'title-asc', label: '标题升序' }, { value: 'title-desc', label: '标题降序' },
+]
+/** The directory option is not offered for mixed results.
+ * @type {typeof sorts} */
+const noteSorts = [{ value: 'path', label: '目录顺序' }, ...sorts]
+/** Distinguish a new empty library from a search that found nothing.
  * @type {import('vue').ComputedRef<boolean>} */
-const hasFilters = computed(/** Check only the active section's constraints.
- * @returns {boolean} Whether clearing the current filters can change results.
- */ () => Boolean(store.query || store.selectedTags.length || store.dateStart || store.dateEnd
-  || store.kindFilter || store.category !== '' || store.period
+const constrained = computed(/** Include only conditions that affect this section.
+ * @returns {boolean} Whether a reset can change the result set.
+ */ () => Boolean(store.query.trim() || store.selectedTags.length || store.dateStart || store.dateEnd || store.kindFilter || store.category !== '' || store.period
   || (store.nav === 'link' && store.resourceFilter) || (store.nav === 'article' && store.blogFilter !== 'all')))
-/** Attach to App's shared list and reader scroll element.
- * @type {import('vue').Ref<HTMLElement|null>}
- */
-const root = ref(null)
-/** Desktop sidebar also owns the linked category filters' scroll position.
+/** The layout owns a single scroll surface.
  * @type {import('vue').Ref<HTMLElement|null>} */
-const sidebar = ref(null)
-/** Restore keyboard context to the result count after explicit pagination.
- * @type {import('vue').Ref<HTMLElement|null>}
- */
-const heading = ref(null)
-/** Share one container-width decision with the filter component and page layout.
+const root = ref(null)
+/** Restore keyboard context on explicit page changes.
+ * @type {import('vue').TemplateRef<HTMLElement>} */
+const heading = useTemplateRef('heading')
+/** Show a shortcut only after leaving the introductory area.
  * @type {import('vue').Ref<boolean>} */
-const narrow = ref(false)
-/** Show the floating return control only after meaningful scrolling.
- * @type {import('vue').Ref<boolean>}
- */
 const showTop = ref(false)
-/** Release responsive observers when this routed page leaves.
- * @type {ResizeObserver|null}
- */
-let observer = null
-/** At most one range recalculation is scheduled per animation frame.
- * @type {number}
- */
-let frame = 0
 
-watch(filterContext, revealFilteredResults, { flush: 'post' })
-
-/** Observe article constraints only; candidate-name search never moves article results.
- * @returns {(string|null)[]} Active category and its article-filter signature.
- */
-function filterContext() {
-  return [store.nav, store.query, JSON.stringify(store.selectedTags), store.dateStart, store.dateEnd, store.resourceFilter, store.blogFilter, store.category, store.kindFilter, store.period]
-}
-/** Reveal the first result without stealing filter focus or changing sidebar scroll.
- * @param {(string|null)[]} current New active constraints.
- * @param {(string|null)[]} previous Previous constraints.
- * @returns {void}
- */
-function revealFilteredResults(current, previous) {
-  if (current[0] !== previous[0] || !root.value || !heading.value)
-    return
-  /** Heading location in the shared scroll coordinate space.
-   * @type {number} */
-  const top = root.value.scrollTop + heading.value.getBoundingClientRect().top - root.value.getBoundingClientRect().top
-  /** Keep expanded filters in view while exposing the result heading and first card.
-   * @type {number} */
-  const visibleTop = root.value.scrollTop
-  if (top < visibleTop || top + 160 > visibleTop + root.value.clientHeight)
-    root.value.scrollTo({ top: Math.max(0, top - root.value.clientHeight + 160) })
-}
-/** Read only route metadata so retained filters never decide the active page.
- * @returns {import('../../types.js').Navigation|undefined} Declared section of the current list route.
- */
-function routeCategory() {
-  return route.meta.category
-}
-/** Select the routed category before rendering and leave reader titles to its own page.
- * @param {import('../../types.js').Navigation|undefined} category Section declared by a canonical list route.
+/** Select the destination before rendering a retained page.
+ * @param {import('../../types.js').Navigation|undefined} category Active list.
  * @returns {void}
  */
 function selectCategory(category) {
-  if (navigation.includes(category)) {
+  if (Object.hasOwn(labels, category)) {
     store.nav = category
     document.title = `${labels[category]} · 懒记`
   }
 }
-/** Change pages through the shared scroll root and restore keyboard context.
+/** Bring the new page into view without sending focus to the window.
  * @param {number} page Requested one-based page number.
- * @returns {Promise<void>} Completion after the new cards render.
+ * @returns {Promise<void>} Completion after results mount.
  */
 async function changePage(page) {
   store.page = page
   await nextTick()
-  root.value?.scrollTo({ top: 0 })
-  heading.value?.focus({ preventScroll: true })
+  root.value.scrollTop = 0
+  heading.value.focus({ preventScroll: true })
 }
-/** Throttle all scroll calculations to one animation frame.
+/** Move from the local search box to an actual visible result, respecting closed note folders.
+ * @param {KeyboardEvent} event Native input key, including IME composition.
  * @returns {void}
  */
-function scheduleScroll() {
-  if (!frame)
-    frame = requestAnimationFrame(updateRange)
+function enterResults(event) {
+  if (event.isComposing)
+    return
+  /** Use rendered order for directories rather than guessing the first reachable file.
+   * @type {HTMLAnchorElement|undefined} */
+  const result = Array.from(root.value.querySelectorAll('a[id^="record-"]')).find(link => link.getClientRects().length)
+  if (event.key === 'Enter')
+    result?.click()
+  else
+    result?.focus()
 }
-/** Update the floating return control after scrolling.
+/** A passive read of scrollTop avoids layout measurements during scrolling.
  * @returns {void}
  */
 function updateRange() {
-  frame = 0
-  showTop.value = (root.value?.scrollTop || 0) > 600
+  showTop.value = root.value.scrollTop > 600
 }
-/** Match the filter disclosure to the width available inside the app shell.
+/** Attach to the routed shell without resetting a saved list position.
  * @returns {void}
  */
-function measure() {
-  narrow.value = (root.value?.clientWidth || window.innerWidth) <= 900
-  scheduleScroll()
-}
-/** Attach layout resources, then read files without modifying the current scroll position.
- * @returns {Promise<void>} Completion of layout attachment.
- */
-async function mount() {
+function mount() {
   store.selectedId = ''
-  await nextTick()
   root.value = document.querySelector('[data-scroll-root]')
-  observer = new ResizeObserver(measure)
-  observer.observe(root.value)
-  measure()
+  updateRange()
   void store.refresh()
 }
-/** Commit both inclusive endpoints from one completed calendar selection.
- * @param {{start:string,end:string}} range Completed or explicitly cleared range.
- * @returns {void} Updates category-local filters in the same Vue render batch.
- */
-function setDateRange(range) {
-  store.dateStart = range.start
-  store.dateEnd = range.end
-}
-/** Release DOM measurements, pending frames and requests on page removal.
+watch(() => route.meta.category, selectCategory, { immediate: true, flush: 'sync' })
+watch(() => store.sort, /** Sorting from a sticky column header should reveal the new first row.
  * @returns {void}
- */
-function dispose() {
-  observer?.disconnect()
-  cancelAnimationFrame(frame)
-  store.cancel()
-}
-useEventListener('scroll', scheduleScroll, { target: root, passive: true })
+ */ () => root.value?.scrollTo({ top: 0 }))
+useEventListener('scroll', updateRange, { target: root, passive: true })
 useInterval(store.updateClock, 60000)
 onMounted(mount)
-onBeforeUnmount(dispose)
+onBeforeUnmount(store.cancel)
 </script>
 
 <template>
-  <div class="workspace-content" :class="{ 'workspace-content--narrow': narrow }">
-    <aside ref="sidebar" class="workspace-sidebar" aria-label="分类与筛选">
-      <h2 class="workspace-side-title">
-        浏览
-      </h2>
-      <nav class="content-tabs" aria-label="内容浏览">
-        <RouterLink
-          v-for="key in navigation"
-          :key="key"
-          :to="{ name: categoryRoutes[key] }"
-          active-class="active"
-          :aria-current="store.nav === key ? 'page' : undefined"
-        >
-          {{ labels[key] }}
-        </RouterLink>
-      </nav>
-      <ArticleFilters :key="store.nav" :narrow="narrow" :scroll-owner="sidebar">
-        <template #search>
-          <label class="search-field"><BaseIcon name="search" /><span class="sr-only">搜索标题、正文、公开描述、站点、作者或标签</span><input v-model="store.query" type="search" :placeholder="`搜索${kinds[store.nav]?.label || '当前列表'}…`"></label>
-        </template>
-        <div class="linked-filters">
-          <div class="date-filters" role="group" :aria-label="store.nav === 'note' ? '日期' : '归档日期'">
-            <DateRangePicker :key="store.nav" :start="store.dateStart" :end="store.dateEnd" :today="store.today" @change="setDateRange" />
-            <span v-if="store.nav !== 'link' && store.nav !== 'note' && (store.dateStart || store.dateEnd)" class="reader-hint">草稿无归档日期</span>
-          </div>
-          <FilterSelect v-if="store.nav === 'link'" v-model="store.resourceFilter" label="收藏资源类型" :options="[{ value: '', label: '全部资源类型' }, ...Object.entries(resourceTypes).map(([value, label]) => ({ value, label }))]" />
-          <fieldset v-if="store.nav === 'article'" class="archive-filters">
-            <legend class="sr-only">博客归档状态</legend>
-            <label :class="{ active: store.blogFilter === 'all' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="all">全部</label>
-            <label :class="{ active: store.blogFilter === 'draft' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="draft">草稿</label>
-            <label :class="{ active: store.blogFilter === 'archived' }"><input v-model="store.blogFilter" type="radio" name="blog-filter" value="archived">已归档</label>
-          </fieldset>
-        </div>
-      </ArticleFilters>
-    </aside>
-    <div class="workspace-results">
-      <header ref="heading" class="collection-heading" tabindex="-1">
-        <div class="collection-intro">
-          <h1>{{ labels[store.nav] }}</h1>
-          <span v-if="store.snapshot" role="status">{{ store.filtered.length }} 条 · 每页 24 条</span>
-          <p v-if="store.nav !== 'categories' && store.nav !== 'tags'" class="workflow-note">
-            <template v-if="store.nav === 'link'">
-              在 <code>links.md</code> 每行写一个网址。收藏：<code>lazynote link</code>
-            </template>
-            <template v-else-if="store.nav === 'article'">
-              在 <code>drafts/</code> 写草稿。归档：<code>lazynote blog 文件.md</code>
-            </template>
-            <template v-else-if="store.nav === 'note'">
-              在 <code>notes/</code> 中按目录存放 Markdown 笔记。
-            </template>
-            <template v-else>
-              按笔记收录日期、博客和收藏归档日期浏览，不含草稿。
-            </template>
-          </p>
-        </div>
-        <div class="collection-actions">
-          <div v-if="store.nav === 'note'" role="group" aria-label="笔记视图" class="note-views">
-            <button type="button" :aria-pressed="store.noteView === 'tree'" @click="store.noteView = 'tree'">目录树</button>
-            <button type="button" :aria-pressed="store.noteView === 'cards'" @click="store.noteView = 'cards'">卡片</button>
-          </div>
-          <button
-            v-if="hasFilters"
-            class="text-button"
-            @click="store.clearFilters"
-          >
-            清除筛选
-          </button>
-          <WorkspacePagination
-            v-if="store.snapshot && store.pageCount > 1"
-            class="workspace-pagination--top"
-            :page="store.page"
-            :page-count="store.pageCount"
-            @change="changePage"
-          />
-        </div>
-      </header>
-      <TopicLinks heading="常用主题" />
-      <div v-if="store.error" class="notice notice-error" role="alert">
-        <span>{{ store.snapshot ? "刷新失败，保留上次内容。" : "读取失败。" }} {{ store.error }}</span><button class="text-button" @click="store.retry">
-          重试
-        </button>
+  <div class="workspace-results">
+    <header ref="heading" tabindex="-1" class="collection-heading">
+      <div class="collection-intro">
+        <h1>{{ labels[store.nav] }}</h1>
+        <span v-if="store.snapshot" role="status">{{ store.filtered.length }} 条</span>
       </div>
-      <div v-if="store.notice" class="notice" role="status">
-        <span>{{ store.notice }}</span><button class="icon-button" aria-label="关闭提示" @click="store.notice = ''">
-          <BaseIcon name="close" />
-        </button>
-      </div>
-      <div v-if="store.loading && store.elapsed >= 3" class="notice" role="status">
-        <span>正在读取本地文件…</span><template v-if="store.elapsed >= 8">
-          <button class="text-button" @click="store.cancel">
-            取消读取
-          </button><button class="text-button" @click="store.retry">
-            重试
+      <div class="list-views" role="group" :aria-label="`${labels[store.nav]}视图`">
+        <template v-for="(label, mode) in views" :key="mode">
+          <button v-if="mode !== 'tree' || store.nav === 'note'" type="button" :aria-label="label" :title="label" :aria-pressed="store.listView === mode" @click="store.listView = mode">
+            <BaseIcon :name="mode" /><span>{{ label }}</span>
           </button>
         </template>
       </div>
-    <LibraryBrowse v-if="store.snapshot && !kinds[store.nav]" />
-    <span class="sr-only" role="status">{{ !store.snapshot && store.loading && store.elapsed < 3 ? '正在读取本地文件…' : '' }}</span>
+    </header>
+    <div class="filter-toolbar">
+      <label class="search-field">
+        <BaseIcon name="search" />
+        <input v-model="store.query" type="search" :aria-label="`搜索${labels[store.nav]}`" :placeholder="`搜索${kinds[store.nav]?.label || '当前列表'}…`" @keydown.down="enterResults" @keydown.enter="enterResults">
+      </label>
+      <FilterSelect v-model="store.sort" label="排序方式" :options="store.nav === 'note' ? noteSorts : sorts" />
+      <ArticleFilters :key="store.nav" />
+    </div>
+    <WorkspaceReadStatus />
+    <div v-if="store.notice" class="notice" role="status">
+      <span>{{ store.notice }}</span><button class="icon-button" aria-label="关闭提示" @click="store.notice = ''"><BaseIcon name="close" /></button>
+    </div>
     <CardGridSkeleton v-if="!store.snapshot && store.loading" />
-    <section v-else-if="!store.snapshot" class="results-empty">
-      <h2>尚未读取</h2>
-      <button class="button" @click="store.refresh">
-        重新读取
-      </button>
-    </section>
-    <section v-else-if="!store.filtered.length && !hasFilters" class="results-empty">
-      <h2>{{ `暂无${labels[store.nav]}记录` }}</h2>
-      <button class="text-button" @click="store.refresh">刷新文件</button>
-    </section>
-    <section v-else-if="!store.filtered.length" class="results-empty">
-      <h2>没有匹配内容</h2>
-      <button class="text-button" @click="store.clearFilters">
-        清除筛选
-      </button>
-    </section>
-    <section v-else-if="store.nav === 'note' && store.noteView === 'tree'" aria-label="笔记目录树" :aria-busy="store.loading">
-      <NoteDirectory :entries="store.noteTree" />
-    </section>
-    <section v-else class="card-browser card-grid" aria-label="内容卡片" :aria-busy="store.loading">
-      <RecordCard v-for="record in store.pagedRecords" :key="record.id" :record="record" />
-    </section>
-    <WorkspacePagination
-      v-if="store.snapshot && store.pageCount > 1"
-      :page="store.page"
-      :page-count="store.pageCount"
-      @change="changePage"
-    />
-    <div v-if="store.loading && store.snapshot" class="local-loading" role="status">
-      <BaseIcon name="refresh" class="spinning" />刷新中
-    </div>
-    </div>
+    <template v-else-if="store.snapshot">
+      <section v-if="!store.filtered.length" class="results-empty">
+        <template v-if="constrained">
+          <h2>没有找到匹配的{{ kinds[store.nav]?.label || '内容' }}</h2>
+          <p v-if="store.dateStart || store.dateEnd">试试扩大日期范围。</p>
+          <p v-else-if="store.selectedTags.length">试试移除部分标签。</p>
+          <p v-else>试试更短的关键词，或调整筛选条件。</p>
+          <button class="text-button" @click="store.clearFilters">清除搜索和筛选</button>
+        </template>
+        <template v-else>
+          <h2>暂无{{ labels[store.nav] }}记录</h2>
+          <button class="text-button" @click="store.refresh">刷新文件</button>
+        </template>
+      </section>
+      <WorkspacePagination v-if="store.pageCount > 1" class="workspace-pagination--top" :page="store.page" :page-count="store.pageCount" @change="changePage" />
+      <section v-if="store.filtered.length && store.listView === 'tree'" aria-label="笔记目录树" :aria-busy="store.loading">
+        <NoteDirectory :entries="store.noteTree" />
+      </section>
+      <RecordTable v-else-if="store.filtered.length && store.listView === 'table'" :label="labels[store.nav]" :records="store.pagedRecords" :aria-busy="store.loading" />
+      <section v-else-if="store.filtered.length" class="card-browser card-grid" aria-label="内容卡片" :aria-busy="store.loading">
+        <RecordCard v-for="record in store.pagedRecords" :key="record.id" :record="record" />
+      </section>
+      <WorkspacePagination v-if="store.pageCount > 1" :page="store.page" :page-count="store.pageCount" @change="changePage"><span>每页 24 条</span></WorkspacePagination>
+    </template>
+    <button v-if="showTop" class="back-top icon-button" aria-label="返回顶部" @click="scrollToTop"><BaseIcon name="top" /></button>
   </div>
-  <button
-    v-if="showTop"
-    class="back-top icon-button"
-    aria-label="返回顶部"
-    @click="scrollToTop"
-  >
-    <BaseIcon name="top" />
-  </button>
 </template>
 
 <style scoped>
-.workspace-results { min-inline-size: 0; }
-.workspace-sidebar {
-  position: sticky;
-  inset-block-start: 16px;
-  min-inline-size: 0;
-  max-block-size: calc(100dvh - 96px);
-  padding: var(--space) .75rem;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  border: 1px solid var(--rule);
-  background: var(--paper-inset);
+.workspace-results { padding: 1.5rem clamp(1rem, 2vw, 2rem) 3rem; container: library / inline-size; }
+.collection-heading, .collection-intro, .list-views, .list-views button, .filter-toolbar { display: flex; align-items: center; }
+.collection-heading:focus { outline: none; }
+.collection-intro { gap: .75rem; }
+.collection-intro h1 { margin: 0; }
+.collection-intro span { font-variant-numeric: tabular-nums; }
+.list-views button { min-block-size: var(--row-height); padding-inline: .875rem; gap: .5rem; border-bottom: 2px solid var(--rule); white-space: nowrap; }
+.list-views button:hover { background: var(--paper-inset); color: var(--ink); }
+.list-views button[aria-pressed="true"] { background: var(--paper); color: var(--accent); font-weight: 600; border-color: var(--accent-rule); }
+.filter-toolbar { flex-wrap: wrap; gap: .5rem; margin-block-end: var(--space); }
+.search-field { background: var(--paper); min-block-size: var(--row-height); padding-inline: .875rem; }
+.search-field input { min-block-size: calc(var(--row-height) - 1px); }
+.source-filter { inline-size: 9rem; }
+.workspace-pagination--top { justify-content: flex-end; margin: -.375rem 0 .625rem; }
+.workspace-pagination--top :deep(button) { min-height: 2rem; border: none; background: transparent; }
+.workspace-pagination--top :deep(button:not(:disabled)) { color: var(--accent); }
+@container library (width < 35rem) {
+  .list-views button { padding-inline: .875rem; min-height: 44px; }
+  .list-views span { display: none; }
+  .search-field { flex-basis: 100%; }
+  .source-filter { flex: 1; max-width: none; }
+  .workspace-pagination--top { justify-content: center; margin-top: 0; }
+  .workspace-pagination--top :deep(button) { min-height: 44px; }
 }
-.workspace-sidebar > .content-tabs + * {
-  margin-block-start: var(--space);
-  padding-block-start: var(--space);
-  border-block-start: 1px solid var(--rule);
-}
-.workspace-side-title { margin-block-end: 8px; color: var(--muted); font-size: .875rem; font-weight: 600; }
-.linked-filters { display: contents; }
-.linked-filters .date-filters { margin: 0; gap: 8px; align-items: stretch; min-inline-size: 0; }
-.linked-filters .reader-hint { margin: 0; }
-.workspace-content--narrow .workspace-sidebar { position: static; max-block-size: none; overflow: visible; }
-.workspace-content--narrow .workspace-side-title { display: none; }
-.content-tabs [aria-current="page"] { border-inline-start: 3px solid var(--accent-rule); font-weight: 600; }
-.workspace-content--narrow .content-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.workspace-content--narrow .content-tabs a { justify-content: center; padding-inline: 4px; white-space: normal; text-align: center; }
-.note-views { display: inline-flex; }
-.note-views button { padding-inline: 16px; min-block-size: var(--row-height); color: var(--ink); border-block-end: 2px solid var(--rule); }
-.note-views button:hover { background: var(--paper-inset); }
-.note-views button[aria-pressed="true"] { border-color: var(--accent-rule); background: var(--accent-wash); color: var(--accent); font-weight: 600; }
 </style>

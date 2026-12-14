@@ -3,10 +3,13 @@
 /** @typedef {{name:string,path:string,children:NoteEntry[],record?:never}|{name:string,path:string,record:import('../shared.js').NoteRecord,children?:never}} NoteEntry */
 /** @typedef {'all' | 'draft' | 'archived'} BlogFilter */
 /** @typedef {'' | import('../shared.js').ResourceType} ResourceFilter */
-/** @typedef {{expanded:boolean,query:string}} TagView */
+/** @typedef {'tree'|'cards'|'table'} ListView */
+/** @typedef {'newest'|'oldest'|'updated'|'title-asc'|'title-desc'|'path'} ListSort */
+/** @typedef {{start:string,end:string,period:string,category:string|null,kind:KindFilter,tags:string[],blog:BlogFilter,resource:ResourceFilter}} ListFilters */
+/** @typedef {{query:string}} TagView */
 /** @typedef {{name:string,count:number}} TagOption */
 /** @typedef {{label: string, icon: string}} KindInfo */
-/** @typedef {'article'|'link'|'refresh'|'close'|'search'|'arrow'|'check'|'circle'|'top'|'calendar'|'previous'|'next'} IconName */
+/** @typedef {'article'|'link'|'refresh'|'close'|'search'|'arrow'|'check'|'circle'|'top'|'calendar'|'previous'|'next'|'home'|'recent'|'note'|'categories'|'tags'|'settings'|'menu'|'filter'|'table'|'cards'|'tree'|'list'|'toc'|'focus'|'more'|'back'|'collapse'|'expand'} IconName */
 /**
  * Reuse the backend envelope rather than maintaining a second response shape.
  * @template T
@@ -38,13 +41,20 @@
  * @property {import('vue').ComputedRef<string>} today Current calendar date in the workspace zone.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord|undefined>} selected Current readable record.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} filtered Complete matching records in reading order before pagination.
- * @property {import('vue').Ref<'tree'|'cards'>} noteView Presentation of the same ordered notes.
+ * @property {import('vue').WritableComputedRef<ListView>} listView Presentation of the active section, independent of retrieval.
+ * @property {import('vue').WritableComputedRef<ListSort>} sort Current section's ordering.
+ * @property {import('vue').Ref<ListFilters|null>} filterDraft Pending choices, only while filtering.
+ * @property {import('vue').ComputedRef<number>} previewCount Matches after applying pending choices.
+ * @property {()=>void} beginFilters Start from active choices.
+ * @property {()=>void} resetFilters Clear draft choices only.
+ * @property {()=>void} cancelFilters Discard changes.
+ * @property {()=>void} applyFilters Commit draft to this section.
  * @property {import('vue').ComputedRef<NoteEntry[]>} noteTree Current page grouped by source directory.
  * @property {import('vue').Ref<Set<string>>} closedFolders Collapsed directory paths retained across reader navigation.
  * @property {import('vue').ComputedRef<import('../shared.js').NoteRecord[]>} pagedRecords Current-page records in result order.
  * @property {import('vue').WritableComputedRef<number>} page One-based category-local page number.
  * @property {import('vue').ComputedRef<number>} pageCount Number of matching pages, at least one.
- * @property {import('vue').ComputedRef<TagView>} tagView Category-local narrow-screen disclosure and tag-name search.
+ * @property {import('vue').ComputedRef<TagView>} tagView Current draft or committed tag-name search.
  * @property {import('vue').ComputedRef<TagOption[]>} tagOptions Name-matched unselected topics ordered by prospective AND result count and name.
  * @property {import('vue').ComputedRef<number>} tagCandidateCount Viable unselected topics before the independent name search.
  * @property {()=>Promise<void>} refresh Deduplicated file refresh preserving existing context.
