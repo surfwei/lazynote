@@ -17,7 +17,7 @@ const usage = `用法：lazynote <命令>
   tag 文件.md   为指定原稿或已归档文章生成标签，不归档
   blog 文件.md  归档根目录博客，成功后移走原稿，不调用 AI
   archive       仅刷新已归档文章的本地正文和标签
-  web           启动本机只读网页
+  web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
   publish 仓库目录 --preview  只读预览新增、变更和撤下范围
   update        按安装来源升级 LazyNote 自身
@@ -188,20 +188,16 @@ async function main() {
     if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--template'))
       throw new Error(usage)
   }
-  else if (process.argv.length !== 3 || ![
-    'link',
-    'archive',
-    'web',
-  ].includes(command || '')) {
-    throw new Error(usage)
-  }
-  if (command === 'web') {
+  else if (command === 'web') {
     /** Load frontend tooling only for web, leaving tag and archive independent from the web server.
      * @type {typeof import('./server.js')}
      */
     const { start } = await import('./server.js')
-    await start()
+    await start(process.argv.slice(3))
     return
+  }
+  else if (command !== 'archive' || process.argv.length !== 3) {
+    throw new Error(usage)
   }
   /** File operations initialize only after an explicit content operation was selected.
    * @type {[typeof import('./config.js'), typeof import('./workspace.js')]}
