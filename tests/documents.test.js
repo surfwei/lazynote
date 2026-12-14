@@ -47,14 +47,13 @@ test('BOM and leading whitespace cannot hide privacy, locks or custom metadata d
     expect(tagger.mock.calls[0][0]).toEqual({ title: '标题', content: '正文' })
     expect(await store.read('notes/a.md')).toMatch(/^\uFEFF \r\n  ---\r\n[^]*private: true[^]*custom: 保密[^]*---\r\n正文$/)
     expect(await store.blog('a')).toMatchObject({ processed: 1 })
-    /** Both copies must stay outside the public set even after explicit allowlisting.
+    /** Both copies must stay private even with no excluded paths.
      * @type {import('../src/shared.js').NoteRecord} */
     const blog = (await store.snapshot()).records.find(/** Select the independent copy.
      * @param {import('../src/shared.js').NoteRecord} record Live file.
      * @returns {boolean} Whether the file is archived.
      */ record => record.archivePath)
     expect(await store.read(blog.archivePath)).toContain('cover: ../../../assets/a.png')
-    await writeFile(join(root, 'publish.txt'), blog.archivePath)
     expect(await selectPublication(store, parseSeo(await store.read('config/seo.yml')))).toMatchObject({ articles: [], notes: [] })
   })
 
@@ -246,7 +245,6 @@ test('an edited archive title wins over both the old index and the original draf
      * @type {string} */
     const edited = (await store.read(blog.archivePath)).replace('title: 初稿', 'title: 定稿')
     await writeFile(join(root, blog.archivePath), edited)
-    await writeFile(join(root, 'publish.txt'), blog.archivePath)
     expect((await store.snapshot()).records).toMatchObject([{ title: '定稿' }])
     expect((await selectPublication(store, parseSeo(await store.read('config/seo.yml')))).articles).toMatchObject([{ title: '定稿' }])
     expect(await store.archive()).toMatchObject({ processed: 1, failed: 0 })
@@ -286,7 +284,7 @@ test('a migrated draft keeps its marker identity across edits and moves; copies 
     expect(view.records).toContainEqual(expect.objectContaining({ id, source: 'drafts/新稿.md', content: '新正文' }))
     expect(view.records).toContainEqual(expect.objectContaining({ id: blog.id, archivePath: blog.archivePath, content: '归档正文' }))
     expect(view.records).toContainEqual(expect.objectContaining({ kind: 'note', content: '独立笔记' }))
-    expect(await readFile(join(root, 'publish.txt'), 'utf8')).toBe('')
+    await expect(readFile(join(root, 'publish.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
 test('a linked tree or file cannot expose internal content or hide unrelated safe documents', /** Refuse symlinks at multiple depths and hidden internal paths.

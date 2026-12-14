@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument } from 'yaml'
-import { checkedFile, previewPublication, publicationAllowlist } from './publication.js'
+import { checkedFile, previewPublication } from './publication.js'
 import { validateTaxonomy } from './taxonomy.js'
 import { publicationExclusions, publicationMapping } from './publication-rules.js'
 import { parseSeo, validateSeo } from './seo.js'
@@ -14,7 +14,7 @@ import { WorkspaceError } from './workspace.js'
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 /** Only the form's fixed filenames can reach the filesystem.
  * @type {string[]} */
-const files = ['config/seo.yml', 'config/publish.yml', 'publish.txt', 'config/settings.yml', 'config/taxonomy.yml']
+const files = ['config/seo.yml', 'config/publish.yml', 'config/settings.yml', 'config/taxonomy.yml']
 
 /** Match the publisher's regular-file checks even when the editor has replaced a path.
  * @param {Workspace} workspace Local workspace.
@@ -74,12 +74,12 @@ function exclusions(raw) {
  * @param {Awaited<ReturnType<typeof snapshot>>} state Private snapshot.
  * @returns {object} Current form.
  */
-function project({ revision, raw: [seo, rules, manifest, , dictionary] }) {
+function project({ revision, raw: [seo, rules, , dictionary] }) {
   try {
     /** The same snapshot determines both legacy ownership and the submitted revision.
      * @type {import('./taxonomy.js').Taxonomy} */
     const taxonomy = validateTaxonomy(dictionary === null ? {} : publicationMapping(dictionary))
-    return { revision, seo: parseSeo(seo, taxonomy), exclude: exclusions(rules), manifest: manifest ?? '' }
+    return { revision, seo: parseSeo(seo, taxonomy), exclude: exclusions(rules) }
   }
   catch (error) {
     throw new WorkspaceError(error.message)
@@ -118,11 +118,9 @@ function prepare([seo, rules], body) {
   const exclude = exclusions(rules)
   if (exclude === null && body.replaceInvalid !== true)
     throw new WorkspaceError('config/publish.yml 缺失或无效，请先修复文件或确认重设排除列表。')
-  if (!Array.isArray(body.exclude) || typeof body.manifest !== 'string' || !body.seo
-    || Object.keys(body).length !== (exclude === null ? 5 : 4))
-    throw new WorkspaceError('请提交站点设置、笔记排除列表和博客与收藏许可。')
+  if (!Array.isArray(body.exclude) || !body.seo || Object.keys(body).length !== (exclude === null ? 4 : 3))
+    throw new WorkspaceError('请仅提交站点设置和发布排除列表。')
   try {
-    publicationAllowlist(body.manifest)
     /** Verify serialized YAML against the same rules as a direct file edit.
      * @type {string} */
     const nextSeo = patch(seo, parseSeo(seo), validateSeo(body.seo))
@@ -131,7 +129,7 @@ function prepare([seo, rules], body) {
      * @type {string} */
     const nextRules = patch(exclude === null ? null : rules, { exclude }, { exclude: body.exclude })
     publicationExclusions(nextRules)
-    return [nextSeo, nextRules, body.manifest]
+    return [nextSeo, nextRules]
   }
   catch (error) {
     throw new WorkspaceError(error.message)

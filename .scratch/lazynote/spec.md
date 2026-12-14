@@ -8,7 +8,7 @@ Markdown 原文件承担网址记录与文章写作，显式命令整理收藏�
 
 ## Solution
 
-固定入口为 `links.md`，博客在内容根目录由用户自行命名。显式执行 `link`、`tag 文件.md`、`blog 文件.md` 或 `archive`；没有隐式处理、定时任务或网页写入。`publish` 显式导出选定的收藏和博客到独立发布检出。
+固定入口为 `links.md`，博客在内容根目录由用户自行命名。显式执行 `link`、`tag 文件.md`、`blog 文件.md` 或 `archive`；没有隐式处理、定时任务或网页写入。`publish` 按 config/publish.yml 的 exclude 黑名单导出未排除且非私有的笔记、收藏摘要和归档博客到独立发布检出。
 
 旧待办工作流和 Habitica 同步停用，不提供迁移。现有 `todos.md`、`dones/` 和 Habitica 账号数据不会因移除此功能而被自动删除或修改。
 

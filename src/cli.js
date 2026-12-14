@@ -28,7 +28,7 @@ const usage = `用法：lazynote <命令>
   tags merge 原词 目标词 [--apply [修订]]  预览合并，保留目标地址及双方别名
   web [--port 端口] [--open]  启动或复用本机只读网页，默认从 4310 开始；--open 打开浏览器
   setting [--port 端口] [--open]  单独启动设置中心，默认从 4320 开始；请勿分享授权地址
-  publish 仓库目录  仅导出明确选中的内容到单独的 Git 仓库，不推送
+  publish 仓库目录  按 config/publish.yml 排除私有内容后导出到独立 Git 仓库，不推送
   publish 仓库目录 --preview  只读预览新增、变更和撤下范围
   update        按安装来源升级 LazyNote 自身
   -v            显示当前版本（也支持 --version）

@@ -141,14 +141,14 @@ lazynote web
 
 ### 公开发布到 GitHub Pages
 
-公开站点与本机只读网页是两回事。先创建一个单独的公开 GitHub 仓库，再将它克隆到私有内容目录之外；将 `ORG/REPO` 换成你的仓库：
+公开站点沿用 `lazynote web` 的界面，但只读取导出的公开内容，不连接本机服务，不含本机历史、草稿和文件维护操作。公开首页默认展示博客卡片，收藏直接打开原网址。更新界面后需要重新导出并部署。先创建一个单独的公开 GitHub 仓库，再将它克隆到私有内容目录之外；将 `ORG/REPO` 换成你的仓库：
 
 ```sh
 git clone https://github.com/ORG/REPO.git "$HOME/Documents/public-notes"
 cd "$HOME/Documents/my-notes"
 ```
 
-**新增笔记可能被公开。** `config/publish.yml` 的 `exclude` 是笔记排除清单；`exclude: []` 表示不排除任何笔记。规则缺失或损坏不能放行笔记。敏感文件在 YAML 文件头设置 `private: true`。草稿永不公开。
+**新增笔记、博客和收藏可能被公开。** `config/publish.yml` 的 `exclude` 统一排除笔记、博客、收藏和附件；`exclude: []` 不排除任何路径。规则缺失或损坏时不放行任何内容。敏感文件在 YAML 文件头设置 `private: true`。草稿永不公开。
 
 `lazynote init` 会补齐 `.github/workflows/pages.yml` 和黑名单文件，重复执行保留自定义工作流与排除规则。工作流只组装已导出且通过清单校验的站点，不是上传私人仓库的授权。不要把整个内容根目录推送到公开仓库。示例：
 
@@ -160,13 +160,9 @@ exclude:
 
 无法可靠判断隐私标记的 YAML 文件头也会阻止相应内容公开。修改规则后先看预览，再决定是否导出。
 
-在私有内容根目录编辑 `publish.txt`，每行放一个已审核的博客或收藏归档相对路径，例如：
+旧版升级：先备份 `publish.txt`。将未列入旧清单的博客和收藏路径加入现有 `exclude`，然后将旧清单移出工作区。旧清单仍存在时，预览和导出都会中止，避免把旧版仅适用于笔记的排除规则误用于全部内容。新增归档以后无需单独授权，务必检查预览。
 
-```text
-# 逐篇检查后才加入白名单
-blogs/2026/11/我的文章.md
-links/2026/11/参考资料-稳定标识.md
-```
+例如，可在同一 `exclude` 列表追加 `blogs/2026/01/私人.md`、`links/2026/02/` 或 `assets/私人/`。
 
 ```sh
 lazynote publish "$HOME/Documents/public-notes" --preview
@@ -192,7 +188,7 @@ git diff --cached
 
 审查无误后自行提交，并推送到 `master`。首次部署时，在 GitHub 仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**。只有推送到 `master` 会自动触发工作流，也可在 **Actions** 中选 `master` 手动运行；成功后的站点地址以部署结果为准。
 
-**公开仓库和 Git 历史都可被他人读取。** 撤下博客或收藏需从 `publish.txt` 删除，撤下笔记需排除或标记私有。重新预览、导出、提交并推送，只能更新当前站点，不能清除旧提交、已有副本或缓存。
+**公开仓库和 Git 历史都可被他人读取。** 撤下内容请在 `config/publish.yml` 排除相应路径或标记私有。重新预览、导出、提交并推送，只能更新当前站点，不能清除旧提交、已有副本或缓存。
 
 ## 4. 收藏：links.md
 
@@ -326,7 +322,7 @@ notes/                      自行组织的独立笔记
 drafts/                     未归档草稿
 assets/                     本地附件
 config/                     设置、词典、模型、偏好、SEO 与发布规则
-publish.txt                  博客和收藏的逐条授权
+config/publish.yml          笔记、博客、收藏和附件共用的发布黑名单
 links/年/月/标题-稳定标识.md    收藏链接、资源元信息、可用正文与标签
 blogs/年/月/原文件名.md        已归档博客
 .lazynote/                  索引、稳定标识、时间与原文历史

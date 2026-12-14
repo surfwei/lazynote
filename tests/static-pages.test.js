@@ -51,7 +51,6 @@ Read [my notes](../../../notes/field.md), **then** go outside.
 <!-- EDITOR -->
 <script>alert(1)</script>
 <!-- lazynote:end -->\n`)
-  await workspace.atomic('publish.txt', 'blogs/2026/04/report.md\n')
 })
 afterEach(/** Remove only this test's fixture.
  * @returns {Promise<void>} Deletes all generated artifacts.
@@ -153,7 +152,7 @@ topics:
   expect(sitemap).toContain(`<loc>${mount}blogs/report/</loc>`)
   expect(sitemap).toContain(`<loc>${mount}notes/field/</loc>`)
   expect(sitemap).not.toMatch(/hidden|Maybe|archives|categories|tags\/JS\//)
-  await workspace.atomic('publish.txt', '')
+  await workspace.atomic('config/publish.yml', 'exclude: [blogs/]\n')
   await workspace.atomic('notes/field.md', '---\ntitle: Notes\nslug: field\ntags: [JS]\n---\nNow alone.')
   await publishSite(workspace, checkout)
   expect((await page('tags/js')).querySelector('meta[name="robots"]').content).toContain('noindex')

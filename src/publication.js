@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFi
 import { join, posix, relative, resolve, sep } from 'node:path'
 import lockfile from 'proper-lockfile'
 import { publicResourceLink } from './collector.js'
+import { documentPaths } from './documents.js'
 import { buildSite } from './publication-site.js'
 import { documentRoutes } from './publication-records.js'
 import { readTaxonomy } from './taxonomy.js'
@@ -166,28 +167,27 @@ async function selectNotes(workspace, records, ids, warnings, excluded) {
   return notes
 }
 
-/** Validate the settings form and the actual selection against the same archive path policy.
- * @param {string} manifest Contents of publish.txt.
- * @returns {Map<string,number>} Archive paths and their source line numbers.
- * @throws {Error} Rejects invalid or duplicate authorizations.
+/** GitHub Actions has the archive files but not the private workspace index.
+ * @param {Workspace} workspace Guarded content tree.
+ * @param {(path:string)=>boolean} excluded Shared publication blacklist.
+ * @returns {AsyncGenerator<string>} Eligible archive paths, never drafts or loose Markdown.
  */
-export function publicationAllowlist(manifest) {
-  /** Paths allowlisted by the user, with source line numbers.
-   * @type {Map<string,number>} */
-  const selected = new Map()
-  for (/** Selection line with its zero-based position.
-   * @type {[number,string]}
-   */ const [index, line] of manifest.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
-    /** Candidate path; spaces inside the name remain intact.
-     * @type {string} */
-    const path = line.trim()
-    if (!path || path.startsWith('#'))
+async function* publicArchives(workspace, excluded) {
+  /** Fail the export rather than silently withdrawing inaccessible archives.
+   * @type {import('./shared.js').OperationReport} */
+  const report = workspace.report()
+  for (/** Archive roots only.
+   * @type {string} */ const directory of ['blogs', 'links']) {
+    if (excluded(directory))
       continue
-    if (!archivePath.test(path) || selected.has(path))
-      throw new Error(`publish.txt:${index + 1} 只允许不重复的 blogs/年/月/*.md 或 links/年/月/*.md 归档路径`)
-    selected.set(path, index + 1)
+    for await (/** Only the year/month archive layout carries generated metadata.
+     * @type {string} */ const path of documentPaths(workspace, directory, report)) {
+      if (archivePath.test(path) && !excluded(path))
+        yield path
+    }
   }
-  return selected
+  if (report.failed)
+    throw new Error('无法安全读取归档目录，请检查访问权限和符号链接。')
 }
 
 /** Build a closed public set. Keep diagnostics and private lookup records out of renderer inputs.
@@ -197,22 +197,20 @@ export function publicationAllowlist(manifest) {
  * @returns {Promise<{articles:Article[],notes:Article[],bookmarks:Bookmark[],assets:Map<string,Asset>}>} Selected sources, public summaries and required asset bytes.
  */
 export async function selectPublication(workspace, seo, warnings = []) {
-  warnings.push('新增笔记可能公开。请审查笔记和博客的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
-  /** The missing file is different from an intentionally empty allowlist.
-   * @type {string}
-   */
-  let manifest
+  warnings.push('新增笔记、博客和收藏可能公开。请审查笔记和博客的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
+  // An old empty blacklist applied only to notes. Never silently widen that consent.
+  if (await lstat(join(workspace.root, 'publish.txt'), { throwIfNoEntry: false }))
+    throw new Error('发现旧版 publish.txt。请将不公开的归档加入 config/publish.yml 的 exclude，备份并移走旧清单后再预览。')
+  /** One policy for previews, exported sources and their dependencies.
+   * @type {(path:string)=>boolean} */
+  let excluded
   try {
-    manifest = utf8.decode(await readFile(await checkedFile(workspace, 'publish.txt')))
+    excluded = exclusionMatcher(publicationExclusions(utf8.decode(await readFile(await checkedFile(workspace, 'config/publish.yml')))))
   }
-  catch (error) {
-    if (error?.code === 'ENOENT')
-      throw new Error('请先创建 publish.txt，每行填一个要公开的博客或收藏归档路径')
-    throw error
+  catch {
+    warnings.push('config/publish.yml 缺失或无效，所有内容均不公开；请检查 exclude 列表。')
+    return { articles: [], notes: [], bookmarks: [], assets: new Map() }
   }
-  /** Reviewed archive paths and their source lines.
-   * @type {Map<string,number>} */
-  const selected = publicationAllowlist(manifest)
   /** Independent published article pages.
    * @type {Article[]}
    */
@@ -225,9 +223,8 @@ export async function selectPublication(workspace, seo, warnings = []) {
    * @type {Set<string>}
    */
   const ids = new Set()
-  for (/** Archive selected for publication.
-   * @type {[string,number]}
-   */ const [path, line] of selected) {
+  for await (/** Archive not excluded by the shared rules.
+   * @type {string} */ const path of publicArchives(workspace, excluded)) {
     try {
       /** Original archive bytes; selected blog sources are exported without rewriting.
        * @type {Buffer}
@@ -243,7 +240,7 @@ export async function selectPublication(workspace, seo, warnings = []) {
        * @type {ReturnType<typeof publicSource>} */
       const archive = publicSource(raw)
       if (!archive) {
-        warnings.push(`publish.txt:${line} 私有或文件头无效，未公开。`)
+        warnings.push(`${path} 私有或文件头无效，未公开。`)
         continue
       }
       /** The archive itself is never used as a bookmark projection.
@@ -279,7 +276,7 @@ export async function selectPublication(workspace, seo, warnings = []) {
          * @type {ReturnType<typeof publicSource>} */
         const authored = publicSource(body[1])
         if (!authored) {
-          warnings.push(`publish.txt:${line} 博客原稿私有或文件头无效，未公开。`)
+          warnings.push(`${path} 博客原稿私有或文件头无效，未公开。`)
           continue
         }
         articles.push({
@@ -295,7 +292,7 @@ export async function selectPublication(workspace, seo, warnings = []) {
       }
     }
     catch (error) {
-      throw new Error(`publish.txt:${line} ${error?.code === 'ENOENT' ? '选中的归档文件不存在' : error.message}`)
+      throw new Error(`${path} ${error?.code === 'ENOENT' ? '选中的归档文件不存在' : error.message}`)
     }
   }
   articles.sort(/** Newest archived articles first; retain list order for ties.
@@ -306,18 +303,9 @@ export async function selectPublication(workspace, seo, warnings = []) {
   /** Local names are used only for permission checks, not passed to downstream generators.
    * @type {import('./shared.js').WorkspaceSnapshot} */
   const { records } = await workspace.snapshot()
-  /** Missing or invalid rules must not silently turn into an empty exclusion list.
-   * @type {((path:string)=>boolean)|undefined} */
-  let excluded
-  try {
-    excluded = exclusionMatcher(publicationExclusions(utf8.decode(await readFile(await checkedFile(workspace, 'config/publish.yml')))))
-  }
-  catch {
-    warnings.push('config/publish.yml 缺失或无效，所有笔记均不公开；请检查 exclude 列表。')
-  }
-  /** Unexcluded originals outside the archive allowlist.
+  /** Apply the same rules before deriving references or search data.
    * @type {Article[]} */
-  const notes = excluded ? await selectNotes(workspace, records, ids, warnings, excluded) : []
+  const notes = await selectNotes(workspace, records, ids, warnings, excluded)
   /** Unique dependencies from visible sources, not comments or bookmark captures.
    * @type {Map<string,string>} */
   const required = checkPublicReferences([...articles, ...notes], bookmarks, records, seo)
@@ -326,7 +314,7 @@ export async function selectPublication(workspace, seo, warnings = []) {
   const assets = new Map()
   for (/** A public source that would disclose this dependency if copied unchanged.
    * @type {[string,string]} */ const [source, owner] of required) {
-    if (!excluded || excluded(source) || source.includes('/.') || !/\.(?:png|jpe?g|gif|webp|avif)$/i.test(source))
+    if (excluded(source) || source.includes('/.') || !/\.(?:png|jpe?g|gif|webp|avif)$/i.test(source))
       throw new Error(`${owner} 引用了排除或不支持的附件，请检查 config/publish.yml 和图片路径`)
     /** Only ordinary files under the guarded asset root are admissible.
      * @type {Buffer} */
@@ -569,7 +557,7 @@ export async function previewPublication(workspace, checkout) {
   return publicationDiff(selection, previous, warnings).report
 }
 
-/** Export only explicitly selected content into a separate Git checkout without pushing data.
+/** Export the filtered public set into a separate Git checkout without pushing data.
  * @param {Workspace} workspace Private source workspace, never a GitHub workspace.
  * @param {string} checkout Existing separate publication Git checkout.
  * @returns {Promise<ReturnType<typeof publicationDiff>['report'] & {directory:string}>} Diff and generated site directory.

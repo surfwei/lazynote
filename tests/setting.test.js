@@ -161,38 +161,31 @@ test.each([
   expect(await readFile(file, 'utf8')).toBe(edited)
 })
 
-test('发布保存后段发生冲突，保留两处编辑器改动并恢复其余文件', /** One editor changes both an installed rule and the staged manifest's destination.
+test('保存排除规则时发生冲突，保留编辑器改动并恢复站点设置', /** An editor changes the destination of the last staged replacement.
  * @returns {Promise<void>} Only the service's own unmodified changes are rolled back.
  */ async () => {
-  /** Real three-file save in an isolated workspace.
+  /** Real two-file save in an isolated workspace.
    * @type {Awaited<ReturnType<typeof startSetting>>} */
   const { root, url, headers } = await startSetting()
-  /** One revision covers all three editable files and general preferences.
+  /** One revision covers both editable files and related preferences.
    * @type {URL} */
   const endpoint = new URL('publish', url)
   /** Original settings.
    * @type {object} */
   const { data } = await (await fetch(endpoint, { headers })).json()
-  /** Installation of this file should be undone even when rules cannot be restored.
+  /** Installation of this file should be undone on conflict.
    * @type {string} */
   const seo = await readFile(join(root, 'config/seo.yml'), 'utf8')
   /** Editor-owned rules.
    * @type {string} */
   const rules = join(root, 'config/publish.yml')
-  /** Last file in the submitted save.
-   * @type {string} */
-  const manifest = join(root, 'publish.txt')
-  duringSave(manifest, /** Change both destinations before the save continues.
-   * @returns {Promise<void>} Complete independent writes.
-   */ async () => {
-    await fs.writeFile(rules, 'exclude: [private/]\n')
-    await fs.writeFile(manifest, '# editor\n')
-  })
+  duringSave(rules, /** Change the rules before the staged replacement is installed.
+   * @returns {Promise<void>} Complete independent write.
+   */ () => fs.writeFile(rules, 'exclude: [private/]\n'))
   /** Every submitted field differs from the original.
    * @type {object} */
-  const body = { ...data, seo: { ...data.seo, title: '站点' }, exclude: ['notes.md'], manifest: '# form\n' }
+  const body = { ...data, seo: { ...data.seo, title: '站点' }, exclude: ['blogs/'] }
   expect((await fetch(endpoint, { headers, method: 'PUT', body: JSON.stringify(body) })).status).toBe(409)
-  expect(await readFile(manifest, 'utf8')).toBe('# editor\n')
   expect(await readFile(rules, 'utf8')).toBe('exclude: [private/]\n')
   expect(await readFile(join(root, 'config/seo.yml'), 'utf8')).toBe(seo)
 })
@@ -218,17 +211,18 @@ test('发布回滚不能删除解码后相同但字节不同的新文件', /** S
   let edited
   /** Trigger a conflict on the last file.
    * @type {string} */
-  const manifest = join(root, 'publish.txt')
-  duringSave(manifest, /** A malformed byte decodes to the same replacement character.
+  const rules = join(root, 'config/publish.yml')
+  duringSave(rules, /** A malformed byte decodes to the same replacement character.
    * @returns {Promise<void>} Both files now belong to the editor.
    */ async () => {
     edited = Buffer.from((await readFile(seo, 'utf8')).replace('\uFFFD', '\xFF'), 'latin1')
     await fs.writeFile(seo, edited)
-    await fs.writeFile(manifest, '# editor\n')
+    await fs.writeFile(rules, 'exclude: [private/]\n')
   })
   /** Use ASCII elsewhere so only the replacement character's encoding changes.
    * @type {object} */
-  const body = { ...data, seo: { ...data.seo, title: '\uFFFD' }, manifest: '# form\n' }
+  const body = { ...data, seo: { ...data.seo, title: '\uFFFD' }, exclude: ['links/'] }
   expect((await fetch(endpoint, { headers, method: 'PUT', body: JSON.stringify(body) })).status).toBe(409)
   expect(await readFile(seo)).toEqual(edited)
+  expect(await readFile(rules, 'utf8')).toBe('exclude: [private/]\n')
 })

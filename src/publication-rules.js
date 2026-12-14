@@ -19,7 +19,7 @@ export function publicationMapping(text) {
   }
 }
 
-/** Validate the entire file before admitting any notes. Paths are relative to notes/ or the workspace.
+/** Validate rules before admitting any content. Paths are workspace-relative; notes also accept relative names.
  * @param {string} text Contents of config/publish.yml.
  * @returns {string[]} Original validated patterns for settings and selection.
  * @throws {Error} Rejects malformed paths and unsupported glob syntax instead of ignoring entries.

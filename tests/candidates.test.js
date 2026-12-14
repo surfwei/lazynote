@@ -102,7 +102,7 @@ test('默认门槛 2→3→2：草稿移入博客不增计、笔记独立副本�
   const note = '---\nprivate: true\ntags: [缓存, 缓存, JS, 无效词]\n---\n原文'
   await writeFile(join(workspace.root, 'notes/a.md'), note)
   await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [缓存, JavaScript, 无效词]\n---\n草稿')
-  await writeFile(join(workspace.root, 'publish.txt'), '# 尚未允许公开\n')
+  await writeFile(join(workspace.root, 'config/publish.yml'), 'exclude: [blogs/]\n')
   await workspace.syncDocuments()
   expect(await promoteTags(workspace)).toMatchObject({ processed: 0 })
   expect(await workspace.blog('drafts/b.md')).toMatchObject({ processed: 1 })
@@ -122,7 +122,7 @@ test('默认门槛 2→3→2：草稿移入博客不增计、笔记独立副本�
   const promoted = await workspace.read('config/taxonomy.yml')
   expect(promoted).toContain('# 维护说明')
   expect(await workspace.read('notes/a.md')).toBe(note)
-  expect(await workspace.read('publish.txt')).toBe('# 尚未允许公开\n')
+  expect(await workspace.read('config/publish.yml')).toBe('exclude: [blogs/]\n')
   await writeFile(join(workspace.root, 'notes/a.md'), note.replace('缓存, 缓存, ', ''))
   expect(await promoteTags(workspace)).toMatchObject({ processed: 0 })
   expect(await tags()).toMatch(/正式.*缓存.*2 条/)

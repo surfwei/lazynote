@@ -59,7 +59,6 @@ url: https://example.org/reference?q=js&lang=zh
 <!-- lazynote:body -->
 SECRET_CAPTURE
 <!-- lazynote:end -->\n`)
-  await workspace.atomic('publish.txt', 'links/2026/07/SECRET_ARCHIVE.md\n')
 })
 afterEach(/** Keep generated content out of the repository.
  * @returns {Promise<void>} Removes this fixture only.
@@ -183,7 +182,6 @@ date: 2026-07-08
 [说明](../../../notes/reference.md) [[notes/reference|再读]]
 ![封面](../../../assets/withdrawn.png)
 <!-- lazynote:end -->\n`)
-  await workspace.atomic('publish.txt', 'links/2026/07/SECRET_ARCHIVE.md\nblogs/2026/07/withdrawn.md\n')
   await publishSite(workspace, checkout)
   /** Explicit paths resolve even with a private namesake. Two links from one article yield one backlink.
    * @type {Document} */
@@ -203,7 +201,7 @@ date: 2026-07-08
   expect(await readFile(join(checkout, 'site/sitemap.xml'), 'utf8')).toContain(`${mount}categories/web/`)
   await excludes(/SECRET_|secret-tag/)
 
-  await workspace.atomic('publish.txt', 'links/2026/07/SECRET_ARCHIVE.md\n')
+  await workspace.atomic('config/publish.yml', 'exclude: [blogs/2026/07/withdrawn.md]\n')
   await publishSite(workspace, checkout)
   expect((await page('notes/guide')).querySelector('[aria-label="反向链接"]')).toBeNull()
   expect((await page('categories')).querySelector('main').textContent).toContain('开发1 条')

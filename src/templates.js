@@ -10,7 +10,7 @@ const workspaceReadme = `# 我的 LazyNote
 
 用 lazynote 查看概览，lazynote add 网址 只记录到 links.md。lazynote check 只读检查数据。lazynote setting 单独启动设置中心，请勿转发终端给出的授权地址。完整命令见 lazynote --help。
 
-注意：新增笔记可能随下一次导出公开！私人笔记在 YAML 文件头标记 private: true，或在 config/publish.yml 的 exclude 列表中排除。博客和收藏仅逐行列入 publish.txt 后才有发布资格，草稿不公开。导出前审查原文和附件。
+注意：笔记、归档博客和收藏默认可公开！请在 config/publish.yml 的 exclude 列表中排除私人路径，或在文件头标记 private: true。草稿不公开，收藏仅公开标题、标签和原网址。导出前审查原文和附件。
 
 config/settings.yml 管理端口与阅读偏好，config/taxonomy.yml 管理分类和标签。首次初始化可用 lazynote init --template 添加基础分类；已有配置不会被覆盖。
 
@@ -124,14 +124,13 @@ export function workspaceTemplates(timeZone, template = false) {
   ] : []
   return {
     'links.md': '',
-    'publish.txt': '',
     'README.md': workspaceReadme,
     '.env': workspaceEnv,
     'config/settings.yml': stringify(defaultSettings(timeZone)),
     'config/taxonomy.yml': stringify({ categories, tags: [], disabled: [], threshold: 3 }),
     'config/models.yml': 'models: []\n',
     'config/seo.yml': '{}\n',
-    'config/publish.yml': '# 未排除的笔记可能公开，请在导出前核对。\nexclude: []\n',
+    'config/publish.yml': '# 未排除的笔记、博客和收藏可能公开，请在导出前核对。\nexclude: []\n',
     'config/prompts/taxonomy.md': defaultTaxonomyPrompt,
   }
 }

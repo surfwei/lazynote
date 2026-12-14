@@ -66,7 +66,7 @@ export function checkPublicReferences(documents, bookmarks, records, seo) {
   for (/** Never use archived provenance as a document path.
    * @type {NoteRecord} */ const record of records)
     candidates.set(record.archivePath || record.source, record)
-  for (/** Include allowlisted archives even before the first index sync.
+  for (/** Include public archives even before the first index sync.
    * @type {Article} */ const item of documents)
     candidates.set(item.path, { id: item.id, source: item.path, title: item.title, content: item.body })
   /** This index checks visibility only; it never becomes the public backlink graph.
@@ -194,6 +194,6 @@ export function checkPublicReferences(documents, bookmarks, records, seo) {
     inspect('config/seo.yml', `${topic.title ?? ''}\n${topic.description}`)
   for (/** Never inspect captured text or use it to authorize attachments.
    * @type {Bookmark} */ const item of bookmarks)
-    inspect('publish.txt 收藏标题或标签', [item.title, ...item.tags].join('\n'))
+    inspect('收藏标题或标签', [item.title, ...item.tags].join('\n'))
   return needed
 }

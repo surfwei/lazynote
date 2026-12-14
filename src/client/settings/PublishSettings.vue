@@ -60,7 +60,7 @@ async function addTopic() {
 function submission() {
   /** Only known API fields are sent.
    * @type {object} */
-  const { revision, seo, manifest } = form.value
+  const { revision, seo } = form.value
   /** Avoid prototype lookups for user-defined slugs.
    * @type {Record<string,object>} */
   const entries = Object.create(null)
@@ -76,7 +76,7 @@ function submission() {
   /** Blank lines are not patterns. Keep surrounding spaces for the server to validate.
    * @type {string[]} */
   const exclude = patterns.value.split(/\r?\n/).filter(Boolean)
-  return { revision, seo: { ...seo, topics: entries }, manifest, exclude, ...(replaceInvalid.value ? { replaceInvalid: true } : {}) }
+  return { revision, seo: { ...seo, topics: entries }, exclude, ...(replaceInvalid.value ? { replaceInvalid: true } : {}) }
 }
 
 /** Replace local edits only when the requested operation succeeds.
@@ -123,23 +123,21 @@ run('load')
 <template>
   <h1>发布与 SEO</h1>
   <form v-if="form" method="post" @submit.prevent="run('save')" @input="edit">
-    <p>保存只更新本地配置。导出前请核对公开范围，尤其是新增笔记。</p>
+    <p>保存只更新本地配置。新增笔记、博客和收藏可能随下次导出公开，请先预览公开范围。</p>
     <fieldset :disabled="!!busy">
       <legend>公开范围</legend>
-      <p id="exclude-help">每行一个相对目录或文件模式，如 <code>日记/</code>、<code>**/*-私密.md</code>。留空时，所有未标记私有的笔记都可能公开。</p>
-      <label for="exclude">独立笔记排除列表</label>
-      <textarea id="exclude" v-model="patterns" name="exclude" rows="3" aria-describedby="exclude-help" spellcheck="false" autocapitalize="none" autocorrect="off" />
+      <label for="exclude">发布排除列表</label>
+      <p id="exclude-help">每行一个相对工作区的目录或文件模式，如 <code>notes/日记/</code>、<code>blogs/**/*-私密.md</code>、<code>links/2026/06/</code> 或 <code>assets/内部/</code>。</p>
+      <p id="exclude-scope">留空并保存即在 <code>config/publish.yml</code> 中设置 <code>exclude: []</code>，不排除任何笔记、归档博客、收藏或引用的附件。</p>
+      <textarea id="exclude" v-model="patterns" name="exclude" rows="4" aria-describedby="exclude-help exclude-scope" spellcheck="false" autocapitalize="none" autocorrect="off" />
       <template v-if="form.exclude === null">
-        <p role="alert">config/publish.yml 缺失或无效，当前不公开任何笔记。可在编辑器中修复后重新载入，或确认重设。</p>
-        <label class="check"><input v-model="replaceInvalid" type="checkbox" name="replaceInvalid" required>确认用上方列表重建排除规则（必选）</label>
+        <p id="exclude-error" role="alert">config/publish.yml 缺失或无效，当前不公开任何内容。可在编辑器中修复后重新载入，或确认重设。</p>
+        <label class="check" for="replace-invalid"><input id="replace-invalid" v-model="replaceInvalid" type="checkbox" name="replaceInvalid" aria-describedby="exclude-error exclude-scope" required>确认用上方列表重建排除规则（必选）</label>
         <button type="button" @click="run('load')">放弃输入并重新载入</button>
       </template>
-      <label v-else-if="form.exclude.length && !patterns.trim()" class="check">
-        <input type="checkbox" name="confirmClear" required>确认清空排除列表，允许未标记私有的笔记公开（必选）
+      <label v-else-if="form.exclude.length && !patterns.trim()" class="check" for="confirm-clear">
+        <input id="confirm-clear" type="checkbox" name="confirmClear" aria-describedby="exclude-scope" required>确认清空发布排除列表（必选）
       </label>
-      <p id="manifest-help">每行一个归档路径，如 <code>blogs/2026/06/读书.md</code> 或 <code>links/2026/06/资源.md</code>。未列出的博客和收藏不公开。</p>
-      <label for="manifest">博客与收藏许可列表</label>
-      <textarea id="manifest" v-model="form.manifest" name="manifest" rows="4" aria-describedby="manifest-help" spellcheck="false" autocapitalize="none" autocorrect="off" />
       <p>草稿和标记 <code>private: true</code> 的内容始终不公开。收藏仅公开标题、标签与原网址。</p>
     </fieldset>
     <fieldset :disabled="!!busy">
@@ -199,7 +197,7 @@ run('load')
 </template>
 
 <style scoped>
-code, #exclude, #manifest { font-family: var(--mono); }
+code, #exclude { font-family: var(--mono); }
 label:not(.check) { margin-bottom: .25rem; }
 input, textarea { font-size: 1rem; }
 input:user-invalid { border-color: var(--danger); }

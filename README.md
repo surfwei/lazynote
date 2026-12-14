@@ -2,7 +2,7 @@
 
 在 `notes/` 自由组织 Markdown，`drafts/` 写博客，`links.md` 记网址。执行 `lazynote sync` 整理，再用 `lazynote web` 只读浏览。管理配置需单独启动 `lazynote setting`。
 
-**公开范围改变：** 有效的 `config/publish.yml` 中 `exclude: []` 表示不排除任何笔记。新增笔记可能随下一次导出公开。敏感文稿请标记 `private: true`，并在发布前核对整份原文、附件和预览范围。
+**公开范围改变：** 有效的 `config/publish.yml` 中 `exclude: []` 表示不排除任何内容。新增笔记、博客和收藏可能随下一次导出公开。敏感文稿请标记 `private: true`，并在发布前核对整份原文、附件和预览范围。
 
 ## 目录
 
@@ -55,7 +55,7 @@ lazynote web --open
 
 ### 命令参考
 
-- `lazynote init [--template]`：补齐目录、入口、分组配置、说明、GitHub Pages 工作流 `.github/workflows/pages.yml` 和笔记黑名单 `config/publish.yml`。可选模板只为缺失的分类文件填入基础分类。保留自定义工作流、排除规则和密钥。初始化不发布，切勿把私人工作区直接推到公开仓库。
+- `lazynote init [--template]`：补齐目录、入口、分组配置、说明、GitHub Pages 工作流 `.github/workflows/pages.yml` 和发布黑名单 `config/publish.yml`。可选模板只为缺失的分类文件填入基础分类。保留自定义工作流、排除规则和密钥。初始化不发布，切勿把私人工作区直接推到公开仓库。
 - `lazynote migrate`：先看旧工作区差异，有备份后用 `--apply` 迁移。不会移动已有归档。
 - `lazynote`：查看工作区与常用命令。`sync` 从当前目录向上找到最近的工作区，显式 `LAZYNOTE_ROOT` 优先。整理待收藏入口、刷新本地文件及标签引用；部分失败保留成功项并以非零状态退出。不自动归档草稿、批量发送笔记或发布。
 - `lazynote add [网址] [--now]`：无网址时读剪贴板。默认只记录，`--now` 只整理这条网址。也可安装 [Chrome 快捷记录扩展](extension/README.md)，指定工作区后用快捷键记录当前页。
@@ -68,7 +68,7 @@ lazynote web --open
 - `lazynote archive`：仅刷新已归档文章的本地正文与标签；不收录新入口、不联网、不依赖模型配置。
 - `lazynote web`、`lazynote setting`：分别启动只读网页与受保护的设置中心。默认从 4310、4320 起顺延，`--port` 优先于配置；复用同工作区同类实例。只有 `--open` 自动打开浏览器。不要分享设置中心访问链接。
 - `lazynote check`：只读检查内容、索引、词典和附件，先查看证据再决定是否修复。
-- `lazynote publish <checkout> --preview`：核对允许导出的笔记、逐条授权的博客及收藏。去掉 `--preview` 后导出至独立检出，不提交、不推送。收藏只发布标题、标签和原始网址。详见[发布指南](docs/usage.md#公开发布到-github-pages)。
+- `lazynote publish <checkout> --preview`：核对黑名单过滤后的笔记、博客及收藏。去掉 `--preview` 后导出至独立检出，不提交、不推送。收藏只发布标题、标签和原始网址。详见[发布指南](docs/usage.md#公开发布到-github-pages)。
 - `lazynote -v` / `lazynote --version`：显示 LazyNote 自身版本，不初始化内容目录。
 - `lazynote update`：仅更新当前安装渠道中的 LazyNote 自身，不更新 Bun、mise、npm 或其他工具；源码链接安装需自行更新源码并重新构建。
 
@@ -76,7 +76,7 @@ lazynote web --open
 
 ### 网页阅读
 
-本机默认综合首页，笔记、博客与收藏使用 `#/notes`、`#/blogs`、`#/links`。通过全局搜索、目录、主题或时间找回内容。阅读返回恢复列表筛选、滚动与焦点；浏览器刷新重置筛选。公开站点从博客首页开始，使用可直接访问的静态地址。
+本机默认综合首页，笔记、博客与收藏使用 `#/notes`、`#/blogs`、`#/links`。通过全局搜索、目录、主题或时间找回内容。阅读返回恢复列表筛选、滚动与焦点；浏览器刷新重置筛选。公开站点复用本机的侧栏、卡片、表格、搜索和阅读界面，从博客首页开始，使用可直接访问的静态地址。升级后需重新导出并部署，已有站点不会自动改变。
 
 旧版待办命令和 Habitica 同步已移除，没有迁移步骤。LazyNote 不会因移除此功能而删除或修改已有 `todos.md`、`dones/` 或 Habitica 账号数据；博客正文中的 Markdown 清单仍可只读显示。
 

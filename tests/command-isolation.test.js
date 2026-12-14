@@ -177,7 +177,7 @@ test('init 在空目录创建入口，重复执行不覆盖原文、配置或历
       await execute(commandPath, ['init'], options)
       await expect(readFile(join(root, 'todos.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
       expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('')
-      expect(await readFile(join(root, 'publish.txt'), 'utf8')).toBe('')
+      expect(await readdir(root)).not.toContain('publish.txt')
       expect(await readdir(root)).toEqual(expect.arrayContaining(['blogs', 'links', 'assets']))
       expect(parse(await readFile(join(root, 'config/settings.yml'), 'utf8'))).toMatchObject({
         webPort: 4310, settingPort: 4320, timeZone: expect.any(String),
