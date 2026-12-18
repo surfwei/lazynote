@@ -19,8 +19,8 @@ async function withApplication(action) {
  * @type {import('../src/workspace.js').Workspace} */
   const store = new Workspace(root)
   await store.initialize()
-  await writeFile(join(root, '只读文章.md'), '保留在归档中的记录')
-  await store.blog('只读文章.md')
+  await writeFile(join(root, 'notes/只读文章.md'), '保留在归档中的记录')
+  await store.archive()
   /** Ephemeral loopback listener serving the protected readonly API during one test action.
  * @type {import('node:http').Server} */
   const server = createApplication(store).listen(0, '127.0.0.1')
@@ -60,7 +60,7 @@ test('同源网页也不能新建、编辑或删除内容，归档保持不变',
       async (address, root) => {
         /** The archived blog must remain byte-identical after all HTTP requests.
          * @type {string} */
-        const archive = (await new Workspace(root).snapshot()).records[0].archivePath
+        const archive = (await new Workspace(root).snapshot()).records[0].source
         /** User-authored archive before the denied requests.
          * @type {string} */
         const original = await readFile(join(root, archive), 'utf8')
@@ -108,7 +108,7 @@ test('同源网页也不能新建、编辑或删除内容，归档保持不变',
  * @param {{ kind: string; }} record Public record from the response envelope.
  * @returns {boolean} Whether this is the source note.
  */
-          record => record.kind === 'article',
+          record => record.kind === 'note',
         ).content).toContain('保留在归档中的记录')
         expect(await readFile(join(root, archive), 'utf8')).toBe(original)
       },
@@ -242,11 +242,12 @@ test('旧待办不会进入网页或归档刷新，原文件和索引条目保�
         const body = await response.text()
         expect(body).toContain('保留在归档中的记录')
         expect(body).not.toMatch(/私人事项|私人已办|私人标签/)
-        /** Update the blog to exercise an actual index write alongside the legacy entry.
+        /** Update the note to exercise an actual index write alongside the legacy entry.
          * @type {string} */
-        const blog = Object.values(state.records)[0].archivePath
-        await writeFile(join(root, blog), (await readFile(join(root, blog), 'utf8')).replace('保留在归档中的记录', '更新过的博客正文'))
-        expect(await new Workspace(root).archive()).toMatchObject({ processed: 1, skipped: 0, failed: 0 })
+        const note = Object.values(state.records)[0].source
+        await writeFile(join(root, note), (await readFile(join(root, note), 'utf8')).replace('保留在归档中的记录', '更新过的笔记正文'))
+        expect(await new Workspace(root).archive()).toMatchObject({ failed: 0 })
+        expect(Object.values((await new Workspace(root).state()).records)[0].content).toContain('更新过的笔记正文')
         expect(await readFile(join(root, 'todos.md'), 'utf8')).toBe(pending)
         expect(await readFile(join(root, archive), 'utf8')).toBe('私人已办\n')
         expect(JSON.parse(await readFile(join(root, '.lazynote/state.json'), 'utf8')).records.legacy).toEqual(completion)

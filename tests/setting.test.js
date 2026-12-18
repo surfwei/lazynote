@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import fs, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { createSettingApplication } from '../src/setting-api.js'
+import { readAiExclusions } from '../src/settings.js'
 import { Workspace } from '../src/workspace.js'
 
 vi.mock('node:fs/promises', /** Keep real disk I/O and allow an editor to run just after a write.
@@ -81,8 +82,9 @@ test('设置只允许本实例的同源授权，统计不返回文稿或未知�
    * @type {Awaited<ReturnType<typeof startSetting>>} */
   const { root, url, headers } = await startSetting()
   await writeFile(join(root, 'notes/private.md'), 'PRIVATE_BODY')
+  await mkdir(join(root, 'drafts'), { recursive: true })
   await writeFile(join(root, 'drafts/private.md'), 'PRIVATE_DRAFT')
-  await writeFile(join(root, 'config/settings.yml'), 'home: notes\nsecret: PRIVATE_KEY\n')
+  await writeFile(join(root, 'config/settings.yml'), 'home: notes\nsecret: PRIVATE_KEY\nai:\n  exclude: [notes/PRIVATE_PATH/]\n')
   expect((await fetch(url)).status).toBe(401)
   expect((await fetch(url, { headers: { authorization: other.headers.authorization } })).status).toBe(401)
   expect((await fetch(url, { headers: { ...headers, origin: other.headers.origin } })).status).toBe(403)
@@ -94,8 +96,29 @@ test('设置只允许本实例的同源授权，统计不返回文稿或未知�
   /** The same envelope as other local APIs.
    * @type {object} */
   const result = await response.json()
-  expect(result).toMatchObject({ code: 0, data: { root, counts: { notes: 1, drafts: 1, links: 0, blogs: 0 }, settings: { home: 'notes' } } })
+  expect(result).toMatchObject({ code: 0, data: { root, settings: { home: 'notes' } } })
+  expect(result.data.counts).toEqual({ notes: 1, links: 0 })
   expect(JSON.stringify(result)).not.toContain('PRIVATE_')
+})
+
+test.each([
+  'ai: null',
+  'ai: {exclude: notes/}',
+  'ai: {excluded: [notes/]}',
+  'ai: {exclude: [notes/../links/]}',
+  'ai: {exclude: [notes//secret]}',
+  'ai: {exclude: [null]}',
+  'ai: {exclude: [notes/*]}',
+  'policy: &p [notes/]\nai: {exclude: *p}',
+])('无效 AI 权限不能隐式允许发送文稿：%s', /** A malformed exclusion must never silently produce an empty list.
+ * @param {string} config Unsafe policy.
+ * @returns {Promise<void>} Only a sanitized configuration diagnostic is exposed.
+ */ async (config) => {
+  /** An isolated workspace with an intentionally invalid policy.
+   * @type {Awaited<ReturnType<typeof startSetting>>} */
+  const { root } = await startSetting()
+  await writeFile(join(root, 'config/settings.yml'), config)
+  await expect(readAiExclusions(new Workspace(root))).rejects.toThrow(/config\/settings\.yml/)
 })
 
 test('设置按修订保存，拒绝冲突、未知字段和任意路径', /** Simulate a concurrent direct edit after loading the form.
@@ -119,9 +142,9 @@ test('设置按修订保存，拒绝冲突、未知字段和任意路径', /** S
   expect((await save({ path: '.env' })).status).toBe(400)
   expect((await save({ home: 'notes' }, `${url}/file`)).status).toBe(404)
   expect(await (await save({ home: 'notes' })).json()).toMatchObject({ data: { settings: { home: 'notes' } } })
-  await writeFile(join(root, 'config/settings.yml'), 'home: blogs\n')
+  await writeFile(join(root, 'config/settings.yml'), 'home: links\n')
   expect((await save({ home: 'tags' })).status).toBe(409)
-  expect(await (await fetch(url, { headers })).json()).toMatchObject({ data: { settings: { home: 'blogs' } } })
+  expect(await (await fetch(url, { headers })).json()).toMatchObject({ data: { settings: { home: 'links' } } })
 })
 
 test.each([
@@ -184,7 +207,7 @@ test('保存排除规则时发生冲突，保留编辑器改动并恢复站点�
    */ () => fs.writeFile(rules, 'exclude: [private/]\n'))
   /** Every submitted field differs from the original.
    * @type {object} */
-  const body = { ...data, seo: { ...data.seo, title: '站点' }, exclude: ['blogs/'] }
+  const body = { ...data, seo: { ...data.seo, title: '站点' }, exclude: ['notes/'] }
   expect((await fetch(endpoint, { headers, method: 'PUT', body: JSON.stringify(body) })).status).toBe(409)
   expect(await readFile(rules, 'utf8')).toBe('exclude: [private/]\n')
   expect(await readFile(join(root, 'config/seo.yml'), 'utf8')).toBe(seo)

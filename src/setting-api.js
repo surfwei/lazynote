@@ -23,16 +23,12 @@ async function overview(workspace) {
   /** Keep parsed fields paired with the exact bytes read.
    * @type {string|null} */
   const raw = await workspace.read(file)
-  /** Count unarchived articles as drafts, not blogs.
-   * @type {{blogs:number,drafts:number,links:number,notes:number}} */
-  const counts = { blogs: 0, drafts: 0, links: 0, notes: 0 }
+  /** Counts do not depend on whether records have moved to dated paths.
+   * @type {{links:number,notes:number}} */
+  const counts = { links: 0, notes: 0 }
   for (/** Existing, readable workspace record.
-   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.liveRecords()).records) {
-    if (record.kind === 'article')
-      counts[record.archivePath ? 'blogs' : 'drafts']++
-    else
-      counts[record.kind === 'note' ? 'notes' : 'links']++
-  }
+   * @type {import('./shared.js').NoteRecord} */ const record of (await workspace.liveRecords()).records)
+    counts[record.kind === 'note' ? 'notes' : 'links']++
   return { root: workspace.root, counts, settings: parseSettings(raw), revision: revision(raw) }
 }
 

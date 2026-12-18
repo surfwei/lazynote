@@ -401,8 +401,8 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
        * @type {Workspace} */
       const workspace = new Workspace(root)
       await workspace.initialize()
-      await writeFile(join(root, '只读文章.md'), '只读命令夹具：来自当前内容目录。')
-      await workspace.blog('只读文章.md')
+      await writeFile(join(root, 'notes/只读文章.md'), '只读命令夹具：来自当前内容目录。')
+      await workspace.archive()
       await writeFile(join(root, 'index.html'), '<title>内容目录不是前端根目录</title>')
       /** The command chooses its own port and reports its actual HTTP address.
        * @type {ReturnType<typeof startWeb>}
@@ -428,7 +428,7 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
         expect(snapshot.message).toBe('')
         expect(snapshot.data.records).toEqual([
           expect.objectContaining({
-            kind: 'article',
+            kind: 'note',
             content: expect.stringContaining('只读命令夹具：来自当前内容目录。'),
             tags: [],
             tagStatus: 'pending',
@@ -437,7 +437,7 @@ test('web 可从内容目录启动真实只读网页，并在 SIGTERM 后释放�
         ])
         /** Archived article location from the real workspace response.
          * @type {string} */
-        const archive = snapshot.data.records[0].archivePath
+        const archive = snapshot.data.records[0].source
         /** Forbidden browser writes must preserve these exact archive bytes.
        * @type {string}
        */

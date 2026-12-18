@@ -35,7 +35,7 @@ export async function start(kind, args) {
    * @returns {import('express').Express} One API plus its own frontend.
    */ token => withFrontend(kind === 'web' ? createApplication(workspace) : createSettingApplication(workspace, token), frontendRoot, compiled))
   if (kind === 'web')
-    console.log('按需另开终端执行：lazynote link、lazynote tag 文件.md 或 lazynote blog 文件.md')
+    console.log('另开终端运行 lazynote sync 统一整理，或单独执行 link、tag 文件.md、archive。')
 }
 
 /** Restrict static responses to the installed or embedded frontend.
