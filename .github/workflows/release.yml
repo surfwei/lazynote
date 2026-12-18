@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag matching package.json (for example v1.0.0)
+        description: Existing version tag matching package.json (for example v2.0.0)
         required: true
         type: string
 
@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
@@ -43,14 +43,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run release:binary
-      - name: Run the archived native executable outside the repository
+      - name: Smoke the archived native executable outside the repository
         shell: bash
         run: |
           staging="$(mktemp -d)"
           tar -xzf release/lazynote-*-${{ matrix.platform }}.tar.gz -C "$staging"
-          cd "$staging"
-          actual="$(./lazynote -v)"
-          test "v$actual" = "$RELEASE_TAG"
+          bash .github/scripts/smoke.sh "$staging/lazynote"
       - uses: actions/upload-artifact@v4
         with:
           name: lazynote-${{ matrix.platform }}
@@ -94,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
@@ -107,5 +105,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Record the real repository for npm provenance
         run: npm pkg set repository.type=git "repository.url=git+https://github.com/${GITHUB_REPOSITORY}.git"
-      - name: Publish the package with npm trusted publishing
-        run: npm publish --provenance --access public
+      - name: Pack and smoke the installed npm CLI without development dependencies
+        shell: bash
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          npm install --prefix "$RUNNER_TEMP/consumer" --ignore-scripts --omit=dev --no-audit --no-fund \
+            "$RUNNER_TEMP/lazynote-${RELEASE_TAG#v}.tgz"
+          bash .github/scripts/smoke.sh "$RUNNER_TEMP/consumer/node_modules/.bin/lazynote"
+      - name: Publish the tested tarball with npm trusted publishing
+        run: npm publish "$RUNNER_TEMP/lazynote-${RELEASE_TAG#v}.tgz" --provenance --access public
