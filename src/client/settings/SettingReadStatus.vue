@@ -9,7 +9,7 @@ defineEmits(['cancel', 'retry'])
 /** Distinguish simultaneous reads within the same panel.
  * @type {string} */
 const label = {
-  settings: '工作区设置', models: '模型配置', 'models/prompt': '分类偏好', taxonomy: '分类与词典',
+  settings: '工作区设置', models: '模型配置', 'models/prompt': '标签偏好', taxonomy: '标签词典',
   health: '工作区检查', history: '修订历史', publish: '发布与 SEO',
 }[props.path]
 /** Do not flash progress for ordinary local reads.

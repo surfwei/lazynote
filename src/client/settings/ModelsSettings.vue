@@ -122,7 +122,7 @@ async function preferences(save) {
        * @type {{revision:string,prompt:string}} */
       const { revision, prompt: text } = preference.value
       Object.assign(preference.value, await settingApi('PUT', 'models/prompt', { revision, prompt: text }))
-      prompt.message = '已保存分类偏好。下次打标签时生效。'
+      prompt.message = '已保存标签偏好。下次打标签时生效。'
     }
     else {
       preference.value = await settingApi('GET', 'models/prompt')
@@ -152,7 +152,7 @@ function restore() {
 async function run(preview) {
   probe.busy = true
   probe.error = ''
-  probe.message = preview ? '正在预览分类…' : '正在测试连接…'
+  probe.message = preview ? '正在预览标签…' : '正在测试连接…'
   try {
     /** Pin the provider to the visible configuration revision.
      * @type {{id:string,revision:string}} */
@@ -163,7 +163,7 @@ async function run(preview) {
       const result = await settingApi('POST', 'models/preview', {
         ...selection, title: sample.title, content: sample.content, prompt: preference.value.prompt,
       })
-      probe.message = `主分类：${result.category ?? '暂未分类'}　主题标签：${result.tags.join('、')}`
+      probe.message = `主题标签：${result.tags.join('、') || '无'}`
     }
     else {
       await settingApi('POST', 'models/test', selection)
@@ -229,17 +229,17 @@ preferences(false)
   </form>
 
   <form method="post" aria-labelledby="prompt-heading" @submit.prevent="preferences(true)">
-    <h2 id="prompt-heading">分类偏好</h2>
+    <h2 id="prompt-heading">标签偏好</h2>
     <template v-if="preference">
-      <p id="prompt-help">可调整主题和命名偏好，不改变发送范围或分类校验。最多 4000 个字符。</p>
+      <p id="prompt-help">可调整主题和命名偏好，不改变发送范围或标签校验。最多 4000 个字符。</p>
       <label for="preference">偏好内容</label>
       <textarea id="preference" v-model="preference.prompt" name="preference" rows="4" maxlength="4000" aria-describedby="prompt-help" :disabled="prompt.busy || probe.busy" @input="prompt.message = probe.message = probe.error = ''" />
       <div class="actions">
         <button type="button" :disabled="prompt.busy || probe.busy" @click="restore">恢复默认</button>
-        <button type="submit" :disabled="prompt.busy || probe.busy">保存分类偏好</button>
+        <button type="submit" :disabled="prompt.busy || probe.busy">保存标签偏好</button>
       </div>
     </template>
-    <p v-if="prompt.busy || prompt.message" role="status">{{ prompt.busy ? '正在处理分类偏好…' : prompt.message }}</p>
+    <p v-if="prompt.busy || prompt.message" role="status">{{ prompt.busy ? '正在处理标签偏好…' : prompt.message }}</p>
     <template v-if="prompt.error">
       <p role="alert">{{ prompt.error }}</p>
       <button type="button" :disabled="probe.busy" @click="preferences(false)">{{ preference ? '放弃偏好修改并重新载入' : '重试' }}</button>
@@ -258,7 +258,7 @@ preferences(false)
       <p><code>{{ target?.model }} · {{ target?.baseURL }}</code></p>
       <p>测试连接只发送固定问候。测试和预览都可能产生服务费用。</p>
       <template v-if="preference">
-        <p id="sample-help">预览会发送下方样例、当前偏好（包括未保存的修改）和匹配的主分类名称，不读取文稿。</p>
+        <p id="sample-help">预览会发送下方样例、当前偏好（包括未保存的修改）和匹配的词典标签，不读取文稿。</p>
         <label for="title">样例标题（选填）</label>
         <input id="title" v-model="sample.title" name="title" maxlength="1000">
         <label for="content">样例正文</label>
@@ -266,7 +266,7 @@ preferences(false)
       </template>
       <div class="actions">
         <button type="button" @click="run(false)">测试连接</button>
-        <button v-if="preference" type="button" @click="run(true)">预览分类</button>
+        <button v-if="preference" type="button" @click="run(true)">预览标签</button>
       </div>
       <p v-if="probe.message" role="status">{{ probe.message }}</p>
       <template v-if="probe.error">

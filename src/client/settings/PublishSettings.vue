@@ -2,7 +2,7 @@
 import { nextTick, ref, shallowRef } from 'vue'
 import { settingApi } from '../api/modules/setting.api.js'
 
-/** @typedef {{kind:'categories'|'tags'|'',slug:string,title:string,description:string,index:boolean}} Topic */
+/** @typedef {{slug:string,title:string,description:string,index:boolean}} Topic */
 /** Editable form paired with its last successful read or save.
  * @type {import('vue').Ref<object|null>} */
 const form = ref(null)
@@ -47,10 +47,10 @@ function edit() {
  * @returns {Promise<void>} Wait for the new input to exist.
  */
 async function addTopic() {
-  topics.value.push({ kind: '', slug: '', title: '', description: '', index: false })
+  topics.value.push({ slug: '', title: '', description: '', index: false })
   edit()
   await nextTick()
-  document.getElementById(`categories-${topics.value.length - 1}`)?.focus()
+  document.getElementById(`slug-${topics.value.length - 1}`)?.focus()
 }
 
 /** Map editable rows to slug keys without overwriting duplicates.
@@ -65,10 +65,10 @@ function submission() {
    * @type {Record<string,object>} */
   const entries = Object.create(null)
   for (/** An individual topic override.
-   * @type {Topic} */ const { kind, slug, title, description, index } of topics.value) {
-    /** Category and tag addresses are independent even if their slugs coincide.
+   * @type {Topic} */ const { slug, title, description, index } of topics.value) {
+    /** Only canonical tag addresses have an SEO override.
      * @type {string} */
-    const address = `${kind}/${slug}`
+    const address = `tags/${slug}`
     if (Object.hasOwn(entries, address))
       throw new Error(`主题地址重复：${address}。请合并或修改后再保存。`)
     entries[address] = title ? { title, description, index } : { description, index }
@@ -98,13 +98,8 @@ async function run(action) {
     replaceInvalid.value = false
     topics.value = Object.entries(form.value.seo.topics).map(/** Load persisted topics for editing.
      * @param {[string,object]} pair Address and SEO fields.
-     * @returns {Topic} Editable row, requiring a new grant for ambiguous old addresses.
-     */ ([address, entry]) => {
-      /** An unresolved legacy address has no namespace.
-       * @type {number} */
-      const slash = address.indexOf('/')
-      return { title: '', ...entry, kind: slash < 0 ? '' : address.slice(0, slash), slug: address.slice(slash + 1), index: slash >= 0 && entry.index }
-    })
+     * @returns {Topic} Editable tag row without its fixed path prefix.
+     */ ([address, entry]) => ({ title: '', ...entry, slug: address.slice('tags/'.length) }))
     dirty.value = false
     saved.value = action === 'save'
   }
@@ -123,12 +118,12 @@ run('load')
 <template>
   <h1>发布与 SEO</h1>
   <form v-if="form" method="post" @submit.prevent="run('save')" @input="edit">
-    <p>保存只更新本地配置。新增笔记、博客和收藏可能随下次导出公开，请先预览公开范围。</p>
+    <p>保存只更新本地配置。新增笔记和收藏可能随下次导出公开，请先预览公开范围。</p>
     <fieldset :disabled="!!busy">
       <legend>公开范围</legend>
       <label for="exclude">发布排除列表</label>
-      <p id="exclude-help">每行一个相对工作区的目录或文件模式，如 <code>notes/日记/</code>、<code>blogs/**/*-私密.md</code>、<code>links/2026/06/</code> 或 <code>assets/内部/</code>。</p>
-      <p id="exclude-scope">留空并保存即在 <code>config/publish.yml</code> 中设置 <code>exclude: []</code>，不排除任何笔记、归档博客、收藏或引用的附件。</p>
+      <p id="exclude-help">每行一个相对工作区的目录或文件模式，如 <code>notes/**/*-私密.md</code>、<code>links/2026/06/</code> 或 <code>assets/内部/</code>。</p>
+      <p id="exclude-scope">留空并保存即在 <code>config/publish.yml</code> 中设置 <code>exclude: []</code>，不排除任何笔记、收藏或引用的附件。</p>
       <textarea id="exclude" v-model="patterns" name="exclude" rows="4" aria-describedby="exclude-help exclude-scope" spellcheck="false" autocapitalize="none" autocorrect="off" />
       <template v-if="form.exclude === null">
         <p id="exclude-error" role="alert">config/publish.yml 缺失或无效，当前不公开任何内容。可在编辑器中修复后重新载入，或确认重设。</p>
@@ -138,14 +133,14 @@ run('load')
       <label v-else-if="form.exclude.length && !patterns.trim()" class="check" for="confirm-clear">
         <input id="confirm-clear" type="checkbox" name="confirmClear" aria-describedby="exclude-scope" required>确认清空发布排除列表（必选）
       </label>
-      <p>草稿和标记 <code>private: true</code> 的内容始终不公开。收藏仅公开标题、标签与原网址。</p>
+      <p>标记 <code>private: true</code> 的内容始终不公开。收藏仅公开标题、标签与原网址。发布规则不限制 AI 处理；如需禁止，请在文件头设置 <code>ai: false</code>。</p>
     </fieldset>
     <fieldset :disabled="!!busy">
       <legend>站点信息</legend>
       <label for="site-title">站点标题（必填）</label>
       <input id="site-title" v-model.trim="form.seo.title" name="title" required>
       <label for="site-url">站点网址{{ form.seo.index ? '（必填）' : '' }}</label>
-      <p id="url-help">填写含部署路径的完整网址，如 https://example.org/blog/。允许索引时必填。</p>
+      <p id="url-help">填写含部署路径的完整网址，如 https://example.org/library/。允许索引时必填。</p>
       <input id="site-url" v-model.trim="form.seo.url" name="url" type="url" autocomplete="url" :required="form.seo.index" aria-describedby="url-help" spellcheck="false" autocapitalize="none" autocorrect="off">
       <label for="site-description">站点描述</label>
       <textarea id="site-description" v-model="form.seo.description" name="description" rows="2" />
@@ -153,14 +148,9 @@ run('load')
     </fieldset>
     <fieldset :disabled="!!busy">
       <legend>主题页</legend>
-      <p id="topic-help">使用词典中的稳定地址（slug），不要填别名。主分类与主题标签分别授权。旧地址无法唯一匹配时不生效，请选择类型并重新确认索引许可。主题索引还需站点许可，不会改变内容的公开范围。</p>
+      <p id="topic-help">填写标签词典中的稳定地址（slug），不要填别名。主题索引还需站点许可，不会改变内容的公开范围。</p>
       <fieldset v-for="(topic, i) in topics" :key="i" class="topic">
         <legend>主题 {{ i + 1 }}</legend>
-        <fieldset>
-          <legend>主题类型（必选）</legend>
-          <label class="check" :for="`categories-${i}`"><input :id="`categories-${i}`" v-model="topic.kind" type="radio" :name="`kind-${i}`" value="categories" required aria-describedby="topic-help">主分类</label>
-          <label class="check" :for="`tags-${i}`"><input :id="`tags-${i}`" v-model="topic.kind" type="radio" :name="`kind-${i}`" value="tags" required aria-describedby="topic-help">主题标签</label>
-        </fieldset>
         <label :for="`slug-${i}`">主题地址（必填）</label>
         <input :id="`slug-${i}`" v-model.trim="topic.slug" :name="`slug-${i}`" aria-describedby="topic-help" required spellcheck="false" autocapitalize="none" autocorrect="off">
         <label :for="`title-${i}`">主题标题（选填）</label>
@@ -186,12 +176,12 @@ run('load')
   </template>
   <section v-if="report" aria-labelledby="preview-title">
     <h2 id="preview-title">公开范围预览</h2>
-    <p role="status">笔记 {{ report.notes }}　博客 {{ report.articles }}　收藏 {{ report.bookmarks }}</p>
+    <p role="status">笔记 {{ report.notes }}　收藏 {{ report.bookmarks }}</p>
     <p v-for="warning in report.warnings" :key="warning">{{ warning }}</p>
     <ul v-if="report.selected.length">
       <li v-for="entry in report.selected" :key="entry"><code>{{ entry }}</code></li>
     </ul>
-    <p v-else>没有可公开的内容。请检查排除规则和归档路径。</p>
+    <p v-else>没有可公开的内容。请检查排除规则和文件路径。</p>
     <p>这里只列出当前文件和网址。要核对新增、变更和撤下的内容，请在终端运行 <code>lazynote publish &lt;checkout&gt; --preview</code> 与独立检出比较。</p>
   </section>
 </template>

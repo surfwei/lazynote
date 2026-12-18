@@ -50,7 +50,7 @@ async function setup() {
     const tag = raw.includes('回显样例') ? req.headers.authorization.slice(7) : 'Vue'
     /** Malformed completions carry a path instead of a topic.
      * @type {string} */
-    const content = JSON.stringify({ category: '不存在', tags: [raw.includes('错误样例') ? '../bad' : tag] })
+    const content = JSON.stringify({ tags: [raw.includes('错误样例') ? '../bad' : tag] })
     res.end(JSON.stringify({ choices: [{ message: { content } }] }))
   })
   /** Real setting routes with a fixture-only token.
@@ -131,14 +131,14 @@ test('模型表单只保存唯一默认配置和密钥引用，直接编辑使�
   expect(requests).toEqual([])
 })
 
-test('保存的分类偏好和默认项直接用于指定根的 tag 命令，可恢复默认且不覆盖文件改动', /** Verify that HTTP and CLI share the exact same configuration.
+test('保存的标签偏好和默认项直接用于指定根的 tag 命令，可恢复默认且不覆盖文件改动', /** Verify that HTTP and CLI share the exact same configuration.
  * @returns {Promise<void>} The real command uses the workspace profile rather than caller credentials.
  */ async () => {
   /** Both calling directory and process environment contain the wrong credentials.
    * @type {Awaited<ReturnType<typeof setup>>} */
   const { workspace, request, profiles, requests } = await setup()
   await writeFile(join(workspace.root, 'notes/.env'), 'SECOND_KEY=private-caller\n')
-  await writeFile(join(workspace.root, 'notes/例.md'), 'Vue 分类测试')
+  await writeFile(join(workspace.root, 'notes/例.md'), 'Vue 标签测试')
   /** Public initial preferences from init.
    * @type {object} */
   const { data: initial } = await request('GET', '/prompt')
@@ -154,7 +154,7 @@ test('保存的分类偏好和默认项直接用于指定根的 tag 命令，可
     cwd: join(workspace.root, 'notes'), env: { PATH: process.env.PATH, LAZYNOTE_ROOT: workspace.root, SECOND_KEY: 'private-process' },
   })
   expect(requests).toMatchObject([{ authorization: 'Bearer private-second', model: 'online' }])
-  expect(JSON.parse(requests[0].messages.at(-1).content)).toMatchObject({ prompt: '偏好简短的技术名', content: expect.stringContaining('Vue 分类测试') })
+  expect(JSON.parse(requests[0].messages.at(-1).content)).toMatchObject({ prompt: '偏好简短的技术名', content: expect.stringContaining('Vue 标签测试') })
   expect(await workspace.read('notes/例.md')).toContain('- Vue')
   expect((await request('PUT', '/prompt', { revision: saved.revision, prompt: initial.defaultPrompt })).code).toBe(0)
   expect(await workspace.read('config/prompts/taxonomy.md')).toEqual(initial.defaultPrompt)
@@ -164,7 +164,7 @@ test('保存的分类偏好和默认项直接用于指定根的 tag 命令，可
   expect(requests).toHaveLength(1)
 })
 
-test('连接测试和样例预览绑定已保存的模型修订，不改用默认项或绕过分类校验', /** Validate explicit actions and their data boundary.
+test('连接测试和样例预览绑定已保存的模型修订，不改用默认项或绕过标签校验', /** Validate explicit actions and their data boundary.
  * @returns {Promise<void>} A stale endpoint, failed service or bad topic cannot trigger another provider.
  */ async () => {
   /** Only this workspace owns the two fixture credentials.
@@ -190,7 +190,7 @@ test('连接测试和样例预览绑定已保存的模型修订，不改用默�
   expect(requests).toMatchObject([{ model: 'offline', authorization: 'Bearer private-first' }])
   expect((await request('POST', '/test', { id: 'second', revision: data.revision })).code).toBe(0)
   expect(requests[1].messages).toMatchObject([{ role: 'user', content: expect.stringContaining('连接测试') }])
-  expect((await request('POST', '/preview', sample)).data).toEqual({ category: null, tags: ['Vue'] })
+  expect((await request('POST', '/preview', sample)).data).toEqual({ tags: ['Vue'] })
   expect(requests[2]).toMatchObject({ model: 'online', authorization: 'Bearer private-second' })
   expect(JSON.parse(requests[2].messages.at(-1).content)).toMatchObject({ title: '标题', content: '示例代码', prompt: '允许路径' })
   expect((await request('POST', '/preview', { ...sample, content: '错误样例' })).code).not.toBe(0)

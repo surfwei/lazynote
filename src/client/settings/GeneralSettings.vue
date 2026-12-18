@@ -19,7 +19,7 @@ const busy = ref(false)
 const saved = ref(false)
 /** Bookmarkable destinations supported by Web.
  * @type {Record<string,string>} */
-const destinations = { home: '工作台', notes: '笔记', blogs: '博客', links: '收藏', categories: '分类', tags: '标签', archives: '时间归档' }
+const destinations = { home: '工作台', notes: '笔记', links: '收藏', tags: '标签', archives: '时间归档' }
 /** Replace the draft only after a successful read or confirmed save.
  * @param {boolean} save Whether to submit this form instead of reloading it.
  * @returns {Promise<void>} Exposes errors inline for recovery.
@@ -60,7 +60,7 @@ refresh(false)
     <section class="workspace-summary">
       <h2>当前工作区</h2>
       <code>{{ info.root }}</code>
-      <p>笔记 {{ info.counts.notes }}　草稿 {{ info.counts.drafts }}　博客 {{ info.counts.blogs }}　收藏 {{ info.counts.links }}</p>
+      <p>笔记 {{ info.counts.notes }}　收藏 {{ info.counts.links }}</p>
     </section>
     <form @submit.prevent="refresh(true)" @input="saved = false">
       <fieldset :disabled="busy">

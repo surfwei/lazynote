@@ -5,9 +5,8 @@ import TaxonomyEditor from './TaxonomyEditor.vue'
 import TagChanges from './TagChanges.vue'
 
 /** @typedef {import('../../candidates.js').TagUsage} TagUsage */
-/** @typedef {import('../../taxonomy.js').Category} Category */
 /** @typedef {{revision:string,taxonomy:import('../../taxonomy.js').Taxonomy,usage:TagUsage[]}} Overview */
-/** @typedef {{mode:string,term?:Category|TagUsage,parent?:Category}} Selection */
+/** @typedef {{mode:string,term?:TagUsage}} Selection */
 /** The report and dictionary must remain on the same revision until a successful reload.
  * @type {import('vue').ShallowRef<Overview|null>} */
 const info = shallowRef(null)
@@ -29,55 +28,37 @@ const notice = ref('')
 /** Prevent overlapping reads.
  * @type {import('vue').Ref<boolean>} */
 const loading = ref(false)
-/** Distinguish the two namespaces and the states reported by tags.
+/** Filter tag usage by dictionary status.
  * @type {Record<string,string>} */
-const labels = { all: '全部标签', formal: '正式', pending: '候选', disabled: '使用中的禁用词', categories: '主分类' }
+const labels = { all: '全部标签', formal: '正式', pending: '候选', disabled: '使用中的禁用词' }
 /** Selected dictionary scope.
  * @type {import('vue').Ref<string>} */
 const scope = ref('all')
 /** Local search retains the current scope and accepts aliases.
  * @type {import('vue').Ref<string>} */
 const query = ref('')
-/** Keep child terms paired with their editable parent, even when filtered.
- * @type {import('vue').ComputedRef<{term:Category|TagUsage,parent?:Category}[]>} */
-const rows = computed(/** Filter the server's count order or the authored tree order.
- * @returns {{term:Category|TagUsage,parent?:Category}[]} Visible rows.
+/** Preserve the report's order and original terms for editing.
+ * @type {import('vue').ComputedRef<TagUsage[]>} */
+const rows = computed(/** Search canonical names, aliases and stable addresses.
+ * @returns {TagUsage[]} Visible terms.
  */ () => {
-  /** Preserve identity rather than cloning the entire tree for each search.
-   * @type {{term:Category|TagUsage,parent?:Category}[]} */
-  const visible = []
-  /** Match names with case and canonical Unicode differences ignored.
+  /** Match case and canonical Unicode differences consistently.
    * @type {string} */
   const key = query.value.trim().normalize('NFC').toLowerCase()
-  /** Include parent information so a category search can reveal its children.
-   * @param {Category|TagUsage} term Active item.
-   * @param {Category} [parent] Only for a second-level category.
-   * @returns {void} Append matching items in display order.
+  if (!key && scope.value === 'all')
+    return info.value.usage
+  /** Compare one name, address or alias against the current search.
+   * @param {string|null} value A spelling or absent candidate slug.
+   * @returns {boolean} Whether this spelling contains the query.
    */
-  function include(term, parent) {
-    if (!key || [term.name, term.slug, parent?.name, ...term.aliases].some(/** Compare an individual spelling.
-     * @param {string|undefined|null} value Display name, alias or slug.
-     * @returns {boolean} Whether this value contains the query.
-     */ value => value?.normalize('NFC').toLowerCase().includes(key)))
-      visible.push({ term, parent })
+  function matches(value) {
+    return !!value?.normalize('NFC').toLowerCase().includes(key)
   }
-  if (scope.value === 'categories') {
-    for (/** Authored top-level category.
-     * @type {Category} */ const category of info.value.taxonomy.categories) {
-      include(category)
-      for (/** Only one level of children is allowed.
-       * @type {Category} */ const child of category.children ?? [])
-        include(child, category)
-    }
-  }
-  else {
-    for (/** Live formal, pending and disabled usage.
-     * @type {TagUsage} */ const tag of info.value.usage) {
-      if (scope.value === 'all' || tag.status === scope.value)
-        include(tag)
-    }
-  }
-  return visible
+  return info.value.usage.filter(/** Restrict the search to the selected scope.
+   * @param {TagUsage} term Formal, pending or disabled tag.
+   * @returns {boolean} Whether the tag belongs in this view.
+   */ term => (scope.value === 'all' || term.status === scope.value)
+    && (!key || matches(term.name) || matches(term.slug) || term.aliases.some(matches)))
 })
 
 /** Return to the same filtered list after cancel, reload or save.
@@ -103,12 +84,6 @@ async function load(message = '') {
   notice.value = message
   try {
     info.value = await settingApi('GET', 'taxonomy')
-    if (selection.value) {
-      if (message && selection.value.mode === 'category')
-        scope.value = 'categories'
-      else if (message && selection.value.mode === 'tag' && scope.value === 'categories')
-        scope.value = 'all'
-    }
   }
   catch (failure) {
     error.value = failure.message
@@ -123,22 +98,21 @@ async function load(message = '') {
 /** Set the editing context without modifying live rows.
  * @param {Event} event Initiating button.
  * @param {string} mode Configuration operation or explicit batch action.
- * @param {Category|TagUsage} [term] Original term, absent for a new entry.
- * @param {Category} [parent] Owning category for a child.
+ * @param {TagUsage} [term] Original term, absent for a new entry.
  * @returns {void} Displays one task at a time.
  */
-function open(event, mode, term, parent) {
+function open(event, mode, term) {
   trigger = event.currentTarget
   notice.value = ''
-  selection.value = { mode, term, parent }
+  selection.value = { mode, term }
 }
 load()
 </script>
 
 <template>
-  <h1>分类与词典</h1>
+  <h1>标签词典</h1>
   <p v-if="notice" role="status">{{ notice }}</p>
-  <p v-if="loading" role="status">正在读取分类与标签引用…</p>
+  <p v-if="loading" role="status">正在读取词典与标签引用…</p>
   <template v-if="error">
     <p role="alert">{{ error }}</p>
     <button type="button" @click="load()">重试</button>
@@ -151,19 +125,18 @@ load()
         @cancel="close" @done="load" />
     </template>
     <section v-show="!selection && !error" :inert="loading">
-      <div class="filters" role="search">
+      <search class="filters">
         <label for="term-query">搜索名称、别名或 slug
-          <input id="term-query" ref="search" v-model="query" type="search" name="query" autocomplete="off" spellcheck="false">
+          <input id="term-query" ref="search" v-model="query" type="search" name="query" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none">
         </label>
         <label for="term-scope">筛选范围
           <select id="term-scope" v-model="scope" name="scope">
             <option v-for="(label, id) in labels" :key="id" :value="id">{{ label }}</option>
           </select>
         </label>
-      </div>
+      </search>
       <div class="tools">
         <button type="button" class="primary" @click="open($event, 'tag')">新增标签</button>
-        <button type="button" @click="open($event, 'category')">新增分类</button>
         <button type="button" @click="open($event, 'rules')">禁用词与转正门槛</button>
         <button type="button" @click="open($event, 'normalize')">预览别名归一</button>
         <button type="button" @click="load()">刷新</button>
@@ -176,14 +149,14 @@ load()
         <button v-if="query || scope !== 'all'" type="button" @click="query = ''; scope = 'all'">清除筛选</button>
       </template>
       <ul v-else role="list">
-        <li v-for="{ term, parent } in rows" :key="term.status ? `tag:${term.name}` : `category:${term.slug}`">
+        <li v-for="term in rows" :key="term.name">
           <div>
-            <span v-if="parent">{{ parent.name }} / </span><strong>{{ term.name }}</strong>
+            <strong>{{ term.name }}</strong>
             <code v-if="term.slug">{{ term.slug }}</code>
             <p v-if="term.aliases.length">别名：{{ term.aliases.join('、') }}</p>
             <p v-if="term.issues?.length">{{ term.issues.join('、') }}</p>
           </div>
-          <div v-if="term.status">
+          <div>
             {{ term.status === 'disabled' ? '禁用' : labels[term.status] }} · {{ term.count }} 条引用
             <details v-if="term.count">
               <summary :aria-label="`查看 ${term.name} 的来源`">查看来源</summary>
@@ -191,11 +164,7 @@ load()
             </details>
           </div>
           <div class="tools">
-            <template v-if="!term.status">
-              <button type="button" :aria-label="`编辑分类 ${term.name}`" @click="open($event, 'category', term, parent)">编辑</button>
-              <button v-if="!parent" type="button" :aria-label="`新增子分类到 ${term.name}`" @click="open($event, 'category', undefined, term)">新增子分类</button>
-            </template>
-            <button v-else-if="term.status === 'disabled'" type="button" :aria-label="`编辑禁用词 ${term.name}`" @click="open($event, 'rules')">编辑禁用词</button>
+            <button v-if="term.status === 'disabled'" type="button" :aria-label="`编辑禁用词 ${term.name}`" @click="open($event, 'rules')">编辑禁用词</button>
             <template v-else>
               <button v-if="term.status === 'pending'" type="button" :aria-label="`转正 ${term.name}`" @click="open($event, 'tag', term)">转正</button>
               <button v-else type="button" :aria-label="`编辑标签 ${term.name}`" @click="open($event, 'tag', term)">编辑</button>

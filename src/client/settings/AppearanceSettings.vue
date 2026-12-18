@@ -85,7 +85,7 @@ refresh(false)
     </fieldset>
     <section aria-label="正文预览">
       <h2>正文预览</h2>
-      <p>在懒记里，笔记、博客和收藏可以用同一个标签串起来。打开主题页，就能沿着线索找到相关的 Markdown 文稿。</p>
+      <p>在懒记里，笔记和收藏可以用同一个标签串起来。打开主题页，就能沿着线索找到相关的 Markdown 文稿。</p>
     </section>
     <button type="submit" :disabled="busy">保存外观</button>
     <p v-if="saved" role="status">已保存。刷新只读网页以应用设置。</p>

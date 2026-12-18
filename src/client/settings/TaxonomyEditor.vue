@@ -2,7 +2,7 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { settingApi } from '../api/modules/setting.api.js'
 
-/** @typedef {import('../../taxonomy.js').Category} Category */
+/** @typedef {import('../../taxonomy.js').Term} Term */
 /** @typedef {import('../../taxonomy.js').Taxonomy} Taxonomy */
 /** Original report is read-only; retrying a rejected edit must not mutate the list.
  * @type {object} */
@@ -11,17 +11,14 @@ const props = defineProps({ info: Object, selection: Object, loading: Boolean })
  * @type {Function} */
 const emit = defineEmits(['cancel', 'done'])
 /** One form per selection, discarded on cancel.
- * @type {{mode:string,term?:Category,parent?:Category}} */
-const { mode, term, parent } = props.selection
+ * @type {{mode:string,term?:import('../../candidates.js').TagUsage}} */
+const { mode, term } = props.selection
 /** List references used only to build a new group on submission.
  * @type {Taxonomy} */
 const taxonomy = props.info.taxonomy
 /** Candidate labels have no slug until explicitly promoted.
  * @type {boolean} */
 const existing = Boolean(term?.slug)
-/** Only categories may have a parent or change their display name here.
- * @type {boolean} */
-const category = mode === 'category'
 /** Display name for a new or existing term.
  * @type {import('vue').Ref<string>} */
 const name = ref(term?.name ?? '')
@@ -34,9 +31,6 @@ const aliases = ref(term?.aliases.join('\n') ?? '')
 /** Optional text accompanying the canonical term.
  * @type {import('vue').Ref<string>} */
 const description = ref(term?.description ?? '')
-/** A leaf can move between root and second level.
- * @type {import('vue').Ref<string>} */
-const parentSlug = ref(parent?.slug ?? '')
 /** Duplicate and ambiguous disabled words are rejected by the same server validator as the CLI.
  * @type {import('vue').Ref<string>} */
 const disabled = ref(mode === 'rules' ? taxonomy.disabled.join('\n') : '')
@@ -73,61 +67,32 @@ function lines(text) {
    */ line => line.trim()).filter(Boolean)
 }
 
-/** Change the selected entry without copying usage fields into YAML or mutating the original tree.
+/** Change the selected entry without copying usage fields into YAML or mutating the dictionary.
  * @returns {Partial<Taxonomy>} Only the group this form owns.
  */
 function changes() {
   if (mode === 'rules')
     return { threshold: threshold.value, disabled: lines(disabled.value) }
-  /** Copy exactly the editable fields, preserving child entries on a parent edit.
-   * @type {Category} */
-  const entry = { name: name.value, slug: slug.value, aliases: lines(aliases.value) }
-  if (description.value || term?.description !== undefined)
-    entry.description = description.value
-  if (term?.children?.length)
-    entry.children = term.children
-  /** Copy only the affected sibling lists, preserving authored order on edits.
-   * @type {Category[]} */
-  const roots = category ? [...taxonomy.categories] : [...taxonomy.tags]
-  /** Access a mutable copy of a parent's children, or the root list.
-   * @param {string} address Parent's stable slug or empty for a root item.
-   * @returns {Category[]} Siblings in the new tree.
-   */
-  function siblings(address) {
-    if (!address)
-      return roots
-    /** Only top-level categories are selectable as parents.
-     * @type {number} */
-    const index = roots.findIndex(/** Match by address even when a name was edited.
-     * @param {Category} item Category under consideration.
-     * @returns {boolean} Whether this is the selected parent.
-     */ item => item.slug === address)
-    roots[index] = { ...roots[index], children: [...(roots[index].children ?? [])] }
-    return roots[index].children
-  }
-  if (existing) {
-    /** Identify the original entry independently of any new name or parent.
-     * @type {Category[]} */
-    const source = siblings(parent?.slug ?? '')
-    /** Replace in place unless removing or moving.
-     * @type {number} */
-    const index = source.findIndex(/** A slug is unique in its namespace.
-     * @param {Category} item Original entry.
-     * @returns {boolean} Whether this entry is being edited.
-     */ item => item.slug === term.slug)
-    if (removing.value)
-      source.splice(index, 1)
-    else if ((parent?.slug ?? '') === parentSlug.value)
-      source[index] = entry
-    else {
-      source.splice(index, 1)
-      siblings(parentSlug.value).push(entry)
-    }
-  }
+  /** Preserve authored order without mutating the saved revision.
+   * @type {Term[]} */
+  const tags = [...taxonomy.tags]
+  /** Formal tags retain their address; new and promoted tags go last.
+   * @type {number} */
+  const index = existing ? tags.findIndex(/** Locate the selected formal tag.
+   * @param {Term} item Dictionary entry.
+   * @returns {boolean} True for the original stable address.
+   */ item => item.slug === term.slug) : tags.length
+  if (removing.value)
+    tags.splice(index, 1)
   else {
-    siblings(parentSlug.value).push(entry)
+    /** Do not serialize counts or other usage fields.
+     * @type {Term} */
+    const entry = { name: name.value, slug: slug.value, aliases: lines(aliases.value) }
+    if (description.value || term?.description !== undefined)
+      entry.description = description.value
+    tags[index] = entry
   }
-  return category ? { categories: roots } : { tags: roots }
+  return { tags }
 }
 
 /** Persist the edited group only; never update Markdown from this form.
@@ -138,7 +103,7 @@ async function save() {
   error.value = null
   try {
     await settingApi('PUT', 'taxonomy', { revision: props.info.revision, taxonomy: changes() })
-    emit('done', '分类词典已保存。文稿未修改。')
+    emit('done', '标签词典已保存。文稿未修改。')
   }
   catch (failure) {
     error.value = failure
@@ -152,10 +117,10 @@ async function save() {
 </script>
 
 <template>
-  <form aria-labelledby="edit-heading" @submit.prevent="save">
+  <form method="post" aria-labelledby="edit-heading" @submit.prevent="save">
     <h2 id="edit-heading" ref="heading" tabindex="-1">
       <template v-if="mode === 'rules'">禁用词与转正门槛</template>
-      <template v-else>{{ existing ? '编辑' : term ? '转正' : '新增' }}{{ category ? '主分类' : '标签' }} {{ term?.name }}</template>
+      <template v-else>{{ existing ? '编辑' : term ? '转正' : '新增' }}标签 {{ term?.name }}</template>
     </h2>
     <fieldset v-if="mode === 'rules'" :disabled="busy || loading">
       <legend>候选标签</legend>
@@ -170,21 +135,12 @@ async function save() {
     </fieldset>
     <fieldset v-else-if="!removing" :disabled="busy || loading">
       <legend>名称与地址</legend>
-      <label v-if="category && !term?.children?.length" for="parent-category">所属分类
-        <select id="parent-category" v-model="parentSlug" name="parent">
-          <option value="">一级分类</option>
-          <template v-for="root in taxonomy.categories" :key="root.slug">
-            <option v-if="root !== term" :value="root.slug">{{ root.name }} 下的二级分类</option>
-          </template>
-        </select>
+      <label for="canonical-name">规范名称{{ term ? '' : '（必填）' }}
+        <input id="canonical-name" v-model.trim="name" name="name" :readonly="!!term" :required="!term">
       </label>
-      <label for="canonical-name">规范名称
-        <input id="canonical-name" v-model.trim="name" name="name" :readonly="!category && !!term" required>
-      </label>
-      <p v-if="category && existing">改名不改文稿。可将旧名称加入别名，保留原来的引用。</p>
-      <p v-else-if="!category && term">如需改名，请返回列表选择“改名”，先预览受影响的文稿。</p>
-      <label for="term-slug">稳定地址（slug）
-        <input id="term-slug" v-model.trim="slug" name="slug" :readonly="existing" required spellcheck="false" aria-describedby="slug-hint">
+      <p v-if="term">如需改名，请返回列表选择“改名”，先预览受影响的文稿。</p>
+      <label for="term-slug">稳定地址（slug{{ existing ? '' : '，必填' }}）
+        <input id="term-slug" v-model.trim="slug" name="slug" :readonly="existing" :required="!existing" spellcheck="false" autocorrect="off" autocapitalize="none" aria-describedby="slug-hint">
       </label>
       <p id="slug-hint">以字母或数字开头，可含中文、连字符和下划线。改名不改变地址。</p>
       <label for="term-aliases">别名（选填，每行一个）
@@ -199,7 +155,7 @@ async function save() {
     <div class="actions">
       <button type="submit" :disabled="busy || loading">{{ busy ? '正在保存…' : removing ? '确认移除' : '保存设置' }}</button>
       <button type="button" :disabled="busy || loading" @click="emit('cancel')">取消</button>
-      <button v-if="existing && !term.children?.length" type="button" :disabled="busy || loading" @click="removing = !removing; error = null">
+      <button v-if="existing" type="button" :disabled="busy || loading" @click="removing = !removing; error = null">
         {{ removing ? '返回编辑' : '从词典移除' }}
       </button>
       <button v-if="error?.status === 409" type="button" :disabled="loading" @click="emit('done')">放弃输入并重新载入</button>
@@ -209,7 +165,7 @@ async function save() {
 
 <style scoped>
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-input, textarea, select { font-size: 1rem; }
+input, textarea { font-size: 1rem; }
 input:read-only { color: var(--muted); }
 @media (pointer: coarse) { button { min-height: 3rem; } }
 </style>
