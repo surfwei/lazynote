@@ -55,7 +55,7 @@ test('tags 按记录统计规范词与候选，别名和重复拼写不增加引
  * @returns {Promise<void>} Distinct live references with no writes, even at the threshold.
  */ async () => {
   await writeFile(join(workspace.root, 'notes/a.md'), '---\ntags: [JS, JavaScript, 缓存, Redis, redis]\n---\n甲')
-  await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [js, 缓存, 无效词]\n---\n乙')
+  await writeFile(join(workspace.root, 'notes/b.md'), '---\ntags: [js, 缓存, 无效词]\n---\n乙')
   await writeFile(join(workspace.root, 'notes/c.md'), '---\ntags: [缓存]\n---\n丙')
   /** Formal names show aliases rather than counting them separately.
    * @type {string} */
@@ -94,22 +94,44 @@ test('tags check 定位低质量词、禁用词与闲置词，别名冲突时指
   await expect(tags('check')).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/config\/taxonomy.yml.*别名冲突.*js/) })
 })
 
-test('默认门槛 2→3→2：草稿移入博客不增计、笔记独立副本增计，转正后不降级或改变公开权限', /** Exercise repeated processing and both authoring identity rules.
+test('默认门槛 2→3→2：归档不增计、收藏参与统计，转正后不降级或改变公开权限', /** Count notes and links together without double-counting a move.
  * @returns {Promise<void>} One durable promotion visible through the shared dictionary and CLI.
  */ async () => {
   /** A private note keeps exactly its original metadata.
    * @type {string} */
-  const note = '---\nprivate: true\ntags: [缓存, 缓存, JS, 无效词]\n---\n原文'
+  const note = '---\ncreated: 2025-01-02\nprivate: true\ntags: [缓存, 缓存, JS, 无效词]\n---\n原文'
   await writeFile(join(workspace.root, 'notes/a.md'), note)
-  await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [缓存, JavaScript, 无效词]\n---\n草稿')
-  await writeFile(join(workspace.root, 'config/publish.yml'), 'exclude: [blogs/]\n')
+  await writeFile(join(workspace.root, 'notes/b.md'), '---\ntags: [缓存, JavaScript, 无效词]\n---\n乙')
+  await writeFile(join(workspace.root, 'config/publish.yml'), 'exclude: [notes/]\n')
   await workspace.syncDocuments()
   expect(await promoteTags(workspace)).toMatchObject({ processed: 0 })
-  expect(await workspace.blog('drafts/b.md')).toMatchObject({ processed: 1 })
+  expect(await workspace.archive()).toMatchObject({ processed: 2 })
   expect(await promoteTags(workspace)).toMatchObject({ processed: 0 })
   expect(await tags('pending')).toMatch(/缓存.*2 条/)
   expect(await workspace.read('config/taxonomy.yml')).toBe(dictionary)
-  expect(await workspace.blog('notes/a.md')).toMatchObject({ processed: 1 })
+  /** A third reference from a saved resource counts regardless of publication status.
+   * @type {Workspace} */
+  const intake = new Workspace(workspace.root, {
+    collector: /** Supply public metadata without network access.
+     * @param {string} url Requested address.
+     * @returns {Promise<import('../src/shared.js').CollectedResource>} Metadata-only resource.
+     */ async url => ({
+      url, resourceType: 'tool', title: '缓存工具', description: '缓存分析', content: null,
+      author: null, siteName: null, metadataError: null, collectionError: null,
+    }),
+    tagger: /** A candidate repeated in a single record must only count once.
+     * @returns {Promise<import('../src/shared.js').Classification>} Shared topic.
+     */ async () => ({ tags: ['缓存'] }),
+  })
+  await writeFile(join(workspace.root, 'links.md'), 'https://example.org/cache\n')
+  expect(await intake.link()).toMatchObject({ processed: 1 })
+  /** Stable source path of the collected resource.
+   * @type {import('../src/shared.js').NoteRecord} */
+  const link = (await intake.snapshot()).records.find(/** Ignore the two notes.
+   * @param {import('../src/shared.js').NoteRecord} record Live record.
+   * @returns {boolean} Whether this is the link.
+   */ record => record.kind === 'link')
+  expect(await intake.tag(link.archivePath)).toMatchObject({ processed: 1 })
   expect(await promoteTags(workspace)).toMatchObject({ processed: 1, promoted: ['缓存'] })
   expect(await tags()).toMatch(/正式.*缓存.*3 条/)
   expect(await tags('pending')).not.toContain('缓存')
@@ -121,9 +143,9 @@ test('默认门槛 2→3→2：草稿移入博客不增计、笔记独立副本�
    * @type {string} */
   const promoted = await workspace.read('config/taxonomy.yml')
   expect(promoted).toContain('# 维护说明')
-  expect(await workspace.read('notes/a.md')).toBe(note)
-  expect(await workspace.read('config/publish.yml')).toBe('exclude: [blogs/]\n')
-  await writeFile(join(workspace.root, 'notes/a.md'), note.replace('缓存, 缓存, ', ''))
+  expect(await workspace.read('notes/2025/01/a.md')).toContain('private: true')
+  expect(await workspace.read('config/publish.yml')).toBe('exclude: [notes/]\n')
+  await writeFile(join(workspace.root, 'notes/2025/01/a.md'), note.replace('缓存, 缓存, ', ''))
   expect(await promoteTags(workspace)).toMatchObject({ processed: 0 })
   expect(await tags()).toMatch(/正式.*缓存.*2 条/)
   expect(await workspace.read('config/taxonomy.yml')).toBe(promoted)
@@ -149,12 +171,12 @@ test('调低门槛后技术名独立转正，避开已占用地址，坏标签�
   expect(await readTaxonomy(workspace)).toEqual(promoted)
 })
 
-test('词典省略 tags 时转正仍遵守写锁，首次写入保留已有分类', /** Hand-authored configuration does not require an empty list for every group.
- * @returns {Promise<void>} A busy workspace refuses changes; after release the existing tree survives.
+test('词典省略 tags 时转正仍遵守写锁，首次写入保留禁用词', /** Hand-authored configuration does not require an empty list for every group.
+ * @returns {Promise<void>} A busy workspace refuses changes; after release the existing rules survive.
  */ async () => {
   /** A valid settings file with no tags yet.
    * @type {string} */
-  const minimal = 'categories: [{name: 编程, slug: coding}]\nthreshold: 1\n'
+  const minimal = 'disabled: [无效词]\nthreshold: 1\n'
   await writeFile(join(workspace.root, 'config/taxonomy.yml'), minimal)
   await writeFile(join(workspace.root, 'notes/notes.md'), '---\ntags: [类型推导]\n---\n正文')
   await workspace.lock('write', /** Another writer cannot race the current editor.
@@ -165,7 +187,7 @@ test('词典省略 tags 时转正仍遵守写锁，首次写入保留已有分�
   })
   await promoteTags(workspace)
   expect(await readTaxonomy(workspace)).toMatchObject({
-    categories: [{ name: '编程', slug: 'coding' }],
+    disabled: ['无效词'],
     tags: [{ name: '类型推导' }],
   })
 })

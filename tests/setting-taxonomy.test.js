@@ -74,7 +74,7 @@ test('设置仅向授权用户展示按记录去重的正式、候选和禁用�
   expect(await workspace.read('config/taxonomy.yml')).toBe(original)
 })
 
-test('设置保存校验两级分类、别名与门槛，保留旧版本并拒绝外部冲突', /** Only configuration is saved; even eligible candidates await sync.
+test('设置保存校验标签、别名与门槛，保留旧版本并拒绝外部冲突', /** Only configuration is saved; even eligible candidates await sync.
  * @returns {Promise<void>} File changes are validated, protected and immediately visible.
  */ async () => {
   /** Live configuration and revision.
@@ -90,17 +90,18 @@ test('设置保存校验两级分类、别名与门槛，保留旧版本并拒�
   function save(taxonomy) {
     return request('PUT', { revision: data.revision, taxonomy })
   }
-  /** Two distinct category levels.
-   * @type {object} */
-  const category = { name: '开发', slug: 'dev', children: [{ name: '前端', slug: 'web', aliases: ['Frontend'] }] }
-  expect((await save({ categories: [{ name: '技术', slug: 'tech', children: [category] }] })).code).toBe(400)
+  /** Alias validation must span original and newly added terms.
+   * @type {import('../src/taxonomy.js').Term} */
+  const term = { name: '前端', slug: 'web', aliases: ['Frontend'] }
+  expect((await save({ tags: [...data.taxonomy.tags, { ...term, aliases: ['js'] }] })).code).toBe(400)
+  expect((await save({ tags: [{ ...term, children: [] }] })).code).toBe(400)
   expect((await save({ disabled: ['js'] })).code).toBe(400)
   expect((await save({ threshold: 0 })).code).toBe(400)
   expect((await save({ path: '.env' })).code).toBe(400)
   expect(await workspace.read('config/taxonomy.yml')).toBe(original)
-  expect((await save({ categories: [category], threshold: 1, disabled: ['禁用', '旧词'] })).code).toBe(0)
-  expect((await request()).data.taxonomy).toMatchObject({
-    categories: [category], threshold: 1, disabled: ['禁用', '旧词'], tags: [{ name: 'JavaScript', description: '语言' }],
+  expect((await save({ tags: [...data.taxonomy.tags, term], threshold: 1, disabled: ['禁用', '旧词'] })).code).toBe(0)
+  expect((await request()).data.taxonomy).toEqual({
+    threshold: 1, disabled: ['禁用', '旧词'], tags: [{ name: 'JavaScript', slug: 'js', aliases: ['JS'], description: '语言' }, term],
   })
   expect(await workspace.read('config/taxonomy.yml')).toContain('# 保留说明')
   expect(await readdir(join(workspace.root, '.lazynote/history'))).toContain('taxonomy')

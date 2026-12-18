@@ -157,7 +157,7 @@ export async function promoteTags(workspace) {
     }
     if (!report.promoted.length)
       return report
-    /** Preserve comments, descriptions, category order and explicit aliases.
+    /** Preserve comments, descriptions, tag order and explicit aliases.
      * @type {import('yaml').Document} */
     const document = parseDocument(original ?? '{}')
     if (!document.has('tags'))

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -21,7 +21,7 @@ const execute = promisify(execFile)
 let workspace
 /** Two concepts, one with alternate names and a custom stable address.
  * @type {string} */
-const dictionary = `# 分类说明
+const dictionary = `# 标签说明
 tags:
   - {name: JavaScript, slug: web-js, aliases: [JS], description: 语言}
   - {name: ECMAScript, slug: ecma, aliases: [ES]}
@@ -56,16 +56,17 @@ async function tags(...args) {
   })).stdout
 }
 
-test('normalize 只预览逐项别名替换，近义词单独建议，取消不创建历史或索引', /** Use an unsynchronized note and draft.
+test('normalize 只预览笔记的别名替换，不处理草稿，取消不创建历史或索引', /** Only the unsynchronized note is managed.
  * @returns {Promise<void>} No accidental writes while viewing evidence.
  */ async () => {
+  await mkdir(join(workspace.root, 'drafts'), { recursive: true })
   await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [js]\n---\n另一篇')
-  /** Both files appear separately from the optional suggestion.
+  /** Excluded sources must not appear in the optional suggestions either.
    * @type {string} */
   const report = await tags('normalize')
   expect(report).toMatch(/确定别名/)
   expect(report).toMatch(/notes\/a.md.*JS.*→.*JavaScript.*Java-Script.*ECMAScript/)
-  expect(report).toMatch(/drafts\/b.md.*js.*→.*JavaScript/)
+  expect(report).not.toContain('drafts/')
   expect(report).toMatch(/近义建议.*Java-Script.*JavaScript/)
   expect(report).toMatch(/--apply [a-f0-9]{64}/)
   expect(await workspace.read('notes/a.md')).toBe(note)
@@ -74,20 +75,31 @@ test('normalize 只预览逐项别名替换，近义词单独建议，取消不�
   expect(await readdir(join(workspace.root, '.lazynote/history'))).toEqual([])
 })
 
-test('确认 normalize 只更换确定别名，保留原文历史、手工字段、近义词和检索身份', /** Include a draft already moved to its archive.
+test('确认 normalize 只更换确定别名，保留原文历史、手工字段、近义词和检索身份', /** Include a link before its move to a dated directory.
  * @returns {Promise<void>} Canonical source and index terms without touching public addresses.
  */ async () => {
-  await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [js]\n---\n正文 ES')
-  expect(await workspace.blog('drafts/b.md')).toMatchObject({ processed: 1 })
-  /** A manually edited archive has a current alias even when the index is stale.
+  /** Capture real bookmark metadata without contacting a public site.
+   * @type {Workspace} */
+  const intake = new Workspace(workspace.root, {
+    collector: /** Return a collected article with a term in its prose.
+     * @param {string} url Pending address.
+     * @returns {Promise<import('../src/shared.js').CollectedResource>} Article fixture.
+     */ async url => ({
+      url, resourceType: 'article', title: '语言', description: null, content: '正文 ES',
+      author: null, siteName: null, metadataError: null, collectionError: null,
+    }),
+  })
+  await writeFile(join(workspace.root, 'links.md'), 'https://example.org/js\n')
+  expect(await intake.link()).toMatchObject({ processed: 1 })
+  /** A manually edited bookmark has a current alias even when the index is stale.
    * @type {import('../src/shared.js').NoteRecord} */
-  const archive = (await workspace.snapshot()).records.find(/** Pick the archived blog.
+  const archive = (await workspace.snapshot()).records.find(/** Pick the saved link.
    * @param {import('../src/shared.js').NoteRecord} record Current entry.
-   * @returns {boolean} Whether this has a fixed archive path.
-   */ record => Boolean(record.archivePath))
+   * @returns {boolean} Whether this is a bookmark.
+   */ record => record.kind === 'link')
   /** Outer tags are authoritative; article body and markers are not metadata.
    * @type {string} */
-  const original = (await workspace.read(archive.archivePath)).replace(/tags:.*\n(?:  - .*\n)?/, 'tags: [JS]\n')
+  const original = (await workspace.read(archive.archivePath)).replace(/^tags:.*\n(?:  - .*\n)*/m, '').replace(/^---\n/, '---\ntags: [JS]\n')
   await writeFile(join(workspace.root, archive.archivePath), original)
   /** The CLI can apply precisely the confirmed revisions.
    * @type {string} */
@@ -105,7 +117,8 @@ test('确认 normalize 只更换确定别名，保留原文历史、手工字段
   const state = await workspace.state()
   expect(state.records[archive.id].tags).toEqual(['JavaScript'])
   expect(state.records[archive.id].archivePath).toBe(archive.archivePath)
-  expect((await workspace.read(archive.archivePath)).split('<!-- lazynote:body -->')[1]).toBe(original.split('<!-- lazynote:body -->')[1])
+  expect(state.records[archive.id].collectedContent).toBe('正文 ES')
+  expect((await workspace.read(archive.archivePath)).split('\n---\n').slice(1)).toEqual(original.split('\n---\n').slice(1))
   /** Retain the full input revision, not just its visible body.
    * @type {import('../src/shared.js').StoredRecord} */
   const local = Object.values(state.records).find(/** Locate the note without depending on UUID assignment.
@@ -121,7 +134,7 @@ test('确认 normalize 只更换确定别名，保留原文历史、手工字段
 test('rename 预览并更新规范名称与原有别名，保留地址、词典历史及不相关的手工标签', /** Only one concept is in scope.
  * @returns {Promise<void>} Public URL and prior spellings still resolve to the same concept.
  */ async () => {
-  await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [JavaScript]\n---\n正文')
+  await writeFile(join(workspace.root, 'notes/b.md'), '---\ntags: [JavaScript]\n---\n正文')
   /** A confirmed rename can be repeated from the terminal without sending full documents back.
    * @type {string} */
   const report = await tags('rename', 'JavaScript', '脚本语言')
@@ -131,9 +144,9 @@ test('rename 预览并更新规范名称与原有别名，保留地址、词典�
   expect(await workspace.read('notes/a.md')).toBe(note)
   expect(await tags('rename', 'JavaScript', '脚本语言', '--apply', report.match(/--apply ([a-f0-9]{64})/)[1])).toMatch(/已应用.*2 个文件/)
   expect((await readTaxonomy(workspace)).tags[0]).toEqual({ name: '脚本语言', slug: 'web-js', aliases: ['JS', 'JavaScript'], description: '语言' })
-  expect(await workspace.read('config/taxonomy.yml')).toContain('# 分类说明')
+  expect(await workspace.read('config/taxonomy.yml')).toContain('# 标签说明')
   expect(await history('taxonomy')).toContain(dictionary)
-  expect(await workspace.read('drafts/b.md')).toContain('脚本语言')
+  expect(await workspace.read('notes/b.md')).toContain('脚本语言')
   expect(await workspace.read('notes/a.md')).toMatch(/脚本语言[\s\S]*Java-Script[\s\S]*ES/)
   expect(await tags()).toMatch(/脚本语言.*2 条/)
   expect((await workspace.snapshot()).tags).toEqual(expect.arrayContaining(['脚本语言', 'Java-Script', 'ECMAScript']))
@@ -142,7 +155,7 @@ test('rename 预览并更新规范名称与原有别名，保留地址、词典�
 test('merge 仅合并指定的两个规范词，把所有别名直接指向目标并按记录去重', /** Keep target address, description and aliases.
  * @returns {Promise<void>} No alias chains or guessed merges.
  */ async () => {
-  await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [ECMAScript, ES, JS]\n---\n草稿')
+  await writeFile(join(workspace.root, 'notes/b.md'), '---\ntags: [ECMAScript, ES, JS]\n---\n笔记')
   expect(await tags('merge', 'ECMAScript', 'JavaScript', '--apply')).toMatch(/已应用.*2 个文件/)
   expect((await readTaxonomy(workspace)).tags).toEqual([
     { name: 'JavaScript', slug: 'web-js', aliases: ['JS', 'ECMAScript', 'ES'], description: '语言' },
@@ -150,7 +163,7 @@ test('merge 仅合并指定的两个规范词，把所有别名直接指向目�
   expect((await workspace.snapshot()).tags).toEqual(expect.arrayContaining(['JavaScript', 'Java-Script']))
   expect(await tags()).toMatch(/JavaScript.*2 条/)
   expect(await tags('pending')).toMatch(/Java-Script.*1 条/)
-  expect(await workspace.read('drafts/b.md')).not.toMatch(/ECMAScript|\bES\b|\bJS\b/)
+  expect(await workspace.read('notes/b.md')).not.toMatch(/ECMAScript|\bES\b|\bJS\b/)
   expect(await history('taxonomy')).toContain(dictionary)
 })
 
@@ -169,9 +182,9 @@ test('预览后的手工修订、范围扩大和词典更名均拒绝旧确认�
   await expect(applyTagChanges(workspace, request, preview.revision)).rejects.toMatchObject({ status: 409 })
   expect(await workspace.read('notes/a.md')).toBe(`${note}新内容`)
   await writeFile(join(workspace.root, 'notes/a.md'), note)
-  await writeFile(join(workspace.root, 'drafts/new.md'), '---\ntags: [JS]\n---\n新增')
+  await writeFile(join(workspace.root, 'notes/new.md'), '---\ntags: [JS]\n---\n新增')
   await expect(tags('rename', 'JavaScript', '脚本语言', '--apply', preview.revision)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('重新预览') })
-  expect(await workspace.read('drafts/new.md')).toContain('[JS]')
+  expect(await workspace.read('notes/new.md')).toContain('[JS]')
   expect(await workspace.read('config/taxonomy.yml')).toBe(dictionary)
   /** A conflicting dictionary rename invalidates the source term itself.
    * @type {import('../src/tag-governance.js').TagPreview} */
@@ -190,7 +203,7 @@ test('预览后的手工修订、范围扩大和词典更名均拒绝旧确认�
 test('只在显式 merge 后才合并两个相似候选并分配不冲突的地址', /** Candidate suggestions are not automatic promotions.
  * @returns {Promise<void>} Pending names stay independent until manually confirmed.
  */ async () => {
-  await writeFile(join(workspace.root, 'drafts/b.md'), '---\ntags: [Web.JS, Web-JS]\n---\n正文')
+  await writeFile(join(workspace.root, 'notes/b.md'), '---\ntags: [Web.JS, Web-JS]\n---\n正文')
   expect(await tags('normalize')).toMatch(/近义建议.*(?:Web\.JS.*Web-JS|Web-JS.*Web\.JS)/)
   expect(await tags('pending')).toMatch(/Web\.JS/)
   expect(await tags('merge', 'Web.JS', 'Web-JS', '--apply')).toMatch(/已应用.*1 个文件/)
@@ -224,7 +237,7 @@ test('同一身份被两篇文稿占用时拒绝不完整的合并范围', /** T
    * @type {string} */
   const duplicate = '---\ntags: [JS]\n---\n正文\n<!-- lazynote:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee -->'
   await writeFile(join(workspace.root, 'notes/b.md'), duplicate)
-  await writeFile(join(workspace.root, 'drafts/c.md'), duplicate)
+  await writeFile(join(workspace.root, 'notes/c.md'), duplicate)
   await expect(tags('merge', 'JavaScript', 'ECMAScript', '--apply')).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/标识|冲突/) })
   expect(await workspace.read('notes/a.md')).toBe(note)
   expect(await workspace.read('config/taxonomy.yml')).toBe(dictionary)

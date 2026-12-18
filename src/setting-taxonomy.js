@@ -70,7 +70,7 @@ async function overview(workspace) {
  */
 async function update(workspace, body) {
   if (!body?.taxonomy || typeof body.taxonomy !== 'object' || Array.isArray(body.taxonomy) || !Object.keys(body.taxonomy).length)
-    throw new WorkspaceError('请提交要修改的分类或标签规则')
+    throw new WorkspaceError('请提交要修改的标签规则')
   return workspace.lock('write', /** Serialize changes with sync and tag governance.
    * @returns {Promise<{revision:string}>} Written revision.
    */ async () => {
@@ -78,7 +78,7 @@ async function update(workspace, body) {
      * @type {string|null} */
     const raw = await workspace.read(file)
     if (revision(raw) !== body.revision)
-      throw new WorkspaceError('分类词典已被修改。请保留输入，重新载入后再核对。', 409)
+      throw new WorkspaceError('标签词典已被修改。请保留输入，重新载入后再核对。', 409)
     /** Preserve comments and configuration outside the submitted groups.
      * @type {ReturnType<typeof parseFile>} */
     const { document, taxonomy } = parseFile(raw)

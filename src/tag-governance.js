@@ -153,7 +153,7 @@ function editDictionary(request, rows, current, original) {
   /** Explicitly accepting a candidate gives it an address under the same rules as promotion.
    * @type {string} */
   const slug = target.slug ?? reserveSlug(to, reserved)
-  /** Modify only the selected fields, preserving category data, comments and descriptions.
+  /** Modify only the selected fields, preserving comments and descriptions.
    * @type {import('yaml').Document} */
   const document = parseDocument(original ?? '{}')
   /** Locate entries in authored order, not the count-sorted report.
@@ -216,7 +216,7 @@ async function plan(workspace, request, prepare) {
       throw new WorkspaceError(`${error.message}，请检查词典后重新预览`, 409)
     throw error
   }
-  /** Live records, including unsynchronized notes and drafts.
+  /** Live records, including unsynchronized notes.
    * @type {import('./shared.js').NoteRecord[]} */
   const { records } = await workspace.liveRecords({ strict: true, taxonomy: current })
   /** The same live usage and disabled words as tags check and candidate promotion.
@@ -259,10 +259,10 @@ async function plan(workspace, request, prepare) {
      * @returns {boolean} Whether any alias might have been used.
      */ tag => names.has(termKey(tag))))
       continue
-    /** Archive source names can be URLs or the path of a removed draft.
+    /** Links keep the original URL as their source even before dated archiving.
      * @type {string} */
     const path = record.archivePath ?? record.source
-    if (!/^[a-f0-9-]{36}$/.test(record.id) || !/^(notes|drafts|blogs|links)\/.+\.md$/i.test(path)
+    if (!/^[a-f0-9-]{36}$/.test(record.id) || !/^(notes|links)\/.+\.md$/i.test(path)
       || path.includes('\\') || path.split('/').includes('..'))
       throw new WorkspaceError(`请先迁移或修复来源：${path}`, 409)
     /** Authoritative current file, not the rendered record body.
@@ -310,14 +310,10 @@ function updateRecord(workspace, state, edit, taxonomy) {
   /** Archive identity and metadata must remain owned by the same record.
    * @type {import('./shared.js').StoredRecord|undefined} */
   const stored = state.records[edit.id]
-  if (stored?.archivePath) {
-    if (stored.pendingArchiveRevision)
-      throw new WorkspaceError(`${edit.path} 有未完成的归档，请先运行 lazynote archive`, 409)
-    /** Archive parsers validate ownership and preserve article or collection material.
+  if (stored?.kind === 'link') {
+    /** Validate ownership and preserve the collected source material.
      * @type {import('./shared.js').StoredRecord} */
-    const current = stored.kind === 'link'
-      ? workspace.bookmarkMaterial(stored, edit.next, taxonomy)
-      : workspace.articleMaterial(stored, edit.next, taxonomy)
+    const current = workspace.bookmarkMaterial(stored, edit.next, taxonomy)
     current.archived = archiveProjection(current)
     current.updatedAt = workspace.now().toISOString()
     state.records[edit.id] = current
@@ -325,7 +321,7 @@ function updateRecord(workspace, state, edit, taxonomy) {
   }
   /** A local note can be new or moved since the last sync.
    * @type {import('./shared.js').StoredRecord} */
-  const current = workspace.record(state, edit.id, edit.path.startsWith('notes/') ? 'note' : 'article', edit.path, edit.next, undefined, taxonomy)
+  const current = workspace.record(state, edit.id, 'note', edit.path, edit.next, undefined, taxonomy)
   if (stored?.tagStatus === 'tagged' && stored.revision === createHash('sha256').update(edit.raw).digest('hex')) {
     current.tagStatus = 'tagged'
     current.taggedHash = tagDigest(current.content, null)
