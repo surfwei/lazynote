@@ -72,6 +72,7 @@ test('only eligible notes leave the workspace; malformed privacy metadata and dr
   await writeFile(join(root, 'notes/bad.md'), '---\nprivate: [\n---\nFORBIDDEN')
   await writeFile(join(root, 'notes/open.md'), '---\nprivate: true\nFORBIDDEN')
   await writeFile(join(root, 'notes/string.md'), '---\nprivate: "false"\n---\nFORBIDDEN')
+  await mkdir(join(root, 'drafts'), { recursive: true })
   await writeFile(join(root, 'drafts/new.md'), 'FORBIDDEN')
   /** No index, model or revision writes in the source tree.
    * @type {string} */
@@ -106,43 +107,72 @@ test('an empty exclusion list never publishes a nested workspace or its attachme
   expect(await readFile(join(checkout, 'notes/parent.md'), 'utf8')).toBe('Parent only')
 })
 
-/** Create distinct archived originals with stable, non-personal identities.
+/** Create an owned bookmark with an optional capture and no implicit permission.
  * @param {number} index Fixture identity.
- * @param {string} fields Additional archive metadata.
- * @param {string} body Owned block, including any nested authored header.
- * @returns {string} Archive bytes with surrounding comments.
+ * @param {string} fields Additional metadata.
+ * @param {string} [body] Captured text.
+ * @returns {string} Saved file bytes with surrounding comments.
  */
-function archive(index, fields, body) {
-  return `---\nlazynote_generated: true\nlazynote_id: aabbccdd-1111-2222-3333-00000000000${index}\ntitle: Entry ${index}\ndate: 2026-06-01\ntags: [Topic]\n${fields}\n---\n<!-- editorial -->\n<!-- lazynote:body -->\n${body}\n<!-- lazynote:end -->\n`
+function bookmark(index, fields, body = '') {
+  return `---\nlazynote_generated: true\nlazynote_id: aabbccdd-1111-2222-3333-00000000000${index}\ndate: 2026-06-01\n${fields}\n---\n<!-- editorial -->\n<!-- lazynote:body -->\n${body}\n<!-- lazynote:end -->\n`
 }
 
-test('archive exclusions and private metadata veto publication; only public bookmark fields leave the workspace', /** Exercise both levels of authored metadata.
- * @returns {Promise<void>} Public blogs keep exact bytes and bookmark files remain private.
+test('notes and bookmark summaries obey privacy and exclusions before and after archiving', /** Metadata and tag success are not required for a saved URL.
+ * @returns {Promise<void>} No bookmark capture, local path or internal metadata enters a public artifact.
  */ async () => {
   await mkdir(join(root, 'blogs/2026/06'), { recursive: true })
+  await mkdir(join(root, 'notes/2026/06'), { recursive: true })
   await mkdir(join(root, 'links/2026/06'), { recursive: true })
-  /** Archived provenance is not permission.
+  /** A public note may opt out of AI independently.
    * @type {string} */
-  const fields = 'resource_type: article\nurl: https://example.com/book\nauthor: FORBIDDEN\ncategory: FORBIDDEN'
-  /** Reviewable blog source.
-   * @type {string} */
-  const blog = archive(1, 'private: false', 'Hello')
-  await writeFile(join(root, 'blogs/2026/06/public.md'), blog)
-  await writeFile(join(root, 'blogs/2026/06/closed.md'), archive(2, 'private: true', 'FORBIDDEN'))
-  await writeFile(join(root, 'blogs/2026/06/inner.md'), archive(3, 'private: false', '---\nprivate: true\n---\nFORBIDDEN'))
-  await writeFile(join(root, 'links/2026/06/FORBIDDEN.md'), archive(4, fields, 'FORBIDDEN'))
-  await writeFile(join(root, 'links/2026/06/closed.md'), archive(5, `${fields}\nprivate: true`, 'FORBIDDEN'))
-  await writeFile(join(root, 'links/2026/06/other.md'), archive(6, fields, 'FORBIDDEN'))
-  await writeFile(join(root, 'blogs/2026/06/local.md'), archive(7, 'private: false', 'FORBIDDEN'))
-  await writeFile(join(root, 'config/publish.yml'), 'exclude: ["blogs/**/local.md", links/2026/06/other.md]\n')
+  const note = '---\nprivate: false\nai: false\n---\nHello\n'
+  await writeFile(join(root, 'notes/2026/06/public.md'), note)
+  await writeFile(join(root, 'notes/2026/06/closed.md'), '---\nprivate: true\nai: true\n---\nFORBIDDEN')
+  await writeFile(join(root, 'notes/2026/06/local.md'), 'FORBIDDEN')
+  await writeFile(join(root, 'blogs/2026/06/legacy.md'), 'FORBIDDEN')
+  await writeFile(join(root, 'links/2026/06/FORBIDDEN.md'), bookmark(1, 'title: Entry 1\ntags: [Topic]\nresource_type: article\nurl: https://example.com/book\nauthor: FORBIDDEN', 'FORBIDDEN [[private]]'))
+  await writeFile(join(root, 'links/FORBIDDEN.md'), bookmark(2, 'title: null\nmetadata_status: error\nmetadata_error: FORBIDDEN\nai: false\nurl: https://example.com/url-only'))
+  await writeFile(join(root, 'links/tags.md'), bookmark(3, 'url: https://example.com/tagged\ntags: [Guide]'))
+  await writeFile(join(root, 'links/private.md'), bookmark(4, 'private: true\nurl: https://example.com/FORBIDDEN'))
+  await writeFile(join(root, 'links/2026/06/private.md'), bookmark(5, 'private: true\nurl: https://example.com/FORBIDDEN'))
+  await writeFile(join(root, 'links/2026/06/other.md'), bookmark(6, 'url: https://example.com/FORBIDDEN'))
+  await writeFile(join(root, 'links/other.md'), bookmark(7, 'url: https://example.com/FORBIDDEN'))
+  await writeFile(join(root, 'links/ambiguous.md'), bookmark(8, 'private: "false"\nurl: https://example.com/FORBIDDEN'))
+  await writeFile(join(root, 'config/publish.yml'), 'exclude: ["notes/**/local.md", links/2026/06/other.md, links/other.md]\n')
+  expect((await previewPublication(new Workspace(root))).selected).toEqual([
+    'https://example.com/book', 'https://example.com/tagged', 'https://example.com/url-only', 'notes/2026/06/public.md',
+  ])
   await publish()
-  expect(await readFile(join(checkout, 'blogs/2026/06/public.md'), 'utf8')).toBe(blog)
-  /** No private title, tag, local path or body may enter any artifact.
-   * @type {string} */
-  const result = await contents(checkout)
-  expect(result).toContain('https://example.com/book')
-  expect(result).toContain('Entry 4')
-  expect(result).not.toMatch(/FORBIDDEN|Entry [23567]|aabbccdd-1111-2222-3333-000000000004/)
+  expect(await readFile(join(checkout, 'notes/2026/06/public.md'), 'utf8')).toBe(note)
+  expect(JSON.parse(await readFile(join(checkout, 'links/index.json'), 'utf8'))).toEqual(expect.arrayContaining([
+    { title: 'Entry 1', tags: ['Topic'], url: 'https://example.com/book' },
+    { title: 'https://example.com/url-only', tags: [], url: 'https://example.com/url-only' },
+    { title: 'https://example.com/tagged', tags: ['Guide'], url: 'https://example.com/tagged' },
+  ]))
+  expect(await contents(checkout)).not.toMatch(/FORBIDDEN|aabbccdd-1111-2222-3333/)
+})
+
+test('unsafe bookmark URLs, summary references and invalid ownership block publication', /** Local bookmark files are never public reference targets.
+ * @returns {Promise<void>} No missing title, unsafe destination or private content is inferred from an archive.
+ */ async () => {
+  /** Selection checks saved files even without a private index.
+   * @type {Workspace} */
+  const workspace = new Workspace(root)
+  await workspace.atomic('notes/private.md', '---\nprivate: true\n---\nFORBIDDEN')
+  for (/** A summary must be safe on its own, regardless of successful capture.
+   * @type {string} */ const text of [
+    bookmark(1, 'url: http://127.0.0.1/'),
+    bookmark(1, 'url: https://example.com/\ntitle: "[[private]]"'),
+    bookmark(1, 'url: https://example.com/\ntags: [drafts/secret.md]'),
+    bookmark(1, 'url: https://example.com/').replace('<!-- lazynote:end -->', ''),
+    '---\nurl: https://example.com/\n---\nNot an owned bookmark',
+  ]) {
+    await workspace.atomic('links/new.md', text)
+    await expect(previewPublication(workspace)).rejects.toThrow(/收藏|links\/new\.md/)
+  }
+  await workspace.atomic('links/new.md', bookmark(1, 'url: https://example.com/'))
+  await workspace.atomic('notes/public.md', '[internal](../links/new.md)')
+  await expect(previewPublication(workspace)).rejects.toThrow('notes/public.md')
 })
 
 test('even an empty legacy publish.txt blocks replacement until the owner migrates and removes it', /** An empty former allowlist was a deliberate denial.
@@ -154,8 +184,7 @@ test('even an empty legacy publish.txt blocks replacement until the owner migrat
    * @type {string} */
   const before = await contents(checkout)
   await writeFile(join(root, 'notes/read.md'), 'New version')
-  await mkdir(join(root, 'blogs/2026/06'), { recursive: true })
-  await writeFile(join(root, 'blogs/2026/06/local.md'), archive(1, '', 'FORBIDDEN'))
+  await writeFile(join(root, 'links/local.md'), bookmark(1, 'url: https://example.com/FORBIDDEN'))
   /** Owner-managed legacy file.
    * @type {string} */
   const legacy = join(root, 'publish.txt')
@@ -163,7 +192,7 @@ test('even an empty legacy publish.txt blocks replacement until the owner migrat
   await expect(publish()).rejects.toMatchObject({ stderr: expect.stringContaining('publish.txt') })
   expect(await contents(checkout)).toBe(before)
   expect(await readFile(legacy, 'utf8')).toBe('')
-  await writeFile(join(root, 'config/publish.yml'), 'exclude: [blogs/]\n')
+  await writeFile(join(root, 'config/publish.yml'), 'exclude: [links/]\n')
   await rm(legacy)
   await publish()
   expect(await readFile(join(checkout, 'notes/read.md'), 'utf8')).toBe('New version')
@@ -192,19 +221,19 @@ test('preview diffs full sources without writing; missing and damaged rules retr
   expect(await contents(base)).toBe(before)
   await publish()
   expect(await contents(checkout)).not.toContain('RETRACTED')
-  await mkdir(join(root, 'blogs/2026/06'), { recursive: true })
+  await mkdir(join(root, 'notes/2026/06'), { recursive: true })
   await mkdir(join(root, 'links/2026/06'), { recursive: true })
-  await writeFile(join(root, 'blogs/2026/06/blog.md'), archive(1, '', 'BLOG_VERSION_ONE'))
-  await writeFile(join(root, 'links/2026/06/link.md'), archive(2, 'resource_type: article\nurl: https://example.com/book', 'Body'))
+  await writeFile(join(root, 'notes/2026/06/report.md'), 'NOTE_VERSION_ARCHIVED')
+  await writeFile(join(root, 'links/2026/06/link.md'), bookmark(2, 'title: Entry 2\nresource_type: article\nurl: https://example.com/book', 'Body'))
   await publish()
   /** All eligible archives must be present before withdrawal.
    * @type {string} */
   const exported = await contents(checkout)
-  expect(exported).toContain('BLOG_VERSION_ONE')
+  expect(exported).toContain('NOTE_VERSION_ARCHIVED')
   expect(exported).toContain('https://example.com/book')
   await rm(join(root, 'config/publish.yml'))
   expect((await publish()).stdout).toContain('config/publish.yml')
-  expect(await contents(checkout)).not.toMatch(/NOTE_VERSION_|BLOG_VERSION_|example\.com\/book|Entry 2/)
+  expect(await contents(checkout)).not.toMatch(/NOTE_VERSION_|example\.com\/book|Entry 2/)
   for (/** Invalid path, syntax, value and missing key.
    * @type {string} */ const rules of ['exclude: ["../bad", 42]', 'exclude: [', 'exclude: null', 'other: []']) {
     await writeFile(join(root, 'config/publish.yml'), rules)
@@ -215,7 +244,7 @@ test('preview diffs full sources without writing; missing and damaged rules retr
     expect(preview.warnings.join('\n')).toContain('config/publish.yml')
   }
   expect((await publish()).stdout).toContain('config/publish.yml')
-  expect(await contents(checkout)).not.toMatch(/NOTE_VERSION_|BLOG_VERSION_|example\.com\/book|Entry 2/)
+  expect(await contents(checkout)).not.toMatch(/NOTE_VERSION_|example\.com\/book|Entry 2/)
   expect(await readFile(join(checkout, 'CNAME'), 'utf8')).toBe('public.example')
 })
 

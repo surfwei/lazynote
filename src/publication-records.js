@@ -2,12 +2,12 @@ import { publicResourceLink } from './collector.js'
 import { renderPublicContent } from './publication-html.js'
 import { localReference } from './publication-references.js'
 import { createReferences } from './references.js'
-import { taxonomyFields, termKey } from './taxonomy.js'
+import { termKey } from './taxonomy.js'
 
 /** @typedef {Awaited<ReturnType<typeof import('./publication.js').selectPublication>>} Selection */
-/** @typedef {import('./taxonomy.js').Taxonomy} Taxonomy */
+/** @typedef {import('./publication.js').PublicNote} PublicNote */
 /** @typedef {import('./references.js').DocumentRecord} DocumentRecord */
-/** @typedef {{kind:'article'|'note'|'link',id:string,title:string,category:string|null,tags:string[],date:string,href:string,html:string,description:string,cover:string,outgoing:string[]}} PublicRecord */
+/** @typedef {{kind:'note'|'link',id:string,title:string,tags:string[],date:string,href:string,html:string,description:string,cover:string,outgoing:string[]}} PublicRecord */
 
 /** Only stable single-segment paths, independent of display names and checkout layout.
  * @param {Selection} selection Approved documents and summaries.
@@ -21,13 +21,13 @@ export function documentRoutes(selection) {
    * @type {Set<string>} */
   const reserved = new Set()
   for (/** Input paths are never used as output addresses.
-   * @type {import('./publication.js').Article} */ const item of [...selection.articles, ...selection.notes]) {
+   * @type {PublicNote} */ const item of selection.notes) {
     /** Stable UUID fallback, even when the title changes.
      * @type {string} */
     const slug = item.slug ?? item.id
-    /** Separate namespaces avoid collisions between blogs and standalone notes.
+    /** Archiving the note does not change its public URL.
      * @type {string} */
-    const route = `${item.path.startsWith('blogs/') ? 'blogs' : 'notes'}/${slug}/`
+    const route = `notes/${slug}/`
     if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(slug) || reserved.has(termKey(route)))
       throw new Error(`${item.path} 的 slug 无效或与另一公开地址冲突`)
     reserved.add(termKey(route))
@@ -38,21 +38,17 @@ export function documentRoutes(selection) {
 
 /** Build a reader and discovery projection without originals, source paths, raw YAML or private references.
  * @param {Selection} selection Already permission-checked sources and asset bytes.
- * @param {Taxonomy} taxonomy Public name resolution, never serialized as a whole.
  * @returns {PublicRecord[]} Only published metadata, sanitized HTML and destination identities.
  */
-export function publicRecords(selection, taxonomy) {
+export function publicRecords(selection) {
   /** All target routes must exist before resolving the first link.
    * @type {Map<string,string>} */
   const routes = documentRoutes(selection)
   /** Local paths exist only while resolving references, never in returned records.
    * @type {DocumentRecord[]} */
   const sources = []
-  /** Visible public articles and notes only.
-   * @type {import('./publication.js').Article[]} */
-  const documents = [...selection.articles, ...selection.notes]
   for (/** Same authorized inputs as the source reviewer.
-   * @type {import('./publication.js').Article} */ const item of documents)
+   * @type {PublicNote} */ const item of selection.notes)
     sources.push({ id: item.id, title: item.title, source: item.path, content: item.body })
   /** Lookup includes unique wiki titles and relative Markdown paths.
    * @type {ReturnType<typeof createReferences>} */
@@ -61,7 +57,7 @@ export function publicRecords(selection, taxonomy) {
    * @type {PublicRecord[]} */
   const records = []
   for (/** Every document lives exactly two folders below the static root.
-   * @type {[number,import('./publication.js').Article]} */ const [index, item] of documents.entries()) {
+   * @type {[number,PublicNote]} */ const [index, item] of selection.notes.entries()) {
     /** Author-approved image mapped to a hashed public path, never fetched remotely.
      * @param {string} target Original image destination.
      * @returns {string} Safe root-relative asset name or no asset.
@@ -121,20 +117,16 @@ export function publicRecords(selection, taxonomy) {
         return path ? `../../${path}` : null
       },
     })
-    /** Aliases are folded before counting or generating links.
-     * @type {ReturnType<typeof taxonomyFields>} */
-    const { category, tags } = taxonomyFields(item, taxonomy)
     records.push({
-      kind: item.path.startsWith('blogs/') ? 'article' : 'note', id: item.id,
-      title: item.title, category, tags, date: item.date, href: routes.get(item.id), html,
+      kind: 'note', id: item.id, title: item.title, tags: item.tags, date: item.date, href: routes.get(item.id), html,
       description: item.description ?? '', cover: asset(item.cover), outgoing: [...outgoing],
     })
   }
-  for (/** A bookmark has no published archive date, capture, category or local identity.
+  for (/** A bookmark has no published archive date, capture or local identity.
    * @type {import('./publication.js').Bookmark} */ const item of selection.bookmarks) {
     records.push({
-      kind: 'link', id: item.url, title: item.title, href: item.url, tags: taxonomyFields(item, taxonomy).tags,
-      category: null, date: '', html: '', description: '', cover: '', outgoing: [],
+      kind: 'link', id: item.url, title: item.title, href: item.url, tags: item.tags,
+      date: '', html: '', description: '', cover: '', outgoing: [],
     })
   }
   return records

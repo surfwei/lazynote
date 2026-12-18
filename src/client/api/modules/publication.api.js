@@ -9,7 +9,7 @@ export async function readPublication() {
   /** Static data has no local service envelope, preference file or user identity.
    * @type {import('axios').AxiosResponse<{directories:import('../../publication.js').Directory[],records:import('../../publication.js').PublishedEntry[]}>} */
   const { data } = await axios.get(`${publication.base}library.json`, { timeout: 30000 })
-  for (/** Precomputed public memberships, including subcategories.
+  for (/** Public tag and date archives.
    * @type {import('../../publication.js').Directory} */ const group of data.directories) {
     publication.groups.set(group.href, group)
     if (group.href.startsWith('tags/'))
@@ -26,8 +26,7 @@ export async function readPublication() {
       return { ...entry, id: entry.url, collectedTitle: entry.title, content: '' }
     template.innerHTML = entry.html
     return {
-      ...entry, id: entry.href, source: entry.href.slice(0, -1), sourceAvailable: true,
-      archivePath: entry.kind === 'article' ? entry.href : null,
+      ...entry, id: entry.href, archivePath: null,
       content: template.content.textContent.replace(/\s+/g, ' ').trim(),
     }
   }) }

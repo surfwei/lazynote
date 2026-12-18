@@ -271,8 +271,8 @@ function rewriteTokens(tokens, targets) {
 }
 
 /** Render checked public Markdown as a fragment for the shared reader.
- * @param {string} markdown Selected article body without archive metadata.
- * @param {PublicationTargets} targets Link and attachment policy for this article.
+ * @param {string} markdown Selected note body without file metadata.
+ * @param {PublicationTargets} targets Link and attachment policy for this note.
  * @returns {string} Public HTML fragment.
  */
 export function renderPublicContent(markdown, targets) {

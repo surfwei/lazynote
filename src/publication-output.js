@@ -101,14 +101,14 @@ export async function previousEntries(root, children, marker) {
  * @param {Selection} selection Validated public records.
  * @param {Record<string,string>} previous Digest per previously selected item.
  * @param {string[]} warnings Local notices for operator review only.
- * @returns {{entries:Record<string,string>,report:{articles:number,notes:number,bookmarks:number,selected:string[],added:string[],changed:string[],removed:string[],warnings:string[]}}} Local report plus safe manifest entries.
+ * @returns {{entries:Record<string,string>,report:{notes:number,bookmarks:number,selected:string[],added:string[],changed:string[],removed:string[],warnings:string[]}}} Local report plus safe manifest entries.
  */
 export function publicationDiff(selection, previous, warnings) {
   /** Public paths and bookmark URLs only; no private source path or omission reason is persisted.
    * @type {Record<string,string>} */
   const entries = Object.create(null)
   for (/** Original bytes include metadata, comments and provenance.
-   * @type {import('./publication.js').Article} */ const item of [...selection.articles, ...selection.notes])
+   * @type {import('./publication.js').PublicNote} */ const item of selection.notes)
     entries[item.path] = digest(item.original)
   for (/** No source filename, archive date or captured text.
    * @type {import('./publication.js').Bookmark} */ const item of selection.bookmarks)
@@ -135,7 +135,7 @@ export function publicationDiff(selection, previous, warnings) {
       removed.push(name)
   }
   return { entries, report: {
-    articles: selection.articles.length, notes: selection.notes.length, bookmarks: selection.bookmarks.length,
+    notes: selection.notes.length, bookmarks: selection.bookmarks.length,
     selected, added, changed, removed, warnings,
   } }
 }

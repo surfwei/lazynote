@@ -15,6 +15,7 @@ const legacyWorkflowDigests = new Set([
   'f1d9c9e8db69aef3eb512fd2c182ed3b50e64ee2de26a716bb61d96fe36aac19',
   '69b76652e0952ff23c5adaad182949d1b48c966e2f6e743368396fe6a56cca1c',
   '85a732f05fa927523e8d51d580520bd2740742e1642f0ebb01e94da6eeed7879',
+  '44b76fae6ace61490af637ee5ba4317cbeeb282020bdec0ce0454f4f454986f4',
 ])
 
 /** Assemble a Pages artifact on the runner using only validated public files.
@@ -59,7 +60,8 @@ jobs:
           if manifest.get('version') != 3 or not isinstance(manifest.get('files'), dict):
               raise SystemExit('Re-export with the current LazyNote version')
           expected = {path: sha for path, sha in manifest['files'].items() if path.startswith('site/')}
-          if not {'site/index.html', 'site/site.css', 'site/sitemap.xml', 'site/search/index.html',
+          if not {'site/index.html', 'site/links/index.html', 'site/search/index.html',
+                  'site/tags/index.html', 'site/archives/index.html', 'site/site.css', 'site/sitemap.xml',
                   'site/publication-search.js', 'site/search.js', 'site/reader.js', 'site/library.json',
                   'site/favicon.svg', 'site/vendor/CARBON-LICENSE'} <= expected.keys():
               raise SystemExit('Missing static site manifest entries')
@@ -67,8 +69,11 @@ jobs:
           output = Path(os.environ['RUNNER_TEMP']) / 'lazynote-pages'
           output.mkdir()
           root = Path('site')
+          # Reject stale exports even if their old manifest still matches every byte.
           allowed = re.compile(
-              r'(?:[\\w-]+/)*index[.]html|sitemap[.]xml|site[.]css|'
+              r'(?:search/|tags/|archives/|notes/[\\w-]+/)index[.]html|'
+              r'(?:links/|tags/(?:[\\w-]+|pending/[a-f0-9]{64})/|archives/[0-9]{4}/(?:0[1-9]|1[0-2])/)?'
+              r'(?:page/(?:[2-9]|[1-9][0-9]+)/)?index[.]html|sitemap[.]xml|site[.]css|'
               r'(?:publication-)?search[.]js|reader[.]js|library[.]json|favicon[.]svg|vendor/CARBON-LICENSE|'
               r'assets/[a-f0-9]{64}[.](?:png|jpg|gif|webp|avif)|'
               r'IBM-Plex(?:-Mono)?-LICENSE[.]txt'

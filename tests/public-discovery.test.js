@@ -26,20 +26,17 @@ beforeEach(/** Mix a public note and bookmark with private, same-titled material
   await mkdir(join(checkout, '.git'), { recursive: true })
   workspace = new Workspace(join(base, 'private'))
   await workspace.initialize()
-  await workspace.atomic('config/seo.yml', `title: 笔记本\nurl: ${mount}\nindex: true\ntopics:\n  web: {description: 开发, index: true}\n`)
-  await workspace.atomic('config/taxonomy.yml', `categories: [{name: 开发, slug: web}]
-tags: [{name: 规范, slug: spec}, {name: 工具, slug: tools}, {name: SECRET_TAG, slug: secret-tag}]
+  await workspace.atomic('config/seo.yml', `title: 笔记本\nurl: ${mount}\nindex: true\ntopics:\n  tags/web: {description: 开发, index: true}\n`)
+  await workspace.atomic('config/taxonomy.yml', `tags: [{name: 开发, slug: web}, {name: 规范, slug: spec}, {name: 工具, slug: tools}, {name: SECRET_TAG, slug: secret-tag}]
 `)
   await workspace.atomic('notes/reference.md', `---
 title: 手册
-category: 开发
 slug: guide
-tags: [规范]
+tags: [规范, 开发]
 ---
 从 **Web** 平台检索 &amp; 阅读。\n\n\`</script><b>示例</b>\`\n<!-- editorial -->`)
   await workspace.atomic('notes/SECRET_NOTE.md', `---
 title: 手册
-category: 开发
 private: true
 tags: [规范, SECRET_TAG]
 ---
@@ -53,7 +50,7 @@ lazynote_id: aabbccdd-1111-2222-3333-000000000004
 title: 查询工具
 tags: [规范, 工具]
 resource_type: article
-category: SECRET_CATEGORY
+description: SECRET_DESCRIPTION
 url: https://example.org/reference?q=js&lang=zh
 ---
 <!-- lazynote:body -->
@@ -167,47 +164,42 @@ test('visitors page through real search results and follow safely highlighted ma
 test('references, recommendations, topic navigation, counts and sitemap shrink together on withdrawal', /** Rebuild the same checkout, not a fresh target.
  * @returns {Promise<void>} No stale search text, incoming edges, assets, originals or indexable aggregates.
  */ async () => {
-  await mkdir(join(workspace.root, 'blogs/2026/07'), { recursive: true })
   await writeFile(join(workspace.root, 'assets/withdrawn.png'), Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('WITHDRAWN_BYTES')]))
-  await workspace.atomic('blogs/2026/07/withdrawn.md', `---
-lazynote_generated: true
-lazynote_id: aabbccdd-1111-2222-3333-000000000005
+  await workspace.atomic('notes/2026/07/withdrawn.md', `---
 title: WITHDRAWN_TITLE
 slug: withdrawn
-category: 开发
-tags: [WITHDRAWN_TOPIC]
-date: 2026-07-08
+tags: [开发, WITHDRAWN_TOPIC]
+created: 2026-07-08
 ---
-<!-- lazynote:body -->
-[说明](../../../notes/reference.md) [[notes/reference|再读]]
-![封面](../../../assets/withdrawn.png)
-<!-- lazynote:end -->\n`)
+[说明](../../reference.md) [[notes/reference|再读]]
+![封面](../../../assets/withdrawn.png)\n`)
   await publishSite(workspace, checkout)
-  /** Explicit paths resolve even with a private namesake. Two links from one article yield one backlink.
+  /** Explicit paths resolve even with a private namesake. Two links from one note yield one backlink.
    * @type {Document} */
   const guide = await page('notes/guide')
   expect(guide.querySelectorAll('[aria-label="反向链接"] a')).toHaveLength(1)
-  expect(guide.querySelector('[aria-label="反向链接"] a').getAttribute('href')).toBe('../../blogs/withdrawn/')
-  expect(guide.querySelector('[aria-label="相关内容"] a[href$="blogs/withdrawn/"]').textContent).toBe('WITHDRAWN_TITLE')
+  expect(guide.querySelector('[aria-label="反向链接"] a').getAttribute('href')).toBe('../../notes/withdrawn/')
+  expect(guide.querySelector('[aria-label="相关内容"] a[href$="notes/withdrawn/"]').textContent).toBe('WITHDRAWN_TITLE')
   expect(guide.querySelector('[aria-label="相关内容"] a[href^="https://"]').textContent).toBe('查询工具')
   expect(guide.querySelector('[aria-label="相关内容"] a[href$="notes/guide/"]')).toBeNull()
-  /** The article shares a category but no tags, the bookmark only a tag.
+  /** The note and bookmark each share one different tag with the guide.
    * @type {Document} */
   const topic = await page('tags/spec')
   expect(topic.querySelector('[aria-label="相关主题"] a[href$="tags/tools/"]').textContent).toBe('工具')
-  expect(topic.querySelector('[aria-label="相关主题"]').textContent).toContain('WITHDRAWN_TOPIC')
-  expect((await page('categories')).querySelector('main').textContent).toContain('开发2 条')
+  expect(topic.querySelector('[aria-label="相关主题"]').textContent).not.toContain('WITHDRAWN_TOPIC')
+  expect((await page('tags/web')).querySelector('[aria-label="相关主题"]').textContent).toContain('WITHDRAWN_TOPIC')
+  expect((await page('tags')).querySelector('main').textContent).toContain('开发2 条')
   expect((await page('search')).querySelector('main').textContent).toContain('WITHDRAWN_TITLE')
-  expect(await readFile(join(checkout, 'site/sitemap.xml'), 'utf8')).toContain(`${mount}categories/web/`)
+  expect(await readFile(join(checkout, 'site/sitemap.xml'), 'utf8')).toContain(`${mount}tags/web/`)
   await excludes(/SECRET_|secret-tag/)
 
-  await workspace.atomic('config/publish.yml', 'exclude: [blogs/2026/07/withdrawn.md]\n')
+  await workspace.atomic('config/publish.yml', 'exclude: [notes/2026/07/withdrawn.md]\n')
   await publishSite(workspace, checkout)
   expect((await page('notes/guide')).querySelector('[aria-label="反向链接"]')).toBeNull()
-  expect((await page('categories')).querySelector('main').textContent).toContain('开发1 条')
-  expect((await page('search')).querySelector('.meta').textContent).toContain('博客 0')
-  expect(await readFile(join(checkout, 'site/sitemap.xml'), 'utf8')).not.toMatch(/categories\/web\/|search\//)
-  await excludes(/SECRET_|secret-tag|withdrawn|aabbccdd-1111-2222-3333-000000000005/i)
+  expect((await page('tags')).querySelector('main').textContent).toContain('开发1 条')
+  expect((await page('search')).querySelector('.meta').textContent).toContain('笔记 1')
+  expect(await readFile(join(checkout, 'site/sitemap.xml'), 'utf8')).not.toMatch(/tags\/web\/|search\//)
+  await excludes(/SECRET_|secret-tag|withdrawn/i)
 })
 
 test('private and ambiguous WikiLinks cannot overwrite prior public search data', /** Preflight checks all names before a public-only graph is built.

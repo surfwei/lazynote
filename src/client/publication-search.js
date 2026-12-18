@@ -22,10 +22,10 @@ function shortcut(event) {
   input.select()
 }
 
-/** Kind labels are shared with the three browse links on this page.
- * @type {Record<string,string>} */
-const labels = { article: '博客', note: '笔记', link: '收藏' }
-/** @typedef {{title:string,kind:string,href:string,tags:string[],date?:string}} Entry */
+/** Use the same labels as the published lists without importing the Markdown renderer.
+ * @type {Record<import('../shared.js').RecordKind,string>} */
+const labels = { note: '笔记', link: '收藏' }
+/** @typedef {{title:string,kind:import('../shared.js').RecordKind,href:string,tags:string[],date?:string}} Entry */
 /** @typedef {import('./search.js').SearchMatch & {record:Entry}} Hit */
 
 /** Show a title once and highlight the original matched text without interpreting it as markup.

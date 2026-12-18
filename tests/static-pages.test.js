@@ -20,7 +20,7 @@ let workspace
  * @type {string} */
 const mount = 'https://example.org/journal/'
 
-beforeEach(/** A blog with internal references, a note, a raster cover and hostile source markup.
+beforeEach(/** Archived and unarchived notes with internal references, a raster cover and hostile source markup.
  * @returns {Promise<void>} Starts each export from real Markdown and YAML.
  */ async () => {
   base = await mkdtemp(join(tmpdir(), 'static-pages-'))
@@ -29,28 +29,23 @@ beforeEach(/** A blog with internal references, a note, a raster cover and hosti
   await mkdir(join(checkout, '.git'), { recursive: true })
   workspace = new Workspace(join(base, 'private'))
   await workspace.initialize()
-  await mkdir(join(workspace.root, 'blogs/2026/04'), { recursive: true })
   await writeFile(join(workspace.root, 'assets/a.png'), Buffer.from('89504e470d0a1a0a', 'hex'))
   await workspace.atomic('config/seo.yml', 'title: Field Notes\nurl: https://example.org/journal\nindex: true\n')
   await workspace.atomic('notes/field.md', '---\ntitle: Notes\nslug: field\ntags: [JS]\n---\n[[Report|read report]]')
-  await workspace.atomic('blogs/2026/04/report.md', `---
-lazynote_generated: true
-lazynote_id: 5ca5a12a-baaa-4444-aaaa-123412341234
+  await workspace.atomic('notes/2026/04/report.md', `---
 title: Report
 slug: report
 description: 'A & B "edition"'
-category: Tech
-tags: [JS, JavaScript, Maybe]
-date: 2026-04-06
+category: OLD_HEADER_ONLY
+tags: [JS, JavaScript, Maybe, Solo]
+created: 2026-04-06
 cover: /assets/a.png
 ---
-<!-- lazynote:body -->
-Read [my notes](../../../notes/field.md), **then** go outside.
+Read [my notes](../../field.md), **then** go outside.
 
 ![image](../../../assets/a.png)
 <!-- EDITOR -->
-<script>alert(1)</script>
-<!-- lazynote:end -->\n`)
+<script>alert(1)</script>\n`)
 })
 afterEach(/** Remove only this test's fixture.
  * @returns {Promise<void>} Deletes all generated artifacts.
@@ -79,48 +74,56 @@ function follow(document, current, label) {
   throw new Error(`Missing link: ${label}`)
 }
 
-test('blog, note and image links work beneath a repository subpath without client rendering', /** The deployable directory must not contain review sources.
+test('the notes home, note links and images work beneath a repository subpath without client rendering', /** The deployable directory must not contain review sources.
  * @returns {Promise<void>} Real files can be opened directly and reloaded.
  */ async () => {
   await publishSite(workspace, checkout)
-  expect(follow(await page(''), '', 'Report')).toBe(`${mount}blogs/report/`)
-  /** The entire article must be readable even if scripts never load.
+  /** Both layouts share one canonical notes home.
    * @type {Document} */
-  const article = await page('blogs/report')
+  const home = await page('')
+  expect(home.querySelector('h1').textContent).toBe('笔记')
+  expect(home.querySelector('nav').textContent).not.toMatch(/博客|分类/)
+  expect(follow(home, '', 'Report')).toBe(`${mount}notes/report/`)
+  expect(follow(home, '', 'Notes')).toBe(`${mount}notes/field/`)
+  /** The entire note must be readable even if scripts never load.
+   * @type {Document} */
+  const article = await page('notes/report')
   expect(article.querySelector('article strong').textContent).toBe('then')
   expect(article.querySelector('article script')).toBeNull()
-  expect(article.toString()).not.toMatch(/EDITOR|lazynote_generated|\.md\b|#\/record/)
-  expect(follow(article, 'blogs/report/', 'my notes')).toBe(`${mount}notes/field/`)
-  expect(follow(await page('notes/field'), 'notes/field/', 'read report')).toBe(`${mount}blogs/report/`)
+  expect(article.toString()).not.toMatch(/EDITOR|OLD_HEADER_ONLY|\.md\b|#\/record/)
+  expect(follow(article, 'notes/report/', '笔记')).toBe(mount)
+  expect(follow(article, 'notes/report/', 'my notes')).toBe(`${mount}notes/field/`)
+  expect(follow(await page('notes/field'), 'notes/field/', 'read report')).toBe(`${mount}notes/report/`)
   /** Images, including OG covers, must resolve to the same reviewed bytes.
    * @type {URL} */
-  const image = new URL(article.querySelector('article img').getAttribute('src'), `${mount}blogs/report/`)
+  const image = new URL(article.querySelector('article img').getAttribute('src'), `${mount}notes/report/`)
   expect(image.href).toMatch(/^https:\/\/example\.org\/journal\/assets\/[a-f0-9]{64}\.png$/)
   expect(await readFile(join(site, image.href.slice(mount.length)))).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'))
   expect(article.querySelector('meta[property="og:image"]').content).toBe(image.href)
   expect(article.querySelector('meta[property="og:description"]').content).toBe('A & B "edition"')
-  expect(article.querySelector('link[rel="canonical"]').getAttribute('href')).toBe(`${mount}blogs/report/`)
-  expect(article.querySelector('meta[property="og:url"]').content).toBe(`${mount}blogs/report/`)
-  expect((await readdir(site, { recursive: true })).join('\n')).not.toMatch(/\.md\b|workspace\.json|setting/)
+  expect(article.querySelector('link[rel="canonical"]').getAttribute('href')).toBe(`${mount}notes/report/`)
+  expect(article.querySelector('meta[property="og:url"]').content).toBe(`${mount}notes/report/`)
+  expect((await readdir(site, { recursive: true })).join('\n')).not.toMatch(/\.md\b|workspace\.json|setting|categories|blogs/)
+  expect(await readFile(join(site, 'library.json'), 'utf8')).not.toMatch(/OLD_HEADER_ONLY|"category"|"kind":"article"/)
+  expect((await page('search')).toString()).not.toMatch(/OLD_HEADER_ONLY|"category"/)
 })
 
 test('canonical topic and archive links only index explicitly opted-in, substantive aggregates', /** Exercise aliases, missing rules, unused entries and retraction.
  * @returns {Promise<void>} Sitemap membership follows the HTML policy even after a withdrawal.
  */ async () => {
-  await workspace.atomic('config/taxonomy.yml', `categories:
-  - {name: Software, slug: software, children: [{name: Development, aliases: [Tech], slug: dev}]}
-tags:
+  await workspace.atomic('config/taxonomy.yml', `tags:
   - {name: JavaScript, slug: js, aliases: [JS]}
+  - {name: Solo, slug: solo}
   - {name: HIDDEN, slug: hidden}
 `)
   await workspace.atomic('config/seo.yml', `title: Field Notes
 url: ${mount}
 index: true
 topics:
-  js: {title: The language, description: 'Guides & samples', index: true}
-  dev: {description: Solo, index: true}
-  hidden: {description: HIDDEN, index: true}
-  Maybe: {description: Unreviewed, index: true}
+  tags/js: {title: The language, description: 'Guides & samples', index: true}
+  tags/solo: {description: Solo, index: true}
+  tags/hidden: {description: HIDDEN, index: true}
+  tags/Maybe: {description: Unreviewed, index: true}
 `)
   await publishSite(workspace, checkout)
   /** Reach every aggregation from ordinary text links.
@@ -129,10 +132,8 @@ topics:
   expect(follow(home, '', '标签')).toBe(`${mount}tags/`)
   expect(follow(home, '', '年月归档')).toBe(`${mount}archives/`)
   expect(follow(await page('archives'), 'archives/', '2026 年 04 月')).toBe(`${mount}archives/2026/04/`)
-  expect(follow(await page('archives/2026/04'), 'archives/2026/04/', 'Report')).toBe(`${mount}blogs/report/`)
-  expect(follow(await page('categories/software'), 'categories/software/', 'Report')).toBe(`${mount}blogs/report/`)
-  expect(follow(await page('blogs/report'), 'blogs/report/', 'Development')).toBe(`${mount}categories/dev/`)
-  expect(follow(await page('blogs/report'), 'blogs/report/', 'JavaScript')).toBe(`${mount}tags/js/`)
+  expect(follow(await page('archives/2026/04'), 'archives/2026/04/', 'Report')).toBe(`${mount}notes/report/`)
+  expect(follow(await page('notes/report'), 'notes/report/', 'JavaScript')).toBe(`${mount}tags/js/`)
   /** Per-topic SEO applies to the canonical concept, not alternate names.
    * @type {Document} */
   const topic = await page('tags/js')
@@ -141,77 +142,70 @@ topics:
   expect(topic.querySelector('main').textContent).toContain('Guides & samples')
   expect(topic.querySelector('meta[name="robots"]').content).not.toContain('noindex')
   expect(follow(topic, 'tags/js/', 'Notes')).toBe(`${mount}notes/field/`)
-  expect(topic.querySelectorAll('a[href$="blogs/report/"]')).toHaveLength(1)
-  expect((await page('categories/dev')).querySelector('meta[name="robots"]').content).toContain('noindex')
+  expect(topic.querySelectorAll('a[href$="notes/report/"]')).toHaveLength(1)
+  expect((await page('tags/solo')).querySelector('meta[name="robots"]').content).toContain('noindex')
   expect((await page('archives/2026/04')).querySelector('meta[name="robots"]').content).toContain('noindex')
   expect((await page('tags')).toString()).not.toMatch(/HIDDEN|tags\/JS\//)
   /** Only indexable URLs belong in the sitemap.
    * @type {string} */
   const sitemap = await readFile(join(site, 'sitemap.xml'), 'utf8')
   expect(sitemap).toContain(`<loc>${mount}tags/js/</loc>`)
-  expect(sitemap).toContain(`<loc>${mount}blogs/report/</loc>`)
+  expect(sitemap).toContain(`<loc>${mount}</loc>`)
+  expect(sitemap).toContain(`<loc>${mount}notes/report/</loc>`)
   expect(sitemap).toContain(`<loc>${mount}notes/field/</loc>`)
-  expect(sitemap).not.toMatch(/hidden|Maybe|archives|categories|tags\/JS\//)
-  await workspace.atomic('config/publish.yml', 'exclude: [blogs/]\n')
+  expect(sitemap).not.toMatch(/hidden|Maybe|archives|categories|tags\/(?:solo|pending|JS)\//)
+  await workspace.atomic('config/publish.yml', 'exclude: [notes/2026/]\n')
   await workspace.atomic('notes/field.md', '---\ntitle: Notes\nslug: field\ntags: [JS]\n---\nNow alone.')
   await publishSite(workspace, checkout)
   expect((await page('tags/js')).querySelector('meta[name="robots"]').content).toContain('noindex')
   expect(await readFile(join(site, 'sitemap.xml'), 'utf8')).not.toMatch(/tags\/js|report/)
-  expect(await readdir(site)).not.toContain('blogs')
+  expect(await readdir(join(site, 'notes'))).not.toContain('report')
 })
 
-test('a legacy slug shared by a child category and tag authorizes neither topic, even if only one is public', /** Resolve legacy permissions against the whole dictionary.
- * @returns {Promise<void>} A hidden homonym cannot transfer its SEO fields or index permission.
+test('only explicitly addressed tags can receive search engine permission', /** Never transfer an old namespace to a homonymous topic.
+ * @returns {Promise<void>} A rejected legacy override cannot replace a working site.
  */ async () => {
-  await workspace.atomic('config/taxonomy.yml', `categories:
-  - {name: Software, slug: software, children: [{name: Development, slug: shared}]}
-tags: [{name: JavaScript, slug: shared, aliases: [JS]}]
-`)
+  await workspace.atomic('config/taxonomy.yml', 'tags: [{name: JavaScript, slug: shared, aliases: [JS]}]\n')
   await workspace.atomic('config/seo.yml', `url: ${mount}
 index: true
 topics:
-  shared: {title: Unassigned, description: HIDDEN_DESCRIPTION, index: true}
-`)
-  await publishSite(workspace, checkout)
-  /** The two public tag records alone do not establish which address was granted.
-   * @type {Document} */
-  const tag = await page('tags/shared')
-  expect(tag.querySelector('meta[name="robots"]').content).toContain('noindex')
-  expect(tag.toString()).not.toMatch(/Unassigned|HIDDEN_DESCRIPTION/)
-  expect(await readFile(join(site, 'sitemap.xml'), 'utf8')).not.toContain('/shared/')
-})
-
-test('category and tag sharing a slug use independent canonical SEO fields and sitemap permissions', /** Both pages have enough substantive records for indexing.
- * @returns {Promise<void>} Only the opted-in category enters the sitemap.
- */ async () => {
-  await workspace.atomic('notes/field.md', '---\ncategory: Tech\ntags: [JS]\n---\nField notes')
-  await workspace.atomic('config/taxonomy.yml', `categories: [{name: Tech, slug: shared}]
-tags: [{name: JavaScript, slug: shared, aliases: [JS]}]
-`)
-  await workspace.atomic('config/seo.yml', `url: ${mount}
-index: true
-topics:
-  categories/shared: {title: Domain, description: Category description, index: true}
   tags/shared: {title: Language, description: Tag description, index: false}
 `)
   await publishSite(workspace, checkout)
-  /** Same slug, different permission and description.
-   * @type {Document} */
-  const category = await page('categories/shared')
-  expect(category.title).toContain('Domain')
-  expect(category.querySelector('meta[property="og:description"]').content).toBe('Category description')
-  expect(category.querySelector('meta[name="robots"]').content).not.toContain('noindex')
-  /** Neither the title nor description inherits the category override.
+  /** Title and description do not themselves grant permission.
    * @type {Document} */
   const tag = await page('tags/shared')
   expect(tag.title).toContain('Language')
   expect(tag.querySelector('meta[property="og:description"]').content).toBe('Tag description')
   expect(tag.querySelector('meta[name="robots"]').content).toContain('noindex')
-  /** Same canonical decision as the HTML.
-   * @type {string} */
-  const sitemap = await readFile(join(site, 'sitemap.xml'), 'utf8')
-  expect(sitemap).toContain(`${mount}categories/shared/`)
-  expect(sitemap).not.toContain(`${mount}tags/shared/`)
+  for (/** Retired or unqualified addresses must not authorize a tag.
+   * @type {string} */ const address of ['shared', 'categories/shared']) {
+    await workspace.atomic('config/seo.yml', `url: ${mount}\nindex: true\ntopics:\n  ${address}: {description: HIDDEN_DESCRIPTION, index: true}\n`)
+    await expect(previewPublication(workspace, checkout)).rejects.toThrow(/tags\/slug/)
+    await expect(publishSite(workspace, checkout)).rejects.toThrow(/tags\/slug/)
+    expect((await page('tags/shared')).toString()).toBe(tag.toString())
+    expect(await readFile(join(site, 'sitemap.xml'), 'utf8')).not.toContain('/shared/')
+  }
+})
+
+test('the notes home paginates beneath the deployment mount and returns to the canonical root', /** No duplicate notes index or page one.
+ * @returns {Promise<void>} Following the pager as a visitor reaches the remaining note.
+ */ async () => {
+  for (/** Twenty-three additional notes fill the first page and spill one onto page two.
+   * @type {number} */ let i = 0; i < 23; i++)
+    await workspace.atomic(`notes/n${i}.md`, `Note ${i}`)
+  await publishSite(workspace, checkout)
+  /** Root navigation uses one shared URL for every view of the home list.
+   * @type {Document} */
+  const first = await page('')
+  expect(first.querySelectorAll('main .records li')).toHaveLength(24)
+  expect(follow(first, '', '下一页')).toBe(`${mount}page/2/`)
+  /** The last page must be reachable directly and provide a way back.
+   * @type {Document} */
+  const second = await page('page/2')
+  expect(second.querySelectorAll('main .records li')).toHaveLength(1)
+  expect(follow(second, 'page/2/', '上一页')).toBe(mount)
+  expect(second.querySelector('meta[name="robots"]').content).toContain('noindex')
 })
 
 test('Pages assembles a sealed, self-contained site without deploying originals, untracked files or symbolic links', /** Run the workflow assembly in an isolated checkout, not on GitHub.
@@ -247,7 +241,7 @@ test('Pages assembles a sealed, self-contained site without deploying originals,
   }
   await writeFile(join(checkout, 'PRIVATE'), 'not generated')
   await run()
-  expect(await readFile(join(output, 'blogs/report/index.html'), 'utf8')).toContain('<strong>then</strong>')
+  expect(await readFile(join(output, 'notes/report/index.html'), 'utf8')).toContain('<strong>then</strong>')
   expect((await readdir(output, { recursive: true })).join('\n')).not.toMatch(/\.md\b|PRIVATE|\.lazynote-site|\.github/)
   /** Check actual linked styles and packaged font files under the deployed subpath.
    * @type {Document} */
@@ -265,6 +259,20 @@ test('Pages assembles a sealed, self-contained site without deploying originals,
     expect((await readFile(join(output, new URL(match[1], style).href.slice(mount.length)))).toString('ascii', 0, 4)).toBe('wOF2')
   }
   await rm(output, { recursive: true })
+  /** An old page may still match its recorded digest. It is not a current public route.
+   * @type {string} */
+  const marker = join(checkout, '.lazynote-site')
+  /** Simulate a stale generated page in a v3 checkout, including its matching fingerprint.
+   * @type {object} */
+  const previous = JSON.parse(await readFile(marker, 'utf8'))
+  await mkdir(join(site, 'blogs/report'), { recursive: true })
+  await writeFile(join(site, 'blogs/report/index.html'), await readFile(join(site, 'notes/report/index.html')))
+  previous.files['site/blogs/report/index.html'] = previous.files['site/notes/report/index.html']
+  await writeFile(marker, JSON.stringify(previous))
+  await expect(run()).rejects.toThrow()
+  await rm(output, { force: true, recursive: true })
+  await publishSite(workspace, checkout)
+  expect(await readdir(site)).not.toContain('blogs')
   await symlink(join(checkout, 'PRIVATE'), join(site, 'untrusted.html'))
   await expect(run()).rejects.toThrow()
   await rm(join(site, 'untrusted.html'))

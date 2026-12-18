@@ -4,7 +4,6 @@ import { parseHTML } from 'linkedom'
 import { publicRecords } from './publication-records.js'
 import { publicGroups } from './publication-groups.js'
 import { termKey } from './taxonomy.js'
-import { scopeSeo } from './seo.js'
 import { relatedRecords, topicArchive } from './topics.js'
 
 /** @typedef {import('./publication-records.js').PublicRecord} PublicRecord */
@@ -14,10 +13,10 @@ import { relatedRecords, topicArchive } from './topics.js'
 
 /** One section per primary navigation item.
  * @type {Record<string,string>} */
-const sections = { '': '博客', 'notes/': '笔记', 'links/': '收藏', 'categories/': '分类', 'tags/': '标签', 'archives/': '年月归档', 'search/': '搜索' }
-/** Mixed collections distinguish bookmarks that leave the site from local articles and notes.
+const sections = { '': '笔记', 'links/': '收藏', 'tags/': '标签', 'archives/': '年月归档', 'search/': '搜索' }
+/** Mixed collections distinguish bookmarks that leave the site from local notes.
  * @type {Record<PublicRecord['kind'],string>} */
-const labels = { article: '博客', note: '笔记', link: '收藏' }
+const labels = { note: sections[''], link: sections['links/'] }
 
 /** Escape both text nodes and double-quoted attributes, including XML locations.
  * @param {string} text Dynamic author or configuration text.
@@ -77,13 +76,13 @@ function searchIndex(records) {
   return JSON.stringify(records.map(/** Select fields explicitly, especially for bookmark summaries.
    * @param {PublicRecord} record Public display projection.
    * @returns {object} Searchable text and a link relative to the search page.
-   */ ({ kind, title, tags, category, date, href, html, description }) => {
+   */ ({ kind, title, tags, date, href, html, description }) => {
     if (kind === 'link')
       return { kind, title, tags, url: href, href }
     /** Decode entities and remove markup without re-reading the original Markdown.
      * @type {string} */
     const content = parseHTML(`<article>${html}</article>`).document.documentElement.textContent.replace(/\s+/g, ' ').trim()
-    return { kind, title, tags, category, date, description, content, href: relativeHref('search/', href) }
+    return { kind, title, tags, date, description, content, href: relativeHref('search/', href) }
   })).replaceAll('<', '\\u003c')
 }
 
@@ -97,13 +96,10 @@ function searchIndex(records) {
 export async function buildSite(site, selection, taxonomy, seo) {
   /** The sole input to all page listings and discovery products.
    * @type {PublicRecord[]} */
-  const records = publicRecords(selection, taxonomy)
+  const records = publicRecords(selection)
   /** Every group and its count is scoped to this exact public build.
    * @type {ReturnType<typeof publicGroups>} */
   const groups = publicGroups(records, taxonomy)
-  /** Never derive permissions from just the visible subset of a dictionary.
-   * @type {Record<string,import('./seo.js').TopicSeo>} */
-  const { topics } = scopeSeo(seo, taxonomy)
   /** Invert only links actually rendered on public pages. No local backlink index is consulted.
    * @type {Map<string,PublicRecord[]>} */
   const incoming = new Map()
@@ -125,11 +121,11 @@ export async function buildSite(site, selection, taxonomy, seo) {
   for (/** Compact references into this build's approved result set.
    * @type {[number,PublicRecord]} */ const [index, record] of records.entries())
     positions.set(record, index)
-  /** Project memberships, including parent categories, without copying any article bodies.
+  /** Project memberships without copying any note bodies.
    * @type {Array<{name:string,href:string,members?:number[]}>} */
   const directories = []
   for (/** Only groups with at least one published member.
-   * @type {Map<string,Group>} */ const section of [groups.tags, groups.categories, groups.archives]) {
+   * @type {Map<string,Group>} */ const section of [groups.tags, groups.archives]) {
     for (/** Tags already occur on their member records.
      * @type {Group} */ const group of section.values())
       directories.push({ name: group.name, href: group.href, members: section === groups.tags ? undefined : group.records.map(positions.get, positions) })
@@ -137,12 +133,12 @@ export async function buildSite(site, selection, taxonomy, seo) {
   await mkdir(site, { recursive: true })
   await writeFile(join(site, 'library.json'), JSON.stringify({
     directories,
-    records: records.map(/** Select only the fields visible in public articles or bookmarks.
+    records: records.map(/** Select only the fields visible in public notes or bookmarks.
      * @param {PublicRecord} record Approved public projection.
      * @returns {object} Browser-only reading and discovery data.
-     */ ({ kind, title, tags, href, category, date, description, html, id }) => kind === 'link'
+     */ ({ kind, title, tags, href, date, description, html, id }) => kind === 'link'
       ? { kind, title, tags, url: href }
-      : { kind, title, tags, href, category, date, description, html, backlinks: incoming.get(id)?.map(positions.get, positions) }),
+      : { kind, title, tags, href, date, description, html, backlinks: incoming.get(id)?.map(positions.get, positions) }),
   }))
   /** Collect indexable canonical URLs at the same point as their HTML metadata.
    * @type {string[]} */
@@ -218,8 +214,6 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
     /** Avoid displaying duplicate aliases even for pending terms.
      * @type {Set<Group>} */
     const topics = new Set()
-    if (record.category)
-      topics.add(groups.categories.get(termKey(record.category)))
     for (/** Names all come from this public projection.
      * @type {string} */ const tag of record.tags)
       topics.add(groups.tags.get(termKey(tag)))
@@ -241,7 +235,7 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
     /** The union is needed only when records span multiple groups.
      * @type {PublicRecord[]} */
     const matches = []
-    for (/** Adding an entire large category may be more expensive than scanning the collection.
+    for (/** Adding an entire large group may be more expensive than scanning the collection.
      * @type {Group} */ const group of selected) {
       if (group.records.length + matches.length >= records.length)
         return records
@@ -266,11 +260,9 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
     /** Backlinks describe references, independently of similarity.
      * @type {PublicRecord[]|undefined} */
     const sources = incoming.get(current.id)
-    /** Restrict recommendations to public peers sharing a domain or topic.
+    /** Restrict recommendations to public peers sharing a topic.
      * @type {Set<Group>} */
     const selected = new Set()
-    if (current.category)
-      selected.add(groups.categories.get(termKey(current.category)))
     for (/** Public display names, not dictionary-only aliases.
      * @type {string} */ const tag of current.tags)
       selected.add(groups.tags.get(termKey(tag)))
@@ -283,20 +275,12 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
     return (sources ? `<nav aria-label="反向链接"><h2>反向链接</h2><ul class="directory">${sources.map(row).join('')}</ul></nav>` : '')
       + (suggestions ? `<nav aria-label="相关内容"><h2>相关内容</h2><ul class="directory">${suggestions}</ul></nav>` : '')
   }
-  /** Follow co-occurring tags and other topics in a shared public category.
+  /** Follow tags found alongside the current topic on a public record.
    * @param {Group} topic Current public topic.
    * @returns {Group[]} Nearby topic destinations in relevance order.
    */
   function neighboringTopics(topic) {
-    /** Never consult a category unless at least one public topic member belongs to it.
-     * @type {Set<Group>} */
-    const selected = new Set([topic])
-    for (/** Selected topic member.
-     * @type {PublicRecord} */ const record of topic.records) {
-      if (record.category)
-        selected.add(groups.categories.get(termKey(record.category)))
-    }
-    return topicArchive(candidates(selected), topic.name).related.slice(0, 6).map(/** Link to an existing directory.
+    return topicArchive(topic.records, topic.name).related.slice(0, 6).map(/** Link to an existing directory.
      * @param {string} name A tag used in the public collection.
      * @returns {Group} Canonical public group.
      */ name => groups.tags.get(termKey(name)))
@@ -372,13 +356,12 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
       await writePage({ href, section, title: number === 1 ? name : `${name} · 第 ${number} 页`, description, index: index && number === 1, html })
     }
   }
-  await listing('', '', sections[''], groups.article, groups.article.length > 0, seo.description)
-  await listing('notes/', 'notes/', sections['notes/'], groups.note, false)
+  await listing('', '', sections[''], groups.note, groups.note.length > 0, seo.description)
   await listing('links/', 'links/', sections['links/'], groups.link, false)
   await writePage({
     href: 'search/', section: 'search/', title: '站内搜索', index: false,
-    html: `<div class="meta"><a href="../">博客 ${groups.article.length}</a><a href="../notes/">笔记 ${groups.note.length}</a><a href="../links/">收藏 ${groups.link.length}</a></div>
-<search hidden><label for="keyword">搜索标题、正文、分类、标签或网址</label>
+    html: `<nav class="meta" aria-label="公开内容"><a href="../">笔记 ${groups.note.length}</a><a href="../links/">收藏 ${groups.link.length}</a></nav>
+<search hidden><label for="keyword">搜索标题、正文、标签或网址</label>
 <input type="search" id="keyword" autocomplete="off" maxlength="512" aria-keyshortcuts="Meta+K Control+K /"></search>
 <p role="status">全文搜索需要 JavaScript，也可以从上方栏目浏览。</p>
 <ul class="records" id="results"></ul>
@@ -391,12 +374,12 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
       continue
     await writePage({
       href: record.href, title: record.title, description: record.description, cover: record.cover,
-      article: true, section: record.kind === 'article' ? '' : 'notes/', index: Boolean(record.html.trim()),
+      article: true, section: '', index: Boolean(record.html.trim()),
       html: `${metadata(record.href, record)}<article>${record.html}</article>${connections(record)}`,
     })
   }
   for (/** Never iterate dictionary or SEO entries to decide which pages exist.
-   * @type {'categories'|'tags'|'archives'} */ const kind of ['categories', 'tags', 'archives']) {
+   * @type {'tags'|'archives'} */ const kind of ['tags', 'archives']) {
     /** Archive links are ordered newest first.
      * @type {Group[]} */
     const entries = [...groups[kind].values()]
@@ -416,7 +399,7 @@ ${base && page.cover ? `<meta property="og:image" content="${escape(new URL(page
      * @type {Group} */ const group of entries) {
       /** Renaming a topic does not change its canonical slug.
        * @type {import('./seo.js').TopicSeo|undefined} */
-      const topic = group.slug ? topics[`${kind}/${group.slug}`] : undefined
+      const topic = group.slug ? seo.topics[`tags/${group.slug}`] : undefined
       links.push(`<li><a class="title" href="${relativeHref(section, group.href)}">${escape(group.name)}</a><span class="count">${group.records.length} 条</span></li>`)
       await listing(section, group.href, topic?.title ?? group.name, group.records,
         Boolean(topic?.index && topic.description.trim() && group.records.length > 1), topic?.description,

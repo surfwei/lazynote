@@ -2,8 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument } from 'yaml'
 import { checkedFile, previewPublication } from './publication.js'
-import { validateTaxonomy } from './taxonomy.js'
-import { publicationExclusions, publicationMapping } from './publication-rules.js'
+import { publicationExclusions } from './publication-rules.js'
 import { parseSeo, validateSeo } from './seo.js'
 import { revision } from './setting-revision.js'
 import { WorkspaceError } from './workspace.js'
@@ -74,12 +73,9 @@ function exclusions(raw) {
  * @param {Awaited<ReturnType<typeof snapshot>>} state Private snapshot.
  * @returns {object} Current form.
  */
-function project({ revision, raw: [seo, rules, , dictionary] }) {
+function project({ revision, raw: [seo, rules] }) {
   try {
-    /** The same snapshot determines both legacy ownership and the submitted revision.
-     * @type {import('./taxonomy.js').Taxonomy} */
-    const taxonomy = validateTaxonomy(dictionary === null ? {} : publicationMapping(dictionary))
-    return { revision, seo: parseSeo(seo, taxonomy), exclude: exclusions(rules) }
+    return { revision, seo: parseSeo(seo), exclude: exclusions(rules) }
   }
   catch (error) {
     throw new WorkspaceError(error.message)

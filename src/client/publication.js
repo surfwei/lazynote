@@ -1,5 +1,5 @@
 /** @typedef {{name:string,href:string,members?:number[]}} Directory */
-/** @typedef {{kind:'article'|'note'|'link',title:string,tags:string[],url?:string,href?:string,html?:string,backlinks?:number[],date?:string,category?:string|null,description?:string}} PublishedEntry */
+/** @typedef {{kind:import('../shared.js').RecordKind,title:string,tags:string[],url?:string,href?:string,html?:string,backlinks?:number[],date?:string,description?:string}} PublishedEntry */
 
 /** Only generated Pages documents opt into static navigation. The canonical origin may differ.
  * @type {string|undefined} */
@@ -21,13 +21,13 @@ export function recordRoute(id) {
   return publication ? `/${encodeURI(id)}` : { name: 'record', params: { id } }
 }
 
-/** Keep identically named blog and note slugs distinct across route changes.
+/** Public notes use their static page address; public bookmarks open externally.
  * @param {import('vue-router').RouteLocationNormalized} route Current router location.
  * @returns {string|undefined} Reader identity only on a record route.
  */
 export function recordId(route) {
   if (route.name === 'record')
-    return publication ? `${route.params.section}/${route.params.id}/` : route.params.id
+    return publication ? `notes/${route.params.id}/` : route.params.id
 }
 
 /** Pending and canonical topics both have generated URLs unrelated to their display labels.

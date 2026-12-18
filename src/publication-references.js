@@ -3,7 +3,7 @@ import MarkdownIt from 'markdown-it'
 import { publicResourceLink } from './collector.js'
 import { createReferences } from './references.js'
 
-/** @typedef {import('./publication.js').Article} Article */
+/** @typedef {import('./publication.js').PublicNote} PublicNote */
 /** @typedef {import('./publication.js').Bookmark} Bookmark */
 /** @typedef {import('./shared.js').NoteRecord} NoteRecord */
 
@@ -44,7 +44,7 @@ function checkTokens(tokens, check) {
 }
 
 /** Validate every exported byte stream before rendering or opening the checkout for writes.
- * @param {Article[]} documents Authorized full sources.
+ * @param {PublicNote[]} documents Authorized full sources.
  * @param {Bookmark[]} bookmarks Authorized bookmark summaries only.
  * @param {NoteRecord[]} records Local names used only for disambiguation.
  * @param {import('./seo.js').Seo} seo Site and topic metadata destined for the same build.
@@ -58,24 +58,21 @@ export function checkPublicReferences(documents, bookmarks, records, seo) {
    * @type {Map<string,string>} */
   const needed = new Map()
   for (/** A link to a bookmark's private archive path is not a link to its public URL.
-   * @type {Article} */ const item of documents)
+   * @type {PublicNote} */ const item of documents)
     selected.add(item.path)
   /** Resolve against private names too, so a public homonym cannot mask a private target.
    * @type {Map<string,import('./references.js').DocumentRecord>} */
   const candidates = new Map()
-  for (/** Never use archived provenance as a document path.
+  for (/** The current snapshot includes unsynced notes. Links are never full public targets.
    * @type {NoteRecord} */ const record of records)
     candidates.set(record.archivePath || record.source, record)
-  for (/** Include public archives even before the first index sync.
-   * @type {Article} */ const item of documents)
-    candidates.set(item.path, { id: item.id, source: item.path, title: item.title, content: item.body })
   /** This index checks visibility only; it never becomes the public backlink graph.
    * @type {ReturnType<typeof createReferences>} */
-  const references = createReferences([...candidates.values()])
+  const references = createReferences(records)
   /** Evaluate the original, not just the fragment that will reach an HTML renderer.
    * @param {string} path Source owning this text.
    * @param {string} text Complete exported text, including metadata and comments.
-   * @param {Article} [document] Only full documents may authorize required assets.
+   * @param {PublicNote} [document] Only full documents may authorize required assets.
    * @returns {void} Throws with the offending public source but no private target bytes.
    */
   function inspect(path, text, document) {
@@ -182,11 +179,11 @@ export function checkPublicReferences(documents, bookmarks, records, seo) {
       throw new Error(`${path} 含未公开、缺失、重名或不安全的引用，请检查原文、文件头和注释后重新预览`)
     }
   }
-  for (/** Include the exact blog or note bytes, not just the displayed body.
-   * @type {Article} */ const document of documents) {
+  for (/** Include the exact note bytes, not just the displayed body.
+   * @type {PublicNote} */ const document of documents) {
     inspect(document.path, document.original.toString('utf8'), document)
     // YAML escapes can produce a private reference that is not literal in the original.
-    inspect(document.path, [document.title, document.description, document.category, ...document.tags].join('\n'))
+    inspect(document.path, [document.title, document.description, ...document.tags].join('\n'))
   }
   inspect('config/seo.yml', `${seo.title}\n${seo.description}`)
   for (/** The renderer may publish topic titles and descriptions, not just site-wide fields.

@@ -3,10 +3,11 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFi
 import { join, posix, relative, resolve, sep } from 'node:path'
 import lockfile from 'proper-lockfile'
 import { publicResourceLink } from './collector.js'
-import { documentPaths } from './documents.js'
+import { documentPaths, noteDate } from './documents.js'
 import { buildSite } from './publication-site.js'
 import { documentRoutes } from './publication-records.js'
-import { readTaxonomy } from './taxonomy.js'
+import { readTaxonomy, taxonomyFields } from './taxonomy.js'
+import { isBookmarkPath } from './workspace-files.js'
 import { parseSeo } from './seo.js'
 import { ensurePagesWorkflow } from './publication-pages.js'
 import { exclusionMatcher, publicationExclusions, publicationMapping } from './publication-rules.js'
@@ -14,14 +15,10 @@ import { legacyEntries, previousEntries, publicationDiff, sealPublication } from
 import { checkPublicReferences } from './publication-references.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
-/** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer,category?:string,slug?:string,description?:string,cover?:string}} Article */
+/** @typedef {{id:string,title:string,date:string,tags:string[],path:string,body:string,original:Buffer,slug?:string,description?:string,cover?:string}} PublicNote */
 /** @typedef {{title:string,tags:string[],url:string}} Bookmark */
 /** @typedef {{path:string,bytes:Buffer}} Asset */
 
-/** Only archived article and bookmark paths are selectable, never arbitrary workspace files.
- * @type {RegExp}
- */
-const archivePath = /^(blogs|links)\/\d{4}\/(?:0[1-9]|1[0-2])\/[^/\\\u0000-\u001f]+\.md$/u
 /** Expected durable archive identity.
  * @type {RegExp}
  */
@@ -112,14 +109,14 @@ function publicSource(text) {
 
 /** Project only authored presentation fields, never arbitrary YAML objects.
  * @param {Record<string,unknown>} meta Privacy-checked header.
- * @returns {Partial<Article>} Explicitly supported optional public fields.
+ * @returns {Partial<PublicNote>} Explicitly supported optional public fields.
  */
 function publicMetadata(meta) {
   /** Preserve text only; avoid exposing private objects to derived products.
-   * @type {Partial<Article>} */
+   * @type {Partial<PublicNote>} */
   const result = {}
   for (/** SEO, navigation and visual fields consumed by static pages.
-   * @type {string} */ const field of ['category', 'slug', 'description', 'cover']) {
+   * @type {string} */ const field of ['slug', 'description', 'cover']) {
     if (typeof meta[field] === 'string' && meta[field].trim())
       result[field] = meta[field].trim()
   }
@@ -134,11 +131,11 @@ function publicMetadata(meta) {
  * @param {Set<string>} ids Previously selected identities.
  * @param {string[]} warnings Locally visible exclusion reasons.
  * @param {(path:string)=>boolean} excluded Validated exclusion policy.
- * @returns {Promise<Article[]>} Complete originals with safe, current projections.
+ * @returns {Promise<PublicNote[]>} Complete originals with safe, current projections.
  */
 async function selectNotes(workspace, records, ids, warnings, excluded) {
   /** Only selected note records escape this scope.
-   * @type {Article[]} */
+   * @type {PublicNote[]} */
   const notes = []
   for (/** Use the reader's identity reconciliation without changing the private index.
    * @type {import('./shared.js').NoteRecord} */ const record of records) {
@@ -162,42 +159,61 @@ async function selectNotes(workspace, records, ids, warnings, excluded) {
     if (!uuid.test(record.id) || ids.has(record.id))
       throw new Error(`${path} 标识无效或重复`)
     ids.add(record.id)
-    notes.push({ id: record.id, title: record.title, tags: record.tags, date: record.date, path, original, body: source.body, ...publicMetadata(source.meta) })
+    notes.push({
+      id: record.id, title: record.title, tags: record.tags, date: noteDate(source.meta.created, record.date),
+      path, original, body: source.body, ...publicMetadata(source.meta),
+    })
   }
   return notes
 }
 
-/** GitHub Actions has the archive files but not the private workspace index.
- * @param {Workspace} workspace Guarded content tree.
- * @param {(path:string)=>boolean} excluded Shared publication blacklist.
- * @returns {AsyncGenerator<string>} Eligible archive paths, never drafts or loose Markdown.
+/** Select a saved bookmark without reading private descriptions, errors or captures into the projection.
+ * @param {string} raw Complete checked file, with or without captured body text.
+ * @param {Set<string>} ids Identities already selected for publication.
+ * @param {import('./taxonomy.js').Taxonomy} taxonomy Dictionary shared with the note scan.
+ * @returns {Bookmark|null} Public fields only, or no projection for a private or ambiguous header.
+ * @throws {Error} The file cannot be verified as a unique, owned bookmark with a public URL.
  */
-async function* publicArchives(workspace, excluded) {
-  /** Fail the export rather than silently withdrawing inaccessible archives.
-   * @type {import('./shared.js').OperationReport} */
-  const report = workspace.report()
-  for (/** Archive roots only.
-   * @type {string} */ const directory of ['blogs', 'links']) {
-    if (excluded(directory))
-      continue
-    for await (/** Only the year/month archive layout carries generated metadata.
-     * @type {string} */ const path of documentPaths(workspace, directory, report)) {
-      if (archivePath.test(path) && !excluded(path))
-        yield path
-    }
-  }
-  if (report.failed)
-    throw new Error('无法安全读取归档目录，请检查访问权限和符号链接。')
+function publicBookmark(raw, ids, taxonomy) {
+  /** Reject arbitrary Markdown and read privacy from disk, not a possibly stale index.
+   * @type {ReturnType<typeof publicSource>} */
+  const source = publicSource(raw)
+  if (!source)
+    return null
+  /** Metadata, capture and tagging failures never authorize any additional fields.
+   * @type {Record<string,unknown>} */
+  const { meta } = source
+  if (meta.lazynote_generated !== true || typeof meta.lazynote_id !== 'string' || !uuid.test(meta.lazynote_id) || ids.has(meta.lazynote_id))
+    throw new Error('收藏缺少有效而唯一的 LazyNote 标识')
+  /** Check the owned boundaries, not the contents of the captured block.
+   * @type {(RegExpMatchArray|undefined)[]} */
+  const [open, close, duplicate] = source.body.matchAll(/^<!-- lazynote:(body|end) -->\r?$/gm)
+  if (open?.[1] !== 'body' || close?.[1] !== 'end' || duplicate)
+    throw new Error('收藏正文边界无效或已编辑，请先整理收藏')
+  if (typeof meta.url !== 'string')
+    throw new Error('收藏缺少原文网址')
+  if ((meta.title != null && typeof meta.title !== 'string') || (meta.tags !== undefined
+    && (!Array.isArray(meta.tags) || meta.tags.some(/** Never serialize non-text fields.
+     * @param {unknown} tag Authored tag.
+     * @returns {boolean} Whether invalid.
+     */ tag => typeof tag !== 'string'))))
+    throw new Error('收藏标题或标签无效')
+  /** A URL-only save is still a bookmark. Never infer a title from its filename or capture.
+   * @type {string} */
+  const url = publicResourceLink(meta.url)
+  ids.add(meta.lazynote_id)
+  return { title: meta.title?.trim() || url, tags: taxonomyFields(meta, taxonomy).tags, url }
 }
 
 /** Build a closed public set. Keep diagnostics and private lookup records out of renderer inputs.
  * @param {Workspace} workspace Private content workspace.
  * @param {import('./seo.js').Seo} seo The same metadata checked here must be used to render pages.
  * @param {string[]} [warnings] Local notices for the operator, never published.
- * @returns {Promise<{articles:Article[],notes:Article[],bookmarks:Bookmark[],assets:Map<string,Asset>}>} Selected sources, public summaries and required asset bytes.
+ * @param {import('./taxonomy.js').Taxonomy} [dictionary] Same dictionary used for tag addresses during export.
+ * @returns {Promise<{notes:PublicNote[],bookmarks:Bookmark[],assets:Map<string,Asset>}>} Selected sources, public summaries and required asset bytes.
  */
-export async function selectPublication(workspace, seo, warnings = []) {
-  warnings.push('新增笔记、博客和收藏可能公开。请审查笔记和博客的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
+export async function selectPublication(workspace, seo, warnings = [], dictionary) {
+  warnings.push('新增笔记和收藏可能公开。请审查笔记的整份原文、元数据、注释、引用和附件；收藏仅公开标题、标签与原网址。')
   // An old empty blacklist applied only to notes. Never silently widen that consent.
   if (await lstat(join(workspace.root, 'publish.txt'), { throwIfNoEntry: false }))
     throw new Error('发现旧版 publish.txt。请将不公开的归档加入 config/publish.yml 的 exclude，备份并移走旧清单后再预览。')
@@ -209,106 +225,47 @@ export async function selectPublication(workspace, seo, warnings = []) {
   }
   catch {
     warnings.push('config/publish.yml 缺失或无效，所有内容均不公开；请检查 exclude 列表。')
-    return { articles: [], notes: [], bookmarks: [], assets: new Map() }
+    return { notes: [], bookmarks: [], assets: new Map() }
   }
-  /** Independent published article pages.
-   * @type {Article[]}
-   */
-  const articles = []
-  /** Only bookmark title, tags, and the original public URL may leave the workspace.
-   * @type {Bookmark[]}
-   */
-  const bookmarks = []
-  /** Reject ambiguous duplicate archived identities.
-   * @type {Set<string>}
-   */
+  /** Current files and private names for reference disambiguation; no model configuration needed.
+   * @type {Awaited<ReturnType<Workspace['liveRecords']>>} */
+  const { records, taxonomy } = await workspace.liveRecords({ taxonomy: dictionary, strict: true })
+  /** No two approved sources may claim the same identity.
+   * @type {Set<string>} */
   const ids = new Set()
-  for await (/** Archive not excluded by the shared rules.
-   * @type {string} */ const path of publicArchives(workspace, excluded)) {
-    try {
-      /** Original archive bytes; selected blog sources are exported without rewriting.
-       * @type {Buffer}
-       */
-      const original = await readFile(await checkedFile(workspace, path))
-      /** Decode for validation and rendering, separately from the published source.
-       * @type {string}
-       */
-      const raw = utf8.decode(original)
-      if (!frontMatter.test(raw))
-        throw new Error('不是 LazyNote 归档')
-      /** Both archive metadata and the nested author's metadata can veto publication.
-       * @type {ReturnType<typeof publicSource>} */
-      const archive = publicSource(raw)
-      if (!archive) {
-        warnings.push(`${path} 私有或文件头无效，未公开。`)
-        continue
-      }
-      /** The archive itself is never used as a bookmark projection.
-       * @type {Record<string,unknown>} */
-      const meta = archive.meta
-      if (meta?.lazynote_generated !== true || typeof meta.lazynote_id !== 'string' || !uuid.test(meta.lazynote_id) || ids.has(meta.lazynote_id))
-        throw new Error('归档缺少有效而唯一的 LazyNote 标识')
-      /** Archived Markdown after private metadata.
-       * @type {string}
-       */
-      const content = archive.body
-      /** A single owned block may be surrounded by private authored notes.
-       * @type {RegExpMatchArray|null}
-       */
-      const body = /^<!-- lazynote:body -->\r?\n([\s\S]*?)\r?\n<!-- lazynote:end -->(?:\r?\n|$)/m.exec(content)
-      if (!body || [...content.matchAll(/^<!-- lazynote:(?:body|end) -->\r?$/gm)].length !== 2)
-        throw new Error('归档正文边界无效或已编辑，请先整理归档')
-      if (typeof meta.title !== 'string' || !meta.title.trim() || !Array.isArray(meta.tags) || meta.tags.some(/** Reject non-text tags rather than emitting metadata objects.
-       * @param {unknown} tag Metadata field.
-       * @returns {boolean} Whether invalid.
-       */ tag => typeof tag !== 'string'))
-        throw new Error('归档标题或标签无效')
-      ids.add(meta.lazynote_id)
-      if (path.startsWith('links/')) {
-        if (typeof meta.url !== 'string' || typeof meta.resource_type !== 'string')
-          throw new Error('不是带原文网址的收藏归档')
-        bookmarks.push({ title: meta.title, tags: meta.tags, url: publicResourceLink(meta.url) })
-      }
-      else {
-        if (typeof meta.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(meta.date) || (meta.metadata_status !== undefined && meta.resource_type !== undefined))
-          throw new Error('不是博客归档或归档日期无效')
-        /** A nested privacy veto cannot be overridden by archive metadata.
-         * @type {ReturnType<typeof publicSource>} */
-        const authored = publicSource(body[1])
-        if (!authored) {
-          warnings.push(`${path} 博客原稿私有或文件头无效，未公开。`)
-          continue
-        }
-        articles.push({
-          id: meta.lazynote_id,
-          title: meta.title,
-          date: meta.date,
-          tags: meta.tags,
-          path,
-          original,
-          body: authored.body,
-          ...publicMetadata(meta),
-        })
-      }
-    }
-    catch (error) {
-      throw new Error(`${path} ${error?.code === 'ENOENT' ? '选中的归档文件不存在' : error.message}`)
-    }
-  }
-  articles.sort(/** Newest archived articles first; retain list order for ties.
-   * @param {Article} a First article.
-   * @param {Article} b Second article.
-   * @returns {number} Date order.
-   */ (a, b) => b.date.localeCompare(a.date))
-  /** Local names are used only for permission checks, not passed to downstream generators.
-   * @type {import('./shared.js').WorkspaceSnapshot} */
-  const { records } = await workspace.snapshot()
   /** Apply the same rules before deriving references or search data.
-   * @type {Article[]} */
+   * @type {PublicNote[]} */
   const notes = await selectNotes(workspace, records, ids, warnings, excluded)
+  /** Only the public summary can leave the workspace, not the link file itself.
+   * @type {Bookmark[]} */
+  const bookmarks = []
+  if (!excluded('links')) {
+    /** Walk unindexed files too, including newly saved bookmarks not yet moved into year/month folders.
+     * @type {import('./shared.js').OperationReport} */
+    const report = workspace.report()
+    for await (/** Only the two supported bookmark layouts are eligible.
+     * @type {string} */ const path of documentPaths(workspace, 'links', report)) {
+      if (!isBookmarkPath(path) || excluded(path))
+        continue
+      try {
+        /** No cached permissions, title, tags or URL can override the file being published.
+         * @type {Bookmark|null} */
+        const item = publicBookmark(utf8.decode(await readFile(await checkedFile(workspace, path))), ids, taxonomy)
+        if (item)
+          bookmarks.push(item)
+        else
+          warnings.push(`${path} 私有或文件头无效，未公开。`)
+      }
+      catch (error) {
+        throw new Error(`${path} ${error?.code === 'ENOENT' ? '选中的收藏文件不存在' : error.message}`)
+      }
+    }
+    if (report.failed)
+      throw new Error('无法安全读取收藏目录，请检查访问权限和符号链接。')
+  }
   /** Unique dependencies from visible sources, not comments or bookmark captures.
    * @type {Map<string,string>} */
-  const required = checkPublicReferences([...articles, ...notes], bookmarks, records, seo)
+  const required = checkPublicReferences(notes, bookmarks, records, seo)
   /** Store the validated bytes so a replacement between preview and staging is not read through.
    * @type {Map<string,Asset>} */
   const assets = new Map()
@@ -332,7 +289,7 @@ export async function selectPublication(workspace, seo, warnings = []) {
       throw new Error(`${owner} 引用的图片不是受支持的栅格格式`)
     assets.set(source, { path: `assets/${createHash('sha256').update(bytes).digest('hex')}.${ext}`, bytes })
   }
-  return { articles, notes, bookmarks, assets }
+  return { notes, bookmarks, assets }
 }
 
 /** Accept browser-rendered raster formats only; extensions do not establish file type.
@@ -580,15 +537,18 @@ export async function publishSite(workspace, checkout) {
     /** Hold the verified metadata through staging, without rereading a changed file.
      * @type {import('./seo.js').Seo} */
     const seo = parseSeo(await workspace.read('config/seo.yml'))
+    /** Resolve tags and their stable public addresses against one immutable view.
+     * @type {import('./taxonomy.js').Taxonomy} */
+    const taxonomy = await readTaxonomy(workspace)
     /** Content safe for the renderer.
      * @type {Awaited<ReturnType<typeof selectPublication>>} */
-    const selection = await selectPublication(workspace, seo, warnings)
+    const selection = await selectPublication(workspace, seo, warnings, taxonomy)
     /** Match the review against the exact bytes going into staging.
      * @type {ReturnType<typeof publicationDiff>} */
     const { report, entries } = publicationDiff(selection, previous.entries, warnings)
     /** Selected records by permission type.
      * @type {typeof selection} */
-    const { articles, notes, bookmarks } = selection
+    const { notes, bookmarks } = selection
     /** No output is published in place; validation and rendering happen off to the side.
      * @type {string}
      */
@@ -612,12 +572,12 @@ export async function publishSite(workspace, checkout) {
         await writeFile(join(next, 'links/index.json'), `${JSON.stringify(bookmarks)}\n`)
       }
       for (/** Complete review originals stay outside the deployable directory.
-       * @type {Article}
-       */ const { path, original } of [...articles, ...notes]) {
+       * @type {PublicNote}
+       */ const { path, original } of notes) {
         await mkdir(join(next, posix.dirname(path)), { recursive: true })
         await writeFile(join(next, path), original, { flag: 'wx' })
       }
-      await buildSite(join(next, 'site'), selection, await readTaxonomy(workspace), seo)
+      await buildSite(join(next, 'site'), selection, taxonomy, seo)
       await sealPublication(next, entries)
       await ensurePagesWorkflow(destination)
       await mkdir(backup)
