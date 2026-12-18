@@ -6,7 +6,6 @@
  * @property {string} title Display title recorded at the last archive.
  * @property {string} date Calendar date recorded in archive metadata.
  * @property {string} body Exact marker-free source body retained by the last archive.
- * @property {string|null} category Primary domain selected for the archived copy.
  * @property {string[]} tags Topic tags written by the last archive.
  * @property {string | null} url Public URL written by the last archive.
  * @property {string|null} [collectedTitle] Actual public or explicitly supplied bookmark title; null when only the URL is known.
@@ -26,7 +25,7 @@
 
 /**
  * Internal index record with independent classification freshness and a frozen archive projection.
- * @typedef {NoteRecord & {hash: string; taggedHash: string | null; generatedTags?: string[]; archived: ArchivedProjection | null; resourceTypeOverride?: ResourceType; pendingArchiveRevision?: string|null}} StoredRecord
+ * @typedef {NoteRecord & {hash: string; taggedHash: string | null; generatedTags?: string[]; archived: ArchivedProjection | null}} StoredRecord
  */
 
 /**
@@ -35,7 +34,7 @@
  * @property {2} version Supported on-disk index version.
  * @property {string} timeZone IANA time zone captured when the workspace index is first created.
  * @property {Record<string, StoredRecord>} records Records keyed by stable UUID, including marker-free local documents.
- * @property {string} [documentTaxonomyRevision] Dictionary revision used when indexing notes and drafts.
+ * @property {string} [documentTaxonomyRevision] Dictionary revision used when indexing notes.
  * @property {Record<string,true>} [retiredDocumentIds] Deleted route identities unavailable for path-based assignment.
  */
 
@@ -64,7 +63,7 @@
  */
 
 /** Explicit workflow categories.
- * @typedef {'article' | 'link' | 'note'} RecordKind
+ * @typedef {'link' | 'note'} RecordKind
  */
 
 /** Classification lifecycle for the current source and collected-body revision.
@@ -87,19 +86,16 @@
  * Public readonly record combining current source content with independent stage results.
  * @typedef {object} NoteRecord
  * @property {string} id Stable UUID from the index or source marker; reading never adds a marker.
- * @property {RecordKind} kind A note is independent; an article without an archivePath is a draft.
+ * @property {RecordKind} kind Authored note or saved bookmark.
  * @property {string} title Authored title, Markdown filename stem or collected bookmark title.
  * @property {string} content Exact source Markdown with identity markers removed and other whitespace preserved.
- * @property {string} source Slash-separated path relative to the workspace root, including notes/ or drafts/ for local documents.
+ * @property {string} source Slash-separated path relative to the workspace root, including notes/ for local documents.
  * @property {string} revision SHA-256 digest of the complete current source file, including its persisted markers.
  * @property {boolean} sourceAvailable Whether this record was found during the latest source synchronization.
  * @property {string} createdAt ISO timestamp of first indexing, retained across edits and renames.
  * @property {string} updatedAt ISO timestamp of the latest content or source-path change.
- * @property {string} date First-seen draft date or first successful bookmark/blog archival date.
- * @property {string|null} category Canonical primary category, or null for an uncategorized record.
- * @property {boolean} categoryLocked Effective protection of the primary category.
+ * @property {string} date First-seen note or bookmark date.
  * @property {boolean} tagsLocked Effective protection of all topic tags.
- * @property {boolean} taxonomyLocked Explicit joint protection of category and tags.
  * @property {string[]} tags Current topics; authored documents take them directly from their file header.
  * @property {TagStatus} tagStatus Topic-classification outcome, independent of metadata and article-body collection.
  * @property {string | null} tagError Latest classification failure; never a metadata or article-body error.
@@ -161,8 +157,8 @@
  */
 
 /**
- * @typedef {{category:string|null,tags:string[]}} Classification
- * @typedef {{taxonomy?:import('./taxonomy.js').Taxonomy,prompt?:string,categoryLocked?:boolean,tagsLocked?:boolean}} ClassificationOptions
+ * @typedef {{tags:string[]}} Classification
+ * @typedef {{taxonomy?:import('./taxonomy.js').Taxonomy,prompt?:string,tagsLocked?:boolean}} ClassificationOptions
  */
 
 /**

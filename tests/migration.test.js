@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from 'vitest'
 import { parse } from 'yaml'
-import { Workspace } from '../src/workspace.js'
+import { articleMetadata, Workspace } from '../src/workspace.js'
 
 /** Exercise the installed command contract in a separate process.
  * @type {typeof execFile.__promisify__} */
@@ -46,12 +46,12 @@ test('迁移预览区分原稿、未知文件和旧标签问题，不写入工�
     /** Changes and non-actionable diagnostics must be distinguishable.
      * @type {string} */
     const report = await migrate(root)
-    expect(report).toContain('原稿.md → drafts/原稿.md')
+    expect(report).toContain('原稿.md → notes/原稿.md')
     expect(report).toContain('config/models.yml')
     expect(report).toMatch(/未知.*另存.bak/)
     expect(report).toMatch(/历史标签.*Vue.*vue/)
     expect(report).toMatch(/历史标签.*笔记/)
-    expect(report).not.toMatch(/not-for-report|drafts\/(?:AGENTS|links|todos)\.md/)
+    expect(report).not.toMatch(/not-for-report|notes\/(?:AGENTS|links|todos)\.md/)
     expect(report).toContain('--apply')
     await expect(migrate(root, '--apply', '--force')).rejects.toMatchObject({ code: 1 })
     expect(await readdir(root)).toEqual(before)
@@ -102,6 +102,9 @@ test('应用迁移保留首次日期、身份、历史和可恢复副本，重�
     await mkdir(join(root, `.lazynote/history/${id}`), { recursive: true })
     await mkdir(join(root, 'assets'))
     await mkdir(join(root, 'config'))
+    await mkdir(join(root, 'drafts'))
+    await writeFile(join(root, 'drafts/草稿.md'), '不属于迁移范围')
+    await writeFile(join(root, 'config/settings.yml'), 'home: blogs\ntimeZone: Asia/Shanghai\nai: {exclude: [notes/private/]}\n')
     await writeFile(join(root, `.lazynote/history/${id}/old.md`), '旧版本')
     await writeFile(join(root, '.lazynote/state.json'), index)
     await writeFile(join(root, archivePath), archive)
@@ -112,12 +115,12 @@ test('应用迁移保留首次日期、身份、历史和可恢复副本，重�
     await writeFile(join(root, '.env'), env)
     /** Existing aliases and disabled words must be reported, never applied to source.
      * @type {string} */
-    const taxonomy = 'tags: [{name: Vue.js, slug: vue-js, aliases: [Vue]}]\ndisabled: [教程] # 保留\n'
+    const taxonomy = 'categories: []\ntags: [{name: Vue.js, slug: vue-js, aliases: [Vue]}]\ndisabled: [教程] # 保留\n'
     await writeFile(join(root, 'config/taxonomy.yml'), taxonomy)
     /** The recovery directory must be discoverable without reading a private log.
      * @type {string} */
     const report = await migrate(root, '--apply')
-    expect(report).toMatch(/历史标签.*旧文.md.*禁用.*教程/)
+    expect(report).not.toMatch(/旧文\.md|drafts\//)
     expect(report).toMatch(/历史标签.*草稿.md.*别名.*Vue.*Vue\.js/)
     expect(report).not.toContain('private-key')
     /** Backup path is printed relative to the workspace.
@@ -127,21 +130,33 @@ test('应用迁移保留首次日期、身份、历史和可恢复副本，重�
     expect(await readFile(join(root, backup, '草稿.md'), 'utf8')).toBe(draft)
     expect(await readFile(join(root, backup, '.lazynote/state.json'), 'utf8')).toBe(index)
     expect(await readFile(join(root, `.lazynote/history/${id}/old.md`), 'utf8')).toBe('旧版本')
-    expect(await readFile(join(root, 'drafts/草稿.md'), 'utf8')).toBe(draft.replace('](assets/', '](../assets/'))
-    expect(await readFile(join(root, 'drafts/../assets/x.png'), 'utf8')).toBe('图片')
-    expect(await readFile(join(root, 'drafts/未打标签.md'), 'utf8')).toBe('# 继续写')
+    expect(await readFile(join(root, 'drafts/草稿.md'), 'utf8')).toBe('不属于迁移范围')
+    /** Check actual policy and content separately from YAML formatting.
+     * @type {string} */
+    const note = await readFile(join(root, 'notes/草稿.md'), 'utf8')
+    expect(articleMetadata(note)).toMatchObject({ private: true, ai: false, title: '草稿', custom: 42, tags: ['Vue', 'vue'] })
+    expect(note).toContain('# 保留')
+    expect(note).toContain(draft.slice(draft.indexOf('![图]')).replace('](assets/', '](../assets/'))
+    expect(await readFile(join(root, 'assets/x.png'), 'utf8')).toBe('图片')
+    expect(await readFile(join(root, 'notes/未打标签.md'), 'utf8')).toBe('---\nprivate: true\nai: false\n---\n# 继续写')
     await expect(readFile(join(root, '草稿.md'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(root, archivePath), 'utf8')).toBe(archive)
     expect(await readFile(join(root, '.env'), 'utf8')).toBe(env)
-    expect(await readFile(join(root, 'config/taxonomy.yml'), 'utf8')).toBe(taxonomy)
-    expect(parse(await readFile(join(root, 'config/settings.yml'), 'utf8')).timeZone).toBe('Asia/Shanghai')
+    expect(await readFile(join(root, backup, 'config/taxonomy.yml'), 'utf8')).toBe(taxonomy)
+    expect(await readFile(join(root, backup, 'config/settings.yml'), 'utf8')).toContain('home: blogs')
+    expect(parse(await readFile(join(root, 'config/taxonomy.yml'), 'utf8'))).toEqual({
+      tags: [{ name: 'Vue.js', slug: 'vue-js', aliases: ['Vue'] }], disabled: ['教程'],
+    })
+    expect(parse(await readFile(join(root, 'config/settings.yml'), 'utf8'))).toMatchObject({
+      timeZone: 'Asia/Shanghai', home: 'notes', ai: { exclude: ['notes/private/'] },
+    })
     expect(parse(await readFile(join(root, 'config/models.yml'), 'utf8'))).toEqual({
       default: 'openai', models: [{ id: 'openai', name: 'OpenAI', apiKeyEnv: 'OPENAI_API_KEY', model: 'sample', baseURL: 'https://example.org/v1' }],
     })
     expect(await readFile(join(root, 'links.md'), 'utf8')).toBe('https://example.org/pending\n')
     expect((await new Workspace(root).snapshot()).records).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id, source: 'drafts/草稿.md', createdAt: '2019-09-01T00:00:00Z', tags: ['Vue.js'] }),
-      expect.objectContaining({ id: blog, archivePath, date: '2020-02-29', archivedAt: '2020-02-29T12:00:00Z' }),
+      expect.objectContaining({ id, kind: 'note', source: 'notes/草稿.md', createdAt: '2019-09-01T00:00:00Z', tags: ['Vue.js'] }),
+      expect.objectContaining({ kind: 'note', source: 'notes/未打标签.md' }),
     ]))
     expect(await migrate(root, '--apply')).toContain('无需迁移')
     expect(await readdir(join(root, '.lazynote/backups'))).toHaveLength(1)
@@ -158,22 +173,22 @@ test('同名目标先报告冲突，保留双方与其余原稿，人工移开�
    * @type {string} */
   const root = await mkdtemp(join(tmpdir(), 'lazynote-conflict-'))
   try {
-    await mkdir(join(root, 'drafts'))
+    await mkdir(join(root, 'notes'))
     await writeFile(join(root, 'links.md'), '')
     await writeFile(join(root, 'a.md'), '无冲突')
     await writeFile(join(root, 'b.md'), '旧草稿')
-    await writeFile(join(root, 'drafts/b.md'), '编辑器的新版本')
-    expect(await migrate(root)).toMatch(/冲突.*drafts\/b\.md/)
-    await expect(migrate(root, '--apply')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('drafts/b.md') })
-    expect(await readdir(join(root, 'drafts'))).toEqual(['b.md'])
-    expect(await readFile(join(root, 'drafts/b.md'), 'utf8')).toBe('编辑器的新版本')
+    await writeFile(join(root, 'notes/b.md'), '编辑器的新版本')
+    expect(await migrate(root)).toMatch(/冲突.*notes\/b\.md/)
+    await expect(migrate(root, '--apply')).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('notes/b.md') })
+    expect(await readdir(join(root, 'notes'))).toEqual(['b.md'])
+    expect(await readFile(join(root, 'notes/b.md'), 'utf8')).toBe('编辑器的新版本')
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('无冲突')
     expect(await readFile(join(root, 'b.md'), 'utf8')).toBe('旧草稿')
     expect(await readdir(root)).not.toContain('config')
-    await rm(join(root, 'drafts/b.md'))
+    await rm(join(root, 'notes/b.md'))
     await migrate(root, '--apply')
-    expect(await readFile(join(root, 'drafts/b.md'), 'utf8')).toBe('旧草稿')
-    expect(await readFile(join(root, 'drafts/a.md'), 'utf8')).toBe('无冲突')
+    expect(await readFile(join(root, 'notes/b.md'), 'utf8')).toMatch(/\n旧草稿$/)
+    expect(await readFile(join(root, 'notes/a.md'), 'utf8')).toMatch(/\n无冲突$/)
   }
   finally {
     await rm(root, { recursive: true, force: true })
@@ -200,7 +215,8 @@ test('陌生目录不推断为旧工作区，已有工作区也不移动二进�
     expect(report).not.toContain('private-token')
     expect(parse(await readFile(join(root, 'config/models.yml'), 'utf8'))).toEqual({ models: [] })
     expect(await readFile(join(root, '不识别.md'))).toEqual(Buffer.from([0xff, 0, 0x80]))
-    expect(await readdir(root)).toEqual(expect.arrayContaining(['notes', 'drafts', 'assets']))
+    expect(await readdir(root)).toEqual(expect.arrayContaining(['notes', 'links', 'assets']))
+    expect(await readdir(root)).not.toContain('drafts')
   }
   finally {
     await rm(root, { recursive: true, force: true })
@@ -231,7 +247,7 @@ test('历史无法落盘时提示备份位置，保留原稿，修复后能安�
      * @type {string} */
     const history = join(root, '.lazynote/history', draft.id)
     expect(await readFile(join(history, (await readdir(history))[0]), 'utf8')).toBe('# 保留')
-    expect(await readFile(join(root, 'drafts/draft.md'), 'utf8')).toBe('# 保留')
+    expect(await readFile(join(root, 'notes/draft.md'), 'utf8')).toMatch(/\n# 保留$/)
   }
   finally {
     await rm(root, { recursive: true, force: true })

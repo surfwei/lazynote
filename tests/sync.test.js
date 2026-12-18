@@ -74,47 +74,42 @@ test('nested sync refreshes only the selected workspace, promotes live topics an
       await workspace.initialize()
       await mkdir(join(cwd, '.lazynote/write.lock'), { recursive: true })
       await writeFile(join(root, 'config/models.yml'), 'invalid: [\n')
-      await writeFile(join(root, 'drafts/blog.md'), '---\ntags: [数据库]\n---\n# Blog\n')
-      await run(root, ['blog', 'blog'])
-      /** Preserve the destination while editing its original body.
-       * @type {import('../src/shared.js').NoteRecord} */
-      const [blog] = (await workspace.snapshot()).records
-      /** One independently editable monthly archive.
+      await mkdir(join(root, 'drafts'))
+      /** All references come from live notes. A fourth identical tag on a draft is ignored.
        * @type {string} */
-      const path = join(root, blog.archivePath)
-      await writeFile(path, (await readFile(path, 'utf8')).replace('# Blog', '# Edited'))
-      await writeFile(join(cwd, 'note.md'), '---\ntags: [数据库]\n---\n# Note\n')
-      /** Draft remains byte-identical even when it supplies the third reference.
-       * @type {string} */
-      const draft = '---\ntags: [数据库]\nprivate: true\n---\n# Not for publication\n'
-      await writeFile(join(root, 'drafts/draft.md'), draft)
-      /** An invalid line cannot block archive refresh or local indexing.
+      const header = '---\ncreated: 2020-07-03\nai: false\ntags: [数据库]\n---\n'
+      await writeFile(join(cwd, 'one.md'), `${header}第一篇`)
+      await writeFile(join(root, 'notes/two.md'), `${header}第二篇`)
+      await writeFile(join(root, 'notes/three.md'), `${header}第三篇`)
+      await writeFile(join(root, 'drafts/draft.md'), `${header}未完成`)
+      /** An invalid line cannot block archive moves or local indexing.
        * @type {string} */
       const inbox = join(root, 'links.md')
       await writeFile(inbox, 'bad inbox line\n')
-      await run(root, ['archive'])
-      expect(await readFile(inbox, 'utf8')).toBe('bad inbox line\n')
-      expect(Object.values((await workspace.state()).records)).toEqual([expect.objectContaining({ content: expect.stringContaining('# Edited') })])
-      await writeFile(path, (await readFile(path, 'utf8')).replace('# Edited', '# Synced'))
       await expect(run(cwd, ['sync'])).rejects.toMatchObject({
         code: 1,
-        stdout: expect.stringMatching(/(?=[\s\S]*归档刷新.*更新 1 )(?=[\s\S]*笔记与草稿.*新增 2 )[\s\S]*标签引用.*转正 1 .*数据库/),
+        stdout: expect.stringMatching(/年月归档[\s\S]*标签引用：3 次，转正 1 .*数据库[\s\S]*索引更新/),
         stderr: expect.stringMatching(/links\.md:1.*HTTP[\s\S]*lazynote sync/),
       })
-      expect((await workspace.state()).records[blog.id].content).toContain('# Synced')
-      expect(await readFile(join(root, 'drafts/draft.md'), 'utf8')).toBe(draft)
+      expect(await workspace.read('notes/deep/one.md')).toContain('第一篇')
+      expect(await workspace.read('notes/2020/07/two.md')).toContain('第二篇')
+      expect(await workspace.read('drafts/draft.md')).toBe(`${header}未完成`)
       expect(await readFile(inbox, 'utf8')).toBe('bad inbox line\n')
       expect((await run(root, ['tags'])).stdout).toContain('正式 · 数据库：3 条')
       await writeFile(inbox, '')
       /** The promoted term must not cause an unchanged file to be reported as a fresh update.
        * @type {string} */
       const repeated = (await run(cwd, ['sync'])).stdout
-      expect(repeated).toMatch(/笔记与草稿.*新增 0 .*更新 0 .*跳过 2 /)
+      expect(repeated).toMatch(/索引更新.*新增 0 .*更新 0 .*移除 0 /)
       expect(repeated).toContain('转正 0 ')
-      await writeFile(join(cwd, 'note.md'), '# Note\n')
-      await rm(join(root, 'drafts/draft.md'))
-      expect((await run(outer, ['sync'], root)).stdout).toMatch(/笔记与草稿.*更新 1 .*移除 1 /)
+      /** Modify only the user-owned field, preserving date and durable identity.
+       * @type {string} */
+      const note = join(root, 'notes/2020/07/two.md')
+      await writeFile(note, (await readFile(note, 'utf8')).replace('数据库', '网络协议'))
+      await rm(join(root, 'notes/2020/07/three.md'))
+      await run(outer, ['sync'], root)
       expect((await run(root, ['tags'])).stdout).toContain('正式 · 数据库：1 条')
+      expect((await workspace.snapshot()).records).toHaveLength(2)
       expect(await readFile(join(outer, 'links.md'), 'utf8')).toBe('invalid outer URL\n')
     }
     finally {
@@ -130,8 +125,8 @@ test('a blocked intake stage cannot hide successful document changes or distinct
     const root = await mkdtemp(join(tmpdir(), 'lazynote-sync-blocked-'))
     try {
       await new Workspace(root).initialize()
-      await writeFile(join(root, 'notes/one.md'), '---\ntags: [缓存, 缓存, 数据库]\n---\n内容')
-      await writeFile(join(root, 'notes/two.md'), '---\ntags: [缓存]\n---\n内容')
+      await writeFile(join(root, 'notes/one.md'), '---\ncreated: 2024-01-20\nai: false\ntags: [缓存, 缓存, 数据库]\n---\n内容')
+      await writeFile(join(root, 'notes/two.md'), '---\ncreated: 2024-01-20\nai: false\ntags: [缓存]\n---\n内容')
       await rm(join(root, 'links.md'))
       await symlink('notes/one.md', join(root, 'links.md'))
       await expect(run(root, ['sync'])).rejects.toMatchObject({
@@ -141,12 +136,15 @@ test('a blocked intake stage cannot hide successful document changes or distinct
       })
       await rm(join(root, 'links.md'))
       await writeFile(join(root, 'links.md'), '')
-      await writeFile(join(root, 'notes/one.md'), '内容')
+      /** Preserve the note identity while removing both of its distinct tags.
+       * @type {string} */
+      const note = join(root, 'notes/2024/01/one.md')
+      await writeFile(note, (await readFile(note, 'utf8')).replace(/tags: .*/, 'tags: []'))
       /** The earlier successful indexing must not be repeated as two additions.
        * @type {string} */
       const { stdout } = await run(root, ['sync'])
       expect(stdout).toContain('标签引用：1 次')
-      expect(stdout).toMatch(/笔记与草稿.*新增 0 .*更新 1 .*跳过 1 /)
+      expect(stdout).toMatch(/索引更新.*新增 0 /)
     }
     finally {
       await rm(root, { recursive: true, force: true })
@@ -154,7 +152,7 @@ test('a blocked intake stage cannot hide successful document changes or distinct
   })
 
 test('bare CLI shows a read-only live overview, distinguishing incomplete bookmarks and stale topics', /** Zero writes, no implicit parent discovery, no model configuration required.
- * @returns {Promise<void>} All seven counters refer to the selected root and the right recovery commands.
+ * @returns {Promise<void>} Counts refer to the selected root without suggesting retired commands.
  */ async () => {
     /** Initialize a private workspace with two bookmarks at different recovery stages.
      * @type {string} */
@@ -171,9 +169,6 @@ test('bare CLI shows a read-only live overview, distinguishing incomplete bookma
             resourceType: url.endsWith('/tool') ? 'tool' : 'article',
             content: url.endsWith('/tool') ? null : '公开正文', collectionError: null, metadataError: null,
           }),
-        tagger: /** Start with current tags on both bookmarks.
-         * @returns {Promise<string[]>} Known topics.
-         */ async () => ['数据库'],
       })
       await workspace.initialize()
       await writeFile(join(root, 'links.md'), 'https://example.org/tool\nhttps://example.org/article\n')
@@ -185,8 +180,7 @@ test('bare CLI shows a read-only live overview, distinguishing incomplete bookma
         const path = join(root, record.archivePath)
         await writeFile(path, (await readFile(path, 'utf8')).replace('resource_type: tool', 'resource_type: article').replace('公开正文', '新正文'))
       }
-      await writeFile(join(root, 'drafts/blog.md'), '待归档')
-      await workspace.blog('blog')
+      await mkdir(join(root, 'drafts'))
       await writeFile(join(root, 'notes/note.md'), '正文')
       await writeFile(join(root, 'drafts/new.md'), '新稿')
       await writeFile(join(root, 'config/models.yml'), 'invalid: [')
@@ -202,9 +196,8 @@ test('bare CLI shows a read-only live overview, distinguishing incomplete bookma
        * @type {string} */
       const { stdout } = await run(cwd, [], root)
       expect(stdout).toMatch(/待收藏 1 条.*已收藏 2 条/)
-      expect(stdout).toMatch(/笔记 1 篇.*草稿 1 篇.*博客归档 1 篇/)
-      expect(stdout).toMatch(/需补全 1 条.*标签待更新 1 条/)
-      expect(stdout).toContain('lazynote link --retry')
+      expect(stdout).toMatch(/笔记 1 篇.*抓取不完整 1 条.*标签待更新 3 条/)
+      expect(stdout).not.toMatch(/草稿|博客|lazynote add|--retry|--refresh/)
       expect(stdout).toContain('lazynote tag')
       expect(stdout).toContain('sync')
       expect(await readFile(join(root, '.lazynote/state.json'), 'utf8')).toBe(state)
@@ -215,10 +208,10 @@ test('bare CLI shows a read-only live overview, distinguishing incomplete bookma
     }
   })
 
-test('standalone recovery distinguishes new intake, existing retry, targeted refetch and offline refresh', /** A missing archive or rejected inbox must not lead the user to run the wrong operation.
+test('standalone recovery distinguishes rejected intake from a missing local archive', /** A missing archive or rejected inbox must not lead the user to run the wrong operation.
  * @returns {Promise<void>} Retained inputs, safe diagnostics and the appropriate command for each failure.
  */ async () => {
-    /** Private fixture for four distinct failure modes.
+    /** Private fixture for two distinct failure modes.
      * @type {string} */
     const root = await mkdtemp(join(tmpdir(), 'lazynote-recovery-'))
     try {
@@ -232,14 +225,11 @@ test('standalone recovery distinguishes new intake, existing retry, targeted ref
             url, title: '旧文章', resourceType: 'article', content: '原文', description: null,
             siteName: null, author: null, collectionError: null, metadataError: null,
           }),
-        tagger: /** Seed a successful bookmark.
-         * @returns {Promise<string[]>} Valid topics.
-         */ async () => ['数据库'],
       })
       await workspace.initialize()
       await writeFile(join(root, 'links.md'), 'https://example.org/saved\n')
       await workspace.link()
-      /** A missing durable file cannot be silently recreated by retry or refresh.
+      /** A missing durable file cannot be silently recreated during local archival.
        * @type {import('../src/shared.js').NoteRecord} */
       const [record] = (await workspace.snapshot()).records
       await rm(join(root, record.archivePath))
@@ -251,8 +241,6 @@ test('standalone recovery distinguishes new intake, existing retry, targeted ref
         code: 1,
         stderr: expect.stringMatching(/^(?![\s\S]*fixture-password)[\s\S]*links\.md:1[\s\S]*lazynote link 重试/),
       })
-      await expect(run(root, ['link', '--retry'])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('lazynote link --retry') })
-      await expect(run(root, ['link', '--refresh', record.archivePath])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('lazynote link --refresh') })
       await expect(run(root, ['archive'])).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('lazynote archive') })
       expect(await readFile(join(root, 'links.md'), 'utf8')).toBe(rejected)
     }
@@ -261,8 +249,8 @@ test('standalone recovery distinguishes new intake, existing retry, targeted ref
     }
   })
 
-test('sync sends only new public material to the selected model, never local edits or duplicate redirect targets', /** Real subprocess, isolated public fetch and a local OpenAI-compatible endpoint.
- * @returns {Promise<void>} Mixed success commits only complete resources and leaves private sources out of requests.
+test('sync retains the bookmark on model failure, then tags changed text without fetching saved URLs again', /** Real subprocess, isolated public fetch and a local OpenAI-compatible endpoint.
+ * @returns {Promise<void>} Redirect aliases, drafts, AI denials and unchanged successful content do not cause extra model calls.
  */ async () => {
     /** Discard the entire fixture, including the provider environment and collector preload.
      * @type {string} */
@@ -270,6 +258,9 @@ test('sync sends only new public material to the selected model, never local edi
     /** Observe bytes that actually leave the command, not classifier internals.
      * @type {string[]} */
     const requests = []
+    /** A transient failure can be recovered by a later sync.
+     * @type {boolean} */
+    let rejected = false
     /** One response fails so a sibling can still succeed.
      * @type {import('node:http').Server} */
     const model = createServer(/** Capture the complete request.
@@ -284,10 +275,13 @@ test('sync sends only new public material to the selected model, never local edi
          * @type {string} */ const chunk of req.setEncoding('utf8'))
           body += chunk
         requests.push(body)
-        if (body.includes('reject-this'))
+        if (body.includes('reject-this') && !rejected) {
+          rejected = true
           res.writeHead(503).end('provider secret')
-        else
+        }
+        else {
           res.end(JSON.stringify({ choices: [{ message: { content: '{"tags":["数据库"]}' } }] }))
+        }
       })
     try {
       model.listen(0, '127.0.0.1')
@@ -296,19 +290,24 @@ test('sync sends only new public material to the selected model, never local edi
        * @type {Workspace} */
       const workspace = new Workspace(root)
       await workspace.initialize()
-      await writeFile(join(root, '.env'), `OPENAI_API_KEY=fixture-key\nOPENAI_MODEL=selected\nOPENAI_BASE_URL=http://127.0.0.1:${(/** @type {import('node:net').AddressInfo} */ (model.address())).port}/v1\n`)
+      await writeFile(join(root, 'config/models.yml'), 'invalid: [\n')
+      await mkdir(join(root, 'drafts'))
       await writeFile(join(root, 'drafts/draft.md'), '---\nprivate: true\n---\nprivate-draft')
-      await writeFile(join(root, 'notes/note.md'), 'private-note')
+      await writeFile(join(root, 'notes/note.md'), '---\nai: false\n---\nprivate-note')
       /** Only public page transport is substituted; both alias paths redirect to one article.
        * @type {string} */
       const preload = join(root, 'collector.js')
       await writeFile(preload, `import { mock } from 'bun:test'
+import { appendFile } from 'node:fs/promises'
 mock.module(${JSON.stringify(fileURLToPath(new URL('../src/collector.js', import.meta.url)))}, () => ({
-  collectPublicResource: async url => ({
-    url: url.endsWith('/alias') ? 'https://example.org/saved' : url,
-    title: '公开文章', content: 'Public article ' + new URL(url).pathname, resourceType: 'article',
-    metadataError: null, collectionError: null, siteName: null, description: null, author: null,
-  }),
+  collectPublicResource: async url => {
+    await appendFile(${JSON.stringify(join(root, 'fetch.log'))}, url + '\\n')
+    return {
+      url: url.endsWith('/alias') ? 'https://example.org/saved' : url,
+      title: '公开文章', content: 'Public article ' + new URL(url).pathname, resourceType: 'article',
+      metadataError: null, collectionError: null, siteName: null, description: null, author: null,
+    }
+  },
 }))
 `)
       /** Launch from the drafts directory with no credentials of its own.
@@ -319,39 +318,62 @@ mock.module(${JSON.stringify(fileURLToPath(new URL('../src/collector.js', import
           cwd: join(root, 'drafts'), encoding: 'utf8', env: { PATH: process.env.PATH, LAZYNOTE_ROOT: '' },
         })
       }
-      /** A rejected new item is retried with ordinary sync, not stored-only retry.
+      /** A rejected tag operation must not put a saved URL back in the inbox.
        * @type {string} */
       const inbox = join(root, 'links.md')
       await writeFile(inbox, 'https://example.org/reject-this\nhttps://example.org/saved\n')
       await expect(organize()).rejects.toMatchObject({
         code: 1,
-        stdout: expect.stringMatching(/待收藏.*新增 1 .*失败 1 /),
+        stdout: expect.stringMatching(/待收藏.*新增 2 .*失败 0 [\s\S]*增量打标签[\s\S]*年月归档[\s\S]*索引更新/),
+        stderr: expect.stringContaining('config/models.yml'),
+      })
+      expect(await readFile(inbox, 'utf8')).toBe('')
+      expect((await workspace.snapshot()).records).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'link', url: 'https://example.org/saved', archivePath: expect.stringMatching(/^links\/\d{4}\/\d{2}\//) }),
+        expect.objectContaining({ kind: 'link', url: 'https://example.org/reject-this', archivePath: expect.stringMatching(/^links\/\d{4}\/\d{2}\//) }),
+        expect.objectContaining({ kind: 'note', source: expect.stringMatching(/^notes\/\d{4}\/\d{2}\/note\.md$/) }),
+      ]))
+      await writeFile(join(root, 'config/models.yml'), 'models: []\n')
+      await expect(organize()).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('模型 API 未配置') })
+      expect(requests).toEqual([])
+      await writeFile(join(root, '.env'), `OPENAI_API_KEY=fixture-key\nOPENAI_MODEL=selected\nOPENAI_BASE_URL=http://127.0.0.1:${(/** @type {import('node:net').AddressInfo} */ (model.address())).port}/v1\n`)
+      await expect(organize()).rejects.toMatchObject({
+        code: 1,
+        stdout: expect.stringMatching(/增量打标签.*更新 1 .*失败 1 [\s\S]*年月归档/),
         stderr: expect.not.stringMatching(/fixture-key|provider secret/),
       })
-      expect(await readFile(inbox, 'utf8')).toBe('https://example.org/reject-this\n')
-      /** A subsequent local edit is private even though the original came from a public URL.
+      expect(requests).toHaveLength(2)
+      expect(requests.join('')).toContain('Public article /saved')
+      /** The next sync may recover a failed tag without refetching either URL.
        * @type {import('../src/shared.js').NoteRecord} */
-      const saved = (await workspace.snapshot()).records.find(/** Locate the only archived bookmark.
+      const saved = (await workspace.snapshot()).records.find(/** Locate the successfully tagged bookmark.
        * @param {import('../src/shared.js').NoteRecord} record Current source.
-       * @returns {boolean} Bookmark rather than note or draft.
-       */ record => record.kind === 'link')
+       * @returns {boolean} First successful public page.
+       */ record => record.url === 'https://example.org/saved')
+      expect(saved.archivePath).toMatch(/^links\/\d{4}\/\d{2}\/[^/]+\.md$/)
+      await organize()
+      expect(requests).toHaveLength(3)
+      expect(requests[2]).toContain('reject-this')
       /** Existing archive path, which must never change on duplicate intake.
        * @type {string} */
       const archive = join(root, saved.archivePath)
-      /** Simulate a private locally edited body.
+      /** New prose on an eligible saved bookmark requires a fresh generation.
        * @type {string} */
-      const edited = (await readFile(archive, 'utf8')).replace('Public article /saved', 'private-bookmark')
+      const edited = (await readFile(archive, 'utf8')).replace('Public article /saved', 'updated-bookmark-body')
       await writeFile(archive, edited)
       await writeFile(inbox, 'https://example.org/alias\nhttps://example.org/saved\n')
       expect((await organize()).stdout).toMatch(/待收藏.*新增 0 .*跳过 2 /)
-      expect(requests).toHaveLength(2)
-      expect(requests.join('')).toContain('Public article /saved')
+      expect(requests).toHaveLength(4)
+      expect(requests[3]).toContain('updated-bookmark-body')
       expect(requests.join('')).not.toContain('private-')
-      expect(await readFile(archive, 'utf8')).toBe(edited)
+      expect(await readFile(archive, 'utf8')).toContain('updated-bookmark-body')
       expect(await readFile(inbox, 'utf8')).toBe('')
+      await organize()
+      expect(requests).toHaveLength(4)
+      expect(await workspace.read('fetch.log')).toBe('https://example.org/reject-this\nhttps://example.org/saved\nhttps://example.org/alias\n')
     }
     finally {
       model.close()
       await rm(root, { recursive: true, force: true })
     }
-  })
+  }, 20_000)

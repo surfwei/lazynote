@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -126,143 +126,6 @@ test('snapshot ignores pending inputs and never initializes the index or calls i
     expect(collector).not.toHaveBeenCalled()
   })
 
-test('add now retries the selected pending URL without consuming other lines or collecting twice', /** A failed capture remains pending, not a stored retry.
- * @returns {Promise<void>} Verifies the source, persisted archive, identity and actual external requests.
- */ async () => {
-    /** Only a user-selected URL can reach the external collector.
-     * @type {string[]} */
-    const requests = []
-    /** One failure followed by normal service.
-     * @type {import('vitest').Mock<import('../src/shared.js').Tagger>} */
-    const tagger = vi.fn().mockRejectedValueOnce(new Error('模型暂不可用')).mockResolvedValue(['事务隔离'])
-    /** Exercise real source and archive persistence with isolated external adapters.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector: /** Supply a complete article at the collection boundary.
-       * @param {string} url Selected address.
-       * @returns {Promise<import('../src/shared.js').CollectedResource>} Valid article.
-       */ async (url) => {
-          requests.push(url)
-          return resource(url, { content: '数据库事务隔离级别。' })
-        },
-      tagger,
-    })
-    /** Other pending URLs and invalid text must never participate in immediate collection.
-     * @type {string} */
-    const original = 'https://example.org/pending\r\n\r\n手写说明\r\n'
-    await writeFile(join(root, 'links.md'), original)
-    expect(await store.add('https://EXAMPLE.org/selected', { now: true })).toMatchObject({ failed: 1, processed: 0 })
-    expect(await text(root, 'links.md')).toBe(`${original}https://EXAMPLE.org/selected\r\n`)
-    expect((await store.snapshot()).records).toEqual([])
-    expect(await store.link({ retry: true })).toMatchObject({ processed: 0, failed: 0 })
-    expect(await store.add('https://example.org/selected', { now: true })).toMatchObject({ processed: 1, failed: 0 })
-    expect(await text(root, 'links.md')).toBe(original)
-    /** The same capture after success must not spend another model call or create another archive.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [saved] = (await store.snapshot()).records
-    expect(await text(root, saved.archivePath)).toContain('数据库事务隔离级别。')
-    await writeFile(join(root, 'links.md'), original.trimEnd())
-    expect(await store.add('https://example.org/selected', { now: true })).toMatchObject({ skipped: 1, failed: 0 })
-    expect(await text(root, 'links.md')).toBe(original.trimEnd())
-    expect((await store.snapshot()).records).toMatchObject([{ id: saved.id, tags: ['事务隔离'] }])
-    expect(requests).toEqual(['https://example.org/selected', 'https://example.org/selected'])
-    expect(tagger).toHaveBeenCalledTimes(2)
-  })
-
-test('link rejects failed metadata without publishing a bookmark or removing its source line', /** A truthful partial collector result is not a successful bookmark.
- * @returns {Promise<void>} Failed metadata leaves the pending URL and no archive.
- */ async () => {
-    /** Isolated public processing boundary with a failed required metadata stage.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector: /** Return available article text without claiming metadata success.
-       * @param {string} url Public source URL.
-       * @returns {Promise<import('../src/shared.js').CollectedResource>} Truthful partial result.
-       */ async url => resource(url, { metadataError: '网站元信息暂不可用' }),
-      tagger: /** A successful classifier cannot rescue failed metadata.
-       * @returns {Promise<string[]>} Deterministic topics.
-       */ async () => ['技术'],
-    })
-    /** Exact pending source bytes must survive.
-     * @type {string} */
-    const original = '\nhttps://example.org/metadata-failure\n\n'
-    await writeFile(join(root, 'links.md'), original)
-
-    expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
-    expect(await text(root, 'links.md')).toBe(original)
-    expect((await store.snapshot()).records).toEqual([])
-    expect(await readdir(join(root, 'links'))).toEqual([])
-  })
-
-test('link mixed batches publish only complete bookmarks and preserve failed source lines', /** Sequential processing isolates failed required stages from successful siblings.
- * @returns {Promise<void>} Successful URLs archive while invalid and metadata-failed lines remain pending.
- */
-  async () => {
-    /** Assigned before external services are invoked.
-     * @type {string} */
-    let root
-    /** Workspace using the counted external fixtures.
-     * @type {Workspace} */
-    let store
-    /** Current events value.
- * @type {string[]}
- */
-    const events = []
-    /** Current collector value.
- * @type {import('vite-plus/test').Mock<import('../src/shared.js').Collector>}
- */
-    const collector = vi.fn(/** Handle the selected workflow values.
- * @param {any} url Selected url value.
- * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete public resource response.
- */
-      async (url) => {
-        events.push(`fetch:${url}`)
-        expect(await text(root, 'links.md')).toContain(url)
-        if (url.endsWith('/bad'))
-          return resource(url, { metadataError: '网站元信息暂不可用' })
-        return resource(url, { title: '收藏标题', content: `实际正文 ${url}` })
-      },
-    )
-    /** Current tagger value.
- * @type {import('vite-plus/test').Mock<import('../src/shared.js').Tagger>}
- */
-    const tagger = vi.fn(/** Handle the selected workflow values.
- * @param {any} input Selected input value.
- * @returns {Promise<string[]>} Operation result.
- */
-      async ({ content }) => {
-        events.push(`tag:${content}`)
-        return ['技术']
-      },
-    )
-    ;({ root, store } = await workspace({ collector, tagger }))
-    await writeFile(join(root, 'links.md'), 'https://example.com/one\nnot a URL\nhttps://example.com/bad\nhttps://example.com/two\n')
-    expect(await store.link()).toMatchObject({ processed: 2, failed: 2 })
-    expect(events).toEqual([
-      'fetch:https://example.com/one',
-      'tag:实际正文 https://example.com/one',
-      'fetch:https://example.com/bad',
-      'fetch:https://example.com/two',
-      'tag:实际正文 https://example.com/two',
-    ])
-    expect(await text(root, 'links.md')).toBe('not a URL\nhttps://example.com/bad\n')
-    /** Current records value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const records = (await store.snapshot()).records
-    expect(records).toHaveLength(2)
-    for (/** Current record value.
- * @type {import('../src/shared.js').NoteRecord}
- */
-      const record of records) {
-      expect(record.archivePath).toMatch(/^links\/2026\/11\/收藏标题-[a-f0-9-]{36}\.md$/)
-      expect(record.date).toBe('2026-11-10')
-      expect(await text(root, record.archivePath)).toContain(record.collectedContent)
-      expect(await text(root, record.archivePath)).toContain(record.url)
-      expect(record.tags).toEqual(['技术'])
-    }
-  })
-
 test('duplicate normalized successful URL only retries cleanup without fetch or AI', /** duplicate normalized successful URL only retries cleanup without fetch or AI.
  * @returns {Promise<void>} Operation result.
  */
@@ -297,41 +160,9 @@ test('duplicate normalized successful URL only retries cleanup without fetch or 
     await writeFile(join(root, 'links.md'), 'https://example.com/\n')
     expect(await store.link()).toMatchObject({ processed: 0, skipped: 1, failed: 0 })
     expect(collector).toHaveBeenCalledTimes(1)
-    expect(tagger).toHaveBeenCalledTimes(1)
+    expect(tagger).not.toHaveBeenCalled()
     expect((await store.snapshot()).records[0].archivePath).toBe(before.archivePath)
     expect(await text(root, 'links.md')).toBe('')
-  })
-
-test('link rejects a failed tagger and keeps the URL pending', /** Classification is required before publishing a new bookmark.
- * @returns {Promise<void>} Model failure remains a failed operation rather than an archived warning.
- */
-  async () => {
-  /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace({
-      collector: /** Handle the selected workflow values.
- * @param {string} url Selected url value.
- * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete public resource response.
- */
-async url => resource(url, { title: '正文', content: '已抓取但未成功分类' }),
-      tagger: /** Handle the selected workflow values.
- * @returns {Promise<never>} Operation result.
- */
-async () => { throw new Error('模型失败') },
-    })
-    await writeFile(join(root, 'links.md'), 'https://example.com/\n')
-    expect(await store.link()).toMatchObject({
-      processed: 0,
-      failed: 1,
-      errors: [
-        expect.objectContaining({
-          message: expect.stringContaining('模型失败'),
-        }),
-      ],
-    })
-    expect(await text(root, 'links.md')).toBe('https://example.com/\n')
-    expect((await store.snapshot()).records).toEqual([])
   })
 
 test('link collection never removes concurrent source edits', /** link collection never removes concurrent source edits.
@@ -385,7 +216,7 @@ test('tag writes portable frontmatter while preserving authored prose and custom
  * @type {'---\ntags: [手写标签]\ncustom: keep\n---\n\n# 原稿\n\nhttps://example.com/do-not-fetch\n  原样缩进\n'}
  */
     const original = '---\ntags: [手写标签]\ncustom: keep\n---\n\n# 原稿\n\nhttps://example.com/do-not-fetch\n  原样缩进\n'
-    await writeFile(join(root, '原稿.md'), original)
+    await writeFile(join(root, 'notes/原稿.md'), original)
     await writeFile(join(root, '其他.md'), '# 不收录\n')
     expect(await store.tag('原稿.md')).toMatchObject({ processed: 1, failed: 0 })
     /** Current [record] value.
@@ -393,7 +224,7 @@ test('tag writes portable frontmatter while preserving authored prose and custom
  */
     const [record] = (await store.snapshot()).records
     expect(record).toMatchObject({
-      kind: 'article',
+      kind: 'note',
       archivePath: null,
       sourceAvailable: true,
       tagStatus: 'tagged',
@@ -402,7 +233,7 @@ test('tag writes portable frontmatter while preserving authored prose and custom
     expect(record.tags).toEqual(['模型标签', '手写标签'])
     /** Portable metadata is visible outside LazyNote.
      * @type {string} */
-    const written = await text(root, '原稿.md')
+    const written = await text(root, 'notes/原稿.md')
     expect(parseYaml(written.match(/^---\n([\s\S]*?)\n---/)[1])).toMatchObject({
       title: '原稿',
       created: '2026-11-10',
@@ -410,12 +241,12 @@ test('tag writes portable frontmatter while preserving authored prose and custom
       tags: ['模型标签', '手写标签'],
       custom: 'keep',
     })
-    expect(written.slice(written.indexOf('\n---\n') + 5)).toBe(`\n# 原稿\n\nhttps://example.com/do-not-fetch\n  原样缩进\n\n<!-- lazynote:${record.id} -->`)
+    expect(written.slice(written.indexOf('\n---\n') + 5)).toBe(`\n# 原稿\n\nhttps://example.com/do-not-fetch\n  原样缩进\n`)
     expect(await text(root, `.lazynote/history/${record.id}/${digest(original)}.md`)).toBe(original)
-    expect(await readdir(join(root, 'blogs'))).toEqual([])
-    expect(await store.tag('原稿.md')).toMatchObject({ skipped: 1, failed: 0 })
-    expect(await text(root, '原稿.md')).toBe(written)
-    expect(tagger).toHaveBeenCalledTimes(1)
+    expect(await store.autoTag()).toMatchObject({ skipped: 1, failed: 0 })
+    expect(await store.tag('原稿.md')).toMatchObject({ processed: 1, failed: 0 })
+    expect(await text(root, 'notes/原稿.md')).toBe(written)
+    expect(tagger).toHaveBeenCalledTimes(2)
     expect(collector).not.toHaveBeenCalled()
   })
 
@@ -435,7 +266,7 @@ async () => ['知识'],
     await mkdir(join(root, 'nested'))
     await writeFile(join(root, 'nested/draft.md'), '# 不支持的来源')
     await writeFile(join(root, 'real.md'), '# 原稿')
-    await symlink(join(root, 'real.md'), join(root, 'alias.md'))
+    await symlink(join(root, 'real.md'), join(root, 'notes/alias.md'))
     for (/** Current path value.
  * @type {string}
  */
@@ -452,9 +283,9 @@ async () => ['知识'],
  * @type {'11111111-1111-4111-8111-111111111111'}
  */
     const id = '11111111-1111-4111-8111-111111111111'
-    await writeFile(join(root, 'a.md'), `# A\n<!-- lazynote:${id} -->`)
+    await writeFile(join(root, 'notes/a.md'), `# A\n<!-- lazynote:${id} -->`)
     await store.tag('a.md')
-    await writeFile(join(root, 'b.md'), `# B\n<!-- lazynote:${id} -->`)
+    await writeFile(join(root, 'notes/b.md'), `# B\n<!-- lazynote:${id} -->`)
     await expect(store.tag('b.md')).rejects.toThrow('标识')
   })
 
@@ -482,9 +313,9 @@ test('tag failure preserves successful old tags and archive bytes; concurrent ed
  * @type {{ root: string; store: Workspace; }}
  */
     const { root, store } = await workspace({ tagger })
-    await writeFile(join(root, '原稿.md'), '# 旧正文\n')
+    await writeFile(join(root, 'notes/原稿.md'), '# 旧正文\n')
     await store.tag('原稿.md')
-    await store.blog('原稿.md')
+    await store.archive()
     /** Current [before] value.
  * @type {import('../src/shared.js').NoteRecord[]}
  */
@@ -492,12 +323,12 @@ test('tag failure preserves successful old tags and archive bytes; concurrent ed
     /** Current archive value.
  * @type {string}
  */
-    const archive = await text(root, before.archivePath)
-    await writeFile(join(root, before.archivePath), archive.replace('# 旧正文', '# 新正文'))
+    const archive = await text(root, before.source)
+    await writeFile(join(root, before.source), archive.replace('# 旧正文', '# 新正文'))
     fail = true
-    expect(await store.tag(before.archivePath)).toMatchObject({ failed: 1 })
+    expect(await store.tag(before.source)).toMatchObject({ failed: 1 })
     expect((await store.snapshot()).records[0].tags).toEqual(['旧标签'])
-    expect(await text(root, before.archivePath)).toBe(archive.replace('# 旧正文', '# 新正文'))
+    expect(await text(root, before.source)).toBe(archive.replace('# 旧正文', '# 新正文'))
     /** Current conflicting value.
  * @type {Workspace}
  */
@@ -506,135 +337,13 @@ test('tag failure preserves successful old tags and archive bytes; concurrent ed
  * @returns {Promise<string[]>} Operation result.
  */
 async () => {
-  await writeFile(join(root, before.archivePath), (await text(root, before.archivePath)).replace('# 新正文', '# 并发新正文'))
+  await writeFile(join(root, before.source), (await text(root, before.source)).replace('# 新正文', '# 并发新正文'))
   return ['过时结果']
 },
     })
-    expect(await conflicting.tag(before.archivePath)).toMatchObject({ failed: 1 })
+    expect(await conflicting.tag(before.source)).toMatchObject({ failed: 1 })
     expect((await store.snapshot()).records[0].tags).toEqual(['旧标签'])
-    expect(await text(root, before.archivePath)).toContain('# 并发新正文')
-  })
-
-test('blog archives untagged originals without AI and preserves relative attachments and code examples', /** blog archives untagged originals without AI and preserves relative attachments and code examples.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current tagger value.
- * @type {ReturnType<typeof vi.fn>}
- */
-    const tagger = vi.fn()
-    /** Current collector value.
- * @type {ReturnType<typeof vi.fn>}
- */
-    const collector = vi.fn()
-    /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace({ tagger, collector })
-    /** Current original value.
- * @type {'# 文章\n\n![图片](assets/pic.png)\n[附件][doc]\n\n[doc]: files/doc.pdf\n\n`![示例](assets/code.png)`\n\n```md\n![示例](assets/fenced.png)\n```\n'}
- */
-    const original = '# 文章\n\n![图片](assets/pic.png)\n[附件][doc]\n\n[doc]: files/doc.pdf\n\n`![示例](assets/code.png)`\n\n```md\n![示例](assets/fenced.png)\n```\n'
-    await writeFile(join(root, '文章.md'), original)
-    expect(await store.blog('文章.md')).toMatchObject({ processed: 1, failed: 0 })
-    /** Current [record] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [record] = (await store.snapshot()).records
-    expect(record).toMatchObject({
-      archivePath: 'blogs/2026/11/文章.md',
-      date: '2026-11-10',
-      tags: [],
-      sourceAvailable: true,
-    })
-    expect(await readdir(root)).not.toContain('文章.md')
-    /** Current archive value.
- * @type {string}
- */
-    const archive = await text(root, record.archivePath)
-    expect(archive).toContain('![图片](../../../assets/pic.png)')
-    expect(archive).toContain('[doc]: ../../../files/doc.pdf')
-    expect(archive).toContain('`![示例](assets/code.png)`')
-    expect(archive).toContain('![示例](assets/fenced.png)')
-    expect(await text(root, `.lazynote/history/${record.id}/${digest(original)}.md`)).toBe(original)
-    expect(tagger).not.toHaveBeenCalled()
-    expect(collector).not.toHaveBeenCalled()
-  })
-
-test('blog refuses unsafe attachments and filename conflicts without removing originals', /** blog refuses unsafe attachments and filename conflicts without removing originals.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace()
-    await writeFile(join(root, '危险.md'), '![图片](../outside.png)\n')
-    expect(await store.blog('危险.md')).toMatchObject({ failed: 1 })
-    expect(await text(root, '危险.md')).toBe('![图片](../outside.png)\n')
-    await mkdir(join(root, 'blogs/2026/11'), { recursive: true })
-    await writeFile(join(root, 'blogs/2026/11/冲突.md'), '用户已有文件')
-    await writeFile(join(root, '冲突.md'), '# 原始文件\n')
-    expect(await store.blog('冲突.md')).toMatchObject({ failed: 1 })
-    expect(await text(root, '冲突.md')).toBe('# 原始文件\n')
-    expect(await text(root, 'blogs/2026/11/冲突.md')).toBe('用户已有文件')
-  })
-
-test('archive only refreshes owned existing articles, preserves path/date and never duplicates generated wrappers', /** archive only refreshes owned existing articles, preserves path/date and never duplicates generated wrappers.
- * @returns {Promise<void>} Operation result.
- */
-  async () => {
-  /** Current tagger value.
- * @type {import('vite-plus/test').Mock<() => Promise<string[]>>}
- */
-    const tagger = vi.fn(/** Handle the selected workflow values.
- * @returns {Promise<string[]>} Operation result.
- */
-      async () => ['新标签'],
-    )
-    /** Current collector value.
- * @type {ReturnType<typeof vi.fn>}
- */
-    const collector = vi.fn()
-    /** Current { root, store } value.
- * @type {{ root: string; store: Workspace; }}
- */
-    const { root, store } = await workspace({ tagger, collector })
-    await writeFile(join(root, '文章.md'), '---\ncustom: original\n---\n\n# 正文\n')
-    await store.blog('文章.md')
-    /** Current [before] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [before] = (await store.snapshot()).records
-    /** Current old value.
- * @type {string}
- */
-    const old = await text(root, before.archivePath)
-    await writeFile(join(root, before.archivePath), old.replace('# 正文', '# 本地修订'))
-    expect((await store.snapshot()).records[0]).toMatchObject({ content: '---\ncustom: original\n---\n\n# 本地修订\n', sourceAvailable: true })
-    await writeFile(join(root, 'links.md'), 'https://example.com/no-fetch\n')
-    await writeFile(join(root, '新草稿.md'), '# 不收录\n')
-    expect(await store.archive()).toMatchObject({ processed: 1, failed: 0 })
-    /** Current [refreshed] value.
- * @type {import('../src/shared.js').NoteRecord[]}
- */
-    const [refreshed] = (await store.snapshot()).records
-    expect(refreshed.archivePath).toBe(before.archivePath)
-    expect(refreshed.date).toBe(before.date)
-    expect(refreshed.content).toBe('---\ncustom: original\n---\n\n# 本地修订\n')
-    expect(await store.tag(before.archivePath)).toMatchObject({ processed: 1, failed: 0 })
-    expect(parseYaml((await text(root, before.archivePath)).match(/^---\n([\s\S]*?)\n---/)[1]).tags).toContain('新标签')
-    expect(await store.archive()).toMatchObject({ processed: 1, failed: 0 })
-    /** Current final value.
- * @type {string}
- */
-    const final = await text(root, before.archivePath)
-    expect(final.match(/lazynote_generated:/g)).toHaveLength(1)
-    expect(final).toContain('custom: original')
-    expect(final).toContain('新标签')
-    expect(await store.archive()).toMatchObject({ processed: 0, skipped: 1, failed: 0 })
-    expect(await text(root, 'links.md')).toContain('no-fetch')
-    expect(collector).not.toHaveBeenCalled()
+    expect(await text(root, before.source)).toContain('# 并发新正文')
   })
 
 test('stale abandoned locks recover; live mutation locks reject concurrent commands', /** stale abandoned locks recover; live mutation locks reject concurrent commands.
@@ -671,16 +380,16 @@ test('editing the configured time zone affects new archive dates, never existing
        */ () => new Date('2026-12-31T23:30:00Z'),
     })
     await writeFile(join(root, 'config/settings.yml'), 'timeZone: Asia/Shanghai\n')
-    await writeFile(join(root, '东.md'), '新年')
-    await store.blog('东.md')
+    await writeFile(join(root, 'notes/东.md'), '新年')
+    await store.archive()
     await writeFile(join(root, 'config/settings.yml'), 'timeZone: America/Los_Angeles\n')
-    await writeFile(join(root, '西.md'), '年末')
-    await store.blog('西.md')
+    await writeFile(join(root, 'notes/西.md'), '年末')
+    await store.archive()
     expect(await store.snapshot()).toMatchObject({
       timeZone: 'America/Los_Angeles',
       records: expect.arrayContaining([
-        expect.objectContaining({ archivePath: 'blogs/2027/01/东.md', date: '2027-01-01' }),
-        expect.objectContaining({ archivePath: 'blogs/2026/12/西.md', date: '2026-12-31' }),
+        expect.objectContaining({ source: 'notes/2027/01/东.md', date: '2027-01-01' }),
+        expect.objectContaining({ source: 'notes/2026/12/西.md', date: '2026-12-31' }),
       ]),
     })
   })
@@ -691,32 +400,6 @@ test('calendar conversion uses explicit workspace timezone around midnight', /**
   () => {
     expect(localDate(new Date('2026-11-10T23:30:00Z'), 'Asia/Shanghai')).toBe('2026-11-11')
     expect(localDate('2026-11-10T23:30:00Z', 'America/Los_Angeles')).toBe('2026-11-10')
-  })
-
-test('edited tagged drafts remain visible and readonly GET never persists their refreshed material', /** Keep an owned draft visible after a direct editor revision.
- * @returns {Promise<void>} Checks source and index remain byte-identical after GET.
- */
-  async () => {
-  /** Isolated authored draft workspace.
-   * @type {{root: string; store: Workspace}} */
-    const { root, store } = await workspace({
-      tagger: /** Classify authored prose without external collection.
-   * @returns {Promise<string[]>} Retained successful tags.
-   */ async () => ['知识'],
-    })
-    await writeFile(join(root, '草稿.md'), '# 原稿\n')
-    await store.tag('草稿.md')
-    /** Last persisted index bytes.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    await writeFile(join(root, '草稿.md'), (await text(root, '草稿.md')).replace('# 原稿', '# 编辑后的正文'))
-    expect((await store.snapshot()).records[0]).toMatchObject({
-      content: expect.stringContaining('# 编辑后的正文\n'),
-      archivePath: null,
-      tagStatus: 'pending',
-      tags: ['知识'],
-    })
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
   })
 
 test('tag refreshes an owned collection locally without recrawling or changing its category', /** Retag a local collected article without republishing or replacing its original URL.
@@ -765,7 +448,7 @@ test('tag refreshes an owned collection locally without recrawling or changing i
       collectedContent: '公开正文。本地补充。',
     })
     await store.archive()
-    expect(await text(root, link.archivePath)).toContain('本地记录')
+    expect(await text(root, (await store.snapshot()).records[0].archivePath)).toContain('本地记录')
     expect(collector).toHaveBeenCalledTimes(1)
     expect(tagger).toHaveBeenCalledTimes(2)
   })
@@ -784,11 +467,11 @@ test('tag retains existing publication metadata, YAML comments and CRLF prose', 
     /** Existing article fields are independent of LazyNote's first intake date.
      * @type {string} */
     const original = '---\r\n# 作者说明\r\ntitle: 自定义标题\r\ncreated: 2025-01-02\r\nupdated: 2025-01-03\r\nsummary: 手写摘要\r\ncover: /assets/my-cover.jpg\r\ncustom: {nested: keep}\r\n---\r\n\r\n# 正文\r\n  保留缩进。\r\n'
-    await writeFile(join(root, '自定义.md'), original)
+    await writeFile(join(root, 'notes/自定义.md'), original)
     expect(await store.tag('自定义.md')).toMatchObject({ processed: 1, failed: 0 })
     /** Read the same portable file a text editor sees.
      * @type {string} */
-    const written = await text(root, '自定义.md')
+    const written = await text(root, 'notes/自定义.md')
     expect(parseYaml(written.match(/^---\r\n([\s\S]*?)\r\n---/)[1])).toMatchObject({
       title: '自定义标题',
       created: '2025-01-02',
@@ -800,11 +483,12 @@ test('tag retains existing publication metadata, YAML comments and CRLF prose', 
     })
     expect(written).toContain('# 作者说明\r\n')
     expect(written.slice(written.indexOf('\r\n---\r\n') + 7)).toContain('\r\n# 正文\r\n  保留缩进。\r\n')
-    await store.blog('自定义.md')
+    await store.archive()
     /** Archive must not replace portable metadata with its internal filename title.
      * @type {import('../src/shared.js').NoteRecord} */
     const [record] = (await store.snapshot()).records
-    expect(parseYaml((await text(root, record.archivePath)).match(/^---\n([\s\S]*?)\n---/)[1])).toMatchObject({
+    expect(record.source).toBe('notes/2025/01/自定义.md')
+    expect(parseYaml((await text(root, record.source)).match(/^---\r?\n([\s\S]*?)\r?\n---/)[1])).toMatchObject({
       title: '自定义标题',
       created: '2025-01-02',
       summary: '手写摘要',
@@ -821,7 +505,7 @@ test.each(/** Every resource kind follows the same durable bookmark contract.
     'video',
     'unknown',
   ]
-  ))('link saves a fully classified %s and only articles require downloaded text', /** Unknown resource type alone does not make an otherwise complete bookmark fail.
+  ))('link saves an untagged %s and only articles require downloaded text', /** Unknown resource type alone does not make an otherwise complete bookmark fail.
  * @param {import('../src/shared.js').ResourceType} resourceType Public resource category.
  * @returns {Promise<void>} Checks portable metadata, required stages and successful cleanup.
  */ async (resourceType) => {
@@ -867,7 +551,7 @@ test.each(/** Every resource kind follows the same durable bookmark contract.
       collectedContent: resourceType === 'article'
         ? '完整公开文章正文。'
         : null,
-      tagStatus: 'tagged',
+      tagStatus: 'pending',
     })
     /** Generated archive is the user-visible persistence boundary.
    * @type {string} */
@@ -878,7 +562,7 @@ test.each(/** Every resource kind follows the same durable bookmark contract.
       collection_status: resourceType === 'article'
         ? 'saved'
         : 'none',
-      tag_status: 'tagged',
+      tag_status: 'pending',
       url: 'https://example.org/resource',
     })
     expect(store.archiveBody(/** @type {import('../src/shared.js').StoredRecord} */ ({
@@ -890,142 +574,6 @@ test.each(/** Every resource kind follows the same durable bookmark contract.
       ? '完整公开文章正文。'
       : '')
     expect(await text(root, 'links.md')).toBe('')
-  })
-
-test('link retries a failed new URL on the next ordinary run without cached partial records or duplicates', /** Failed intake is not stored retry state.
- * @returns {Promise<void>} A fresh attempt can publish once and clean the original source.
- */ async () => {
-    /** First attempt has no reliable public metadata; the second describes a course.
-     * @type {import('vite-plus/test').Mock<import('../src/shared.js').Collector>} */
-    const collector = vi.fn(/** Return an explicit unavailable metadata result.
-     * @param {string} url Checked public URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Truthful partial resource.
-     */ async url => resource(url, {
-        resourceType: 'unknown',
-        title: null,
-        description: null,
-        content: null,
-        metadataError: '网站返回 HTTP 503',
-      }),
-    )
-    /** Only descriptive public metadata is eligible for classification.
-     * @type {import('vite-plus/test').Mock<import('../src/shared.js').Tagger>} */
-    const tagger = vi.fn(/** Classify the successful course metadata.
-     * @returns {Promise<string[]>} Deterministic topics.
-     */ async () => ['课程'],
-    )
-    /** Real isolated sources and index.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({ collector, tagger })
-    /** Failure must not add an indexed or cached partial bookmark.
-     * @type {import('../src/shared.js').State} */
-    const index = await store.state()
-    await writeFile(join(root, 'links.md'), 'https://example.org/course\n')
-    expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
-    expect(await store.state()).toEqual(index)
-    expect(tagger).not.toHaveBeenCalled()
-    collector.mockImplementation(/** A new ordinary run must request fresh public metadata.
-     * @param {string} url Checked public URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete course metadata.
-     */ async url => resource(url, {
-        resourceType: 'course',
-        title: '学习目录',
-        description: '学习操作系统原理的公开课程目录。',
-        content: null,
-      }),
-    )
-    expect(await store.link()).toMatchObject({ processed: 1, failed: 0 })
-    expect(await text(root, 'links.md')).toBe('')
-    expect((await store.snapshot()).records).toMatchObject([
-      {
-        resourceType: 'course',
-        collectedTitle: '学习目录',
-        metadataStatus: 'saved',
-        collectionStatus: 'none',
-        tagStatus: 'tagged',
-      },
-    ])
-    await writeFile(join(root, 'links.md'), 'https://example.org/course\n')
-    expect(await store.link()).toMatchObject({ processed: 0, skipped: 1, failed: 0 })
-    expect((await store.snapshot()).records).toHaveLength(1)
-    expect(await readdir(join(root, 'links/2026/11'))).toHaveLength(1)
-    expect(collector).toHaveBeenCalledTimes(2)
-    expect(tagger).toHaveBeenCalledTimes(1)
-  })
-
-test.each([
-  { content: null, collectionError: '正文提取失败' },
-  { content: '', collectionError: null },
-  { content: '不应当作全文保存的预览。', collectionError: '文章全文不可获取' },
-])('link rejects an incomplete required article body: %j', /** Metadata and tags cannot replace required article retention.
- * @param {{content:string|null,collectionError:string|null}} outcome Truthful body outcome.
- * @returns {Promise<void>} No article is published until its body succeeds.
- */ async (outcome) => {
-    /** Isolated intake with independently successful metadata and classifier.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector: /** Keep the collector partial-response contract intact.
-       * @param {string} url Checked article URL.
-       * @returns {Promise<import('../src/shared.js').CollectedResource>} Explicit body outcome.
-       */ async url => resource(url, { description: '介绍数据库事务隔离的文章。', ...outcome }),
-      tagger: /** An available model does not make an incomplete article successful.
-       * @returns {Promise<string[]>} Deterministic topics.
-       */ async () => ['数据库'],
-    })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\n')
-    expect(await store.link()).toMatchObject({ processed: 0, failed: 1 })
-    expect(await text(root, 'links.md')).toBe('https://example.org/article\n')
-    expect((await store.snapshot()).records).toEqual([])
-  })
-
-test('link retry preserves a saved bookmark and index when retagging fails after refresh', /** A later failed required stage cannot cancel an existing successful collection.
- * @returns {Promise<void>} Stored-only retry leaves the previous file, index and pending intake untouched.
- */ async () => {
-    /** A complete initial article can be explicitly refreshed without classification.
-     * @type {import('vite-plus/test').Mock<import('../src/shared.js').Collector>} */
-    const collector = vi.fn(/** Supply a fully collected article.
-     * @param {string} url Checked public URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete article.
-     */ async url => resource(url),
-    )
-    /** Initial classification succeeds before a later model failure.
-     * @type {import('vite-plus/test').Mock<import('../src/shared.js').Tagger>} */
-    const tagger = vi.fn(/** Supply initial successful topics.
-     * @returns {Promise<string[]>} Deterministic topics.
-     */ async () => ['原标签'],
-    )
-    /** Real archive and stored retry boundary.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({ collector, tagger })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\n')
-    await store.link()
-    /** First successful identity must survive both refresh and failed retry.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [original] = (await store.snapshot()).records
-    collector.mockImplementation(/** Refresh changes only the stored article body.
-     * @param {string} url Saved article URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Updated complete article.
-     */ async url => resource(url, { content: '刷新后的完整正文。' }),
-    )
-    expect(await store.refreshLink(original.archivePath)).toMatchObject({ processed: 1, failed: 0 })
-    /** The refreshed collection remains visible even while tags need updating.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [before] = (await store.snapshot()).records
-    expect(before).toMatchObject({ id: original.id, collectionStatus: 'saved', tagStatus: 'pending' })
-    /** Existing owned file cannot be downgraded by a failed retry.
-     * @type {string} */
-    const raw = await text(root, before.archivePath)
-    /** Exact durable index before retry.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    await writeFile(join(root, 'links.md'), 'https://example.org/unrelated\n')
-    tagger.mockRejectedValue(new Error('模型暂不可用'))
-
-    expect(await store.link({ retry: true })).toMatchObject({ processed: 0, failed: 1 })
-    expect(await text(root, before.archivePath)).toBe(raw)
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
-    expect((await store.snapshot()).records).toEqual([before])
-    expect(await text(root, 'links.md')).toBe('https://example.org/unrelated\n')
   })
 
 test('resolved URL aliases deduplicate against saved bookmarks without repeating model requests', /** Redirect identity is independent of the original normalized input identity.
@@ -1050,58 +598,8 @@ test('resolved URL aliases deduplicate against saved bookmarks without repeating
     expect(await store.link()).toMatchObject({ processed: 1, skipped: 2, failed: 0 })
     expect((await store.snapshot()).records).toHaveLength(1)
     expect(collector).toHaveBeenCalledTimes(2)
-    expect(tagger).toHaveBeenCalledTimes(1)
+    expect(tagger).not.toHaveBeenCalled()
     expect(await text(root, 'links.md')).toBe('')
-  })
-
-test('link retry never replaces local notes when an existing bookmark is changed to an article', /** Locally authored material takes precedence over later successful extraction.
- * @returns {Promise<void>} A rejected body upgrade leaves the existing file and index unchanged.
- */ async () => {
-    /** Initial metadata-only bookmark satisfies every required stage.
-     * @type {import('vite-plus/test').Mock<import('../src/shared.js').Collector>} */
-    const collector = vi.fn(/** Supply a fully described course entry.
-     * @param {string} url Checked public URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete metadata-only resource.
-     */ async url => resource(url, { resourceType: 'course', description: '介绍可靠存储的课程。', content: null }),
-    )
-    /** Successful initial classifier.
-     * @type {import('../src/shared.js').Tagger} */
-    const tagger /** Return deterministic metadata topics.
-     * @returns {Promise<string[]>} Fixture tags.
-     */ = async () => ['存储']
-    /** Isolated owned archive.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({ collector, tagger })
-    await writeFile(join(root, 'links.md'), 'https://example.org/edited\n')
-    await store.link()
-    /** Existing durable bookmark.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [record] = (await store.snapshot()).records
-    /** Local article override and authored notes cannot be replaced by downloaded text.
-     * @type {string} */
-    const edited = (await text(root, record.archivePath))
-      .replace('resource_type: course', 'resource_type: article')
-      .replace('<!-- lazynote:body -->\n', '<!-- lazynote:body -->\n我写下的本地笔记。')
-    await writeFile(join(root, record.archivePath), edited)
-    /** Captured durable index before the failed upgrade.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    collector.mockImplementation(/** Extraction must not claim the user's edited body.
-     * @param {string} url Checked public URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Newly readable article.
-     */ async url => resource(url, { content: '不得覆盖本地笔记的下载正文。' }),
-    )
-    expect(await store.link({ retry: true })).toMatchObject({
-      processed: 0,
-      failed: 1,
-      errors: [
-        expect.objectContaining({
-          message: expect.stringContaining('本地正文已修改'),
-        }),
-      ],
-    })
-    expect(await text(root, record.archivePath)).toBe(edited)
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
   })
 
 test('manual resource type, title and description are readonly snapshot inputs and survive local tag/archive', /** Metadata-only overrides must never turn local notes into downloaded article text.
@@ -1157,9 +655,12 @@ test('manual resource type, title and description are readonly snapshot inputs a
     expect(tagger).toHaveBeenLastCalledWith({
       title: '我的公开视频',
       content: expect.stringContaining('讲解图形渲染的公开视频。'),
-    }, expect.objectContaining({ categoryLocked: false, tagsLocked: false }))
+    }, expect.objectContaining({ tagsLocked: false }))
     await store.archive()
-    await store.link({ retry: true })
+    await store.link()
+    /** New monthly location.
+     * @type {string} */
+    const savedPath = (await store.snapshot()).records[0].archivePath
     expect((await store.snapshot()).records).toMatchObject([
       {
         kind: 'link',
@@ -1169,45 +670,9 @@ test('manual resource type, title and description are readonly snapshot inputs a
         collectionStatus: 'none',
       },
     ])
-    expect(await text(root, record.archivePath)).toContain('resource_type: video')
-    expect(await text(root, record.archivePath)).toContain('作者自己的观后笔记。')
+    expect(await text(root, savedPath)).toContain('resource_type: video')
+    expect(await text(root, savedPath)).toContain('作者自己的观后笔记。')
     expect(collector).toHaveBeenCalledTimes(1)
-  })
-
-test('manual article override is applied before collector extraction during explicit retry', /** A user can opt a misclassified hub into complete article collection.
- * @returns {Promise<void>} Checks override options and durable body lifecycle cutover.
- */ async () => {
-  /** First metadata classifies the page as a tool.
-   * @type {import('vite-plus/test').Mock<import('../src/shared.js').Collector>} */
-    const collector = vi.fn(/** Return initial metadata-only classification.
-   * @param {string} url Checked URL.
-   * @returns {Promise<import('../src/shared.js').CollectedResource>} Tool metadata.
-   */ async url => resource(url, { resourceType: 'tool', description: '介绍编译器设计的资源。', content: null }),
-    )
-    /** Explicit injected classifier.
-   * @type {import('../src/shared.js').Tagger}
-   * @returns {Promise<string[]>} Deterministic topic tags.
-   */
-    const tagger = async () => ['编译器']
-    /** Isolated metadata-first archive.
-   * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({ collector, tagger })
-    await writeFile(join(root, 'links.md'), 'https://example.org/compiler\n')
-    await store.link()
-    /** User-owned resource metadata.
-   * @type {import('../src/shared.js').NoteRecord} */
-    const [record] = (await store.snapshot()).records
-    await writeFile(join(root, record.archivePath), (await text(root, record.archivePath)).replace('resource_type: tool', 'resource_type: article'))
-    collector.mockImplementation(/** Honor the caller's explicit extraction category.
-   * @param {string} url Checked URL.
-   * @returns {Promise<import('../src/shared.js').CollectedResource>} Full overridden article.
-   */ async url => resource(url, { content: '编译器设计的完整文章正文。' }),
-    )
-    expect(await store.link({ retry: true })).toMatchObject({ processed: 1, failed: 0 })
-    expect(collector).toHaveBeenLastCalledWith('https://example.org/compiler', { resourceType: 'article', metadataOnly: false })
-    expect((await store.snapshot()).records).toMatchObject([
-      { resourceType: 'article', collectionStatus: 'saved', collectedContent: '编译器设计的完整文章正文。' },
-    ])
   })
 
 test('blocked archive directory keeps intake pending and a fresh run archives only once', /** Real filesystem failure must not publish a staged bookmark.
@@ -1243,389 +708,74 @@ test('blocked archive directory keeps intake pending and a fresh run archives on
     await rm(join(root, 'links'))
     expect(await store.link()).toMatchObject({ processed: 1, failed: 0 })
     expect((await store.snapshot()).records).toHaveLength(1)
-    expect(await readdir(join(root, 'links/2026/11'))).toHaveLength(1)
+    expect(await readdir(join(root, 'links'))).toHaveLength(1)
     expect(await text(root, 'links.md')).toBe('')
   })
 
-test('interrupted retry publication preserves an existing archive until a successful body upgrade', /** Existing successful bookmarks cannot be replaced by a partially committed retry.
- * @returns {Promise<void>} Checks exact old bytes and index, then a complete upgrade of the same identity.
+test('failed fetches are still saved once; collisions and a later month do not alter collection dates', /** A timeout, incomplete body and already occupied path must not destroy bookmarks.
+ * @returns {Promise<void>} Both URLs remain visible without further network activity.
  */ async () => {
-    /** Initial tool needs no downloaded article body.
-     * @type {import('vite-plus/test').Mock<import('../src/shared.js').Collector>} */
-    const collector = vi.fn(/** Create a complete metadata-only tool bookmark.
-     * @param {string} url Checked URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Successful tool metadata.
-     */ async url => resource(url, { resourceType: 'tool', description: '公开介绍可靠消息传输的资源。', content: null }),
-    )
-    /** Initial model success is reusable during a body-only upgrade.
-     * @type {import('../src/shared.js').Tagger} */
-    const tagger /** Supply deterministic resource topics.
-     * @returns {Promise<string[]>} Fixture tags.
-     */ = async () => ['消息队列']
-    /** Real generated file and index.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({ collector, tagger })
-    await writeFile(join(root, 'links.md'), 'https://example.org/durable\n')
-    await store.link()
-    /** First successful bookmark owns its path throughout the upgrade.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [original] = (await store.snapshot()).records
-    /** Manual type correction requests article retention on stored retry.
-     * @type {string} */
-    const raw = (await text(root, original.archivePath)).replace('resource_type: tool', 'resource_type: article')
-    await writeFile(join(root, original.archivePath), raw)
-    /** Failed persistence cannot publish candidate stage values in the index.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    collector.mockImplementation(/** Complete only the newly required article stage.
-     * @param {string} url Checked URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Complete article body.
-     */ async url => resource(url, { content: '消息传输的完整公开文章正文。' }),
-    )
-    vi.spyOn(store, 'writeStandalone').mockRejectedValueOnce(new Error('暂时无法替换归档'))
-    expect(await store.link({ retry: true })).toMatchObject({ processed: 0, failed: 1 })
-    expect(await text(root, original.archivePath)).toBe(raw)
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
-    expect(await store.link({ retry: true })).toMatchObject({ processed: 1, failed: 0 })
-    expect((await store.snapshot()).records).toMatchObject([
-      {
-        id: original.id,
-        archivePath: original.archivePath,
-        collectionStatus: 'saved',
-        collectedContent: '消息传输的完整公开文章正文。',
-        tags: ['消息队列'],
-        tagStatus: 'tagged',
-        archiveStatus: 'archived',
-      },
-    ])
-    expect(await readdir(join(root, 'links/2026/11'))).toHaveLength(1)
-  })
-
-test('refreshLink upgrades only the selected article body and preserves authored bytes, identity and full history without AI', /** Exercise explicit body replacement through the public workspace boundary.
- * @returns {Promise<void>} Persists a reversible Markdown upgrade.
- */ async () => {
-    /** Collector response changes only after the initial archive.
-     * @type {ReturnType<typeof vi.fn>} */
-    const collector = vi.fn().mockImplementation(/** Return deterministic public content.
-     * @param {string} url Selected source URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Public fixture.
-     */ async url => resource(url, { content: '原始纯文本。' }),
-    )
-    /** A classifier must never run during explicit refetch.
-     * @type {ReturnType<typeof vi.fn>} */
-    const tagger = vi.fn().mockResolvedValue(['原标签'])
-    /** Private initialized workspace.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({ collector, tagger })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\nhttps://example.org/untouched\n')
-    await store.link()
-    /** Selected durable owner.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const original = (await store.snapshot()).records.find(/** Select by public identity.
-     * @param {import('../src/shared.js').NoteRecord} record Candidate bookmark.
-     * @returns {boolean} Whether this is the selected URL.
-     */ record => record.url === 'https://example.org/article',
-    )
-    /** Exact owned path, never regenerated by refresh.
-     * @type {string} */
-    const path = original.archivePath
-    /** A second archive cannot change as a side effect.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const untouched = (await store.snapshot()).records.find(/** Select the other bookmark.
-     * @param {import('../src/shared.js').NoteRecord} record Candidate bookmark.
-     * @returns {boolean} Whether it is unselected.
-     */ record => record.id !== original.id,
-    )
-    /** Frozen bytes of the unselected archive.
-     * @type {string} */
-    const untouchedRaw = await text(root, untouched.archivePath)
-    /** Full local revision includes custom metadata, body edits and a trailer.
-     * @type {string} */
-    const before = `${(await text(root, path))
-      .replace('title: 收藏标题', 'title: 用户标题')
-      .replace('description: null', 'description: 用户描述')
-      .replace('---\n\n<!-- lazynote:body -->', 'custom_key: 用户自定义\n# 保留注释\n---\n\n## 正文前的自有说明\n也应保留。\n\n<!-- lazynote:body -->')
-      .replace('原始纯文本。', '本地编辑也必须完整进入历史。')}\n## 我的附记\n不要删除。\n`
-    await writeFile(join(root, path), before)
-    await writeFile(join(root, 'links.md'), 'https://example.org/pending\n')
-    await chmod(join(root, 'links.md'), 0o400)
-    collector.mockClear()
-    tagger.mockClear()
-    collector.mockImplementation(/** Supply structured Markdown without model transformation.
-     * @param {string} url Requested saved URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} New article body.
-     */ async url => resource(url, { content: '## 章节\n\n- 第一项\n\n```js\nconst answer = 42\n```', title: '不得覆盖标题' }),
-    )
-    expect(await store.refreshLink(path)).toMatchObject({ processed: 1, skipped: 0, failed: 0 })
-    expect(collector).toHaveBeenCalledExactlyOnceWith('https://example.org/article', { resourceType: 'article' })
-    expect(tagger).not.toHaveBeenCalled()
-    /** Actual saved body and metadata.
-     * @type {string} */
-    const after = await text(root, path)
-    expect(after).toContain('## 章节\n\n- 第一项\n\n```js\nconst answer = 42\n```')
-    expect(after).toContain('title: 用户标题')
-    expect(after).toContain('description: 用户描述')
-    expect(after).toContain('custom_key: 用户自定义')
-    expect(after).toContain('## 正文前的自有说明\n也应保留。\n\n<!-- lazynote:body -->')
-    expect(after).toContain('# 保留注释')
-    expect(after.endsWith('\n## 我的附记\n不要删除。\n')).toBe(true)
-    expect(await text(root, `.lazynote/history/${original.id}/${digest(before)}.md`)).toBe(before)
-    expect(await text(root, untouched.archivePath)).toBe(untouchedRaw)
-    expect(await text(root, 'links.md')).toBe('https://example.org/pending\n')
-    /** Public ownership and stage status remain truthful after changing classification input.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const refreshed = (await store.snapshot()).records.find(/** Find the same durable identity.
-     * @param {import('../src/shared.js').NoteRecord} record Candidate bookmark.
-     * @returns {boolean} Whether it is the original owner.
-     */ record => record.id === original.id,
-    )
-    expect(refreshed).toMatchObject({
-      id: original.id,
-      archivePath: path,
-      date: original.date,
-      createdAt: original.createdAt,
-      archivedAt: original.archivedAt,
-      tags: original.tags,
-      tagStatus: 'pending',
-      collectionStatus: 'saved',
-      title: '用户标题',
-    })
-    /** A repeated identical fetch must leave file and index byte-for-byte unchanged.
-     * @type {string} */
-    const state = await text(root, '.lazynote/state.json')
-    expect(await store.refreshLink(path)).toMatchObject({ processed: 0, skipped: 1, failed: 0 })
-    expect(await text(root, path)).toBe(after)
-    expect(await text(root, '.lazynote/state.json')).toBe(state)
-  })
-
-test.each([
-  { content: null, collectionError: '需要登录才能阅读' },
-  { content: '', collectionError: null },
-  { content: '不应保存的付费预览', collectionError: '付费内容不可获取' },
-  { resourceType: 'course', content: '教程目录', collectionError: null },
-  { failure: true },
-])('refreshLink leaves successful file and index untouched when collection fails: %j', /** Failed upgrades never downgrade a saved article.
- * @param {{content?:string|null,collectionError?:string|null,resourceType?:import('../src/shared.js').ResourceType,failure?:boolean}} outcome Network result.
- * @returns {Promise<void>} Checks persisted success and exact byte preservation.
- */ async (outcome) => {
-    /** Initial service creates a fully classified durable article.
-     * @type {ReturnType<typeof vi.fn>} */
-    const collector = vi.fn().mockImplementation(/** Return a saved article fixture.
-     * @param {string} url Saved public URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Initial article.
-     */ async url => resource(url),
-    )
-    /** Private workspace.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector,
-      tagger: /** Initial intake requires successful classification before refresh can be tested.
-       * @returns {Promise<string[]>} Deterministic topics.
-       */ async () => ['技术'],
-    })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\n')
-    await store.link()
-    /** Stable archive owner.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [record] = (await store.snapshot()).records
-    /** Successful bytes and index captured before an explicit failed refetch.
-     * @type {string} */
-    const before = await text(root, record.archivePath)
-    /** Existing successful stages must not be rewritten as errors.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    collector.mockImplementation(/** Simulate unavailable public article extraction.
-     * @param {string} url Selected URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Explicit partial result.
+    /** Only the first URL times out.
+     * @type {import('vitest').Mock} */
+    const collector = vi.fn(/** Distinguish unreachable and incomplete resources.
+     * @param {string} url Requested source.
+     * @returns {Promise<import('../src/shared.js').CollectedResource>} Partial article.
      */ async (url) => {
-        if (outcome.failure)
-          throw new Error('网络中断')
-        return resource(url, outcome)
-      },
-    )
-    expect(await store.refreshLink(record.archivePath)).toMatchObject({ processed: 0, failed: 1 })
-    expect(await text(root, record.archivePath)).toBe(before)
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
-    expect((await store.snapshot()).records[0].collectionStatus).toBe('saved')
+      if (url.endsWith('/1'))
+        throw new Error('offline')
+      return resource(url, { title: 'example.org', content: null, collectionError: 'incomplete' })
+    })
+    /** Isolated intake.
+     * @type {{root:string,store:Workspace}} */
+    const { root, store } = await workspace({ collector })
+    await writeFile(join(root, 'links.md'), 'https://example.org/1\nhttps://example.org/2\nnot-a-url\n')
+    expect(await store.link()).toMatchObject({ processed: 2, failed: 1 })
+    expect(await text(root, 'links.md')).toBe('not-a-url\n')
+    expect((await readdir(join(root, 'links'))).sort()).toEqual(['example.org-2.md', 'example.org.md'])
+    await mkdir(join(root, 'links/2026/11'), { recursive: true })
+    await writeFile(join(root, 'links/2026/11/example.org.md'), 'existing')
+    /** Later month; the archive command never fetches.
+     * @type {Workspace} */
+    const later = new Workspace(root, { collector, now: /** Later date.
+     * @returns {Date} Next month.
+     */ () => new Date('2026-12-10T00:00:00Z') })
+    expect(await later.archive()).toMatchObject({ processed: 2, failed: 0 })
+    await later.link()
+    expect(collector).toHaveBeenCalledTimes(2)
+    expect(await text(root, 'links/2026/11/example.org.md')).toBe('existing')
+    expect((await later.snapshot()).records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ metadataStatus: 'error', archivePath: expect.stringMatching(/^links\/2026\/11\//) }),
+      expect.objectContaining({ collectionStatus: 'error', collectionError: 'incomplete' }),
+    ]))
   })
 
-test('refreshLink refuses an authored edit made while its one request is in flight', /** Concurrent edits must survive without stale publication.
- * @returns {Promise<void>} Checks both current file and index remain intact.
+test('automatic tags use only changed prose, not headers, drafts or sources denied to AI', /** Publishing and classifier permissions are independent.
+ * @returns {Promise<void>} No prohibited input reaches the provider.
  */ async () => {
-    /** Controllable external collector.
-     * @type {ReturnType<typeof vi.fn>} */
-    const collector = vi.fn().mockImplementation(/** Initial complete article.
-     * @param {string} url Article URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Old content.
-     */ async url => resource(url),
-    )
-    /** Private initialized workspace.
+    /** Record only actual provider calls.
+     * @type {import('vitest').Mock} */
+    const tagger = vi.fn(/** Supply a valid response.
+     * @returns {Promise<string[]>} Topics.
+     */ async () => ['样例'])
+    /** Isolated files.
      * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector,
-      tagger: /** Create a successful bookmark before testing concurrent refresh edits.
-       * @returns {Promise<string[]>} Deterministic topics.
-       */ async () => ['技术'],
-    })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\n')
-    await store.link()
-    /** Owned saved article.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [record] = (await store.snapshot()).records
-    /** Concurrent local edit must never be silently overwritten.
+    const { root, store } = await workspace({ tagger })
+    await mkdir(join(root, 'drafts'))
+    await writeFile(join(root, 'drafts/a.md'), 'ignored')
+    await writeFile(join(root, 'notes/off.md'), '---\nai: false\n---\noff')
+    await writeFile(join(root, 'notes/on.md'), '---\nprivate: true\n---\nfirst')
+    expect(await store.autoTag()).toMatchObject({ processed: 1, failed: 0 })
+    await store.tag('notes/off.md')
+    await expect(store.tag('drafts/a.md')).rejects.toThrow()
+    /** Tagged content with an unrelated metadata edit.
      * @type {string} */
-    const edited = (await text(root, record.archivePath)).replace('公开正文。', '用户刚保存的新编辑。')
-    /** Baseline index before network work.
-     * @type {string} */
-    const index = await text(root, '.lazynote/state.json')
-    collector.mockImplementation(/** Edit the target during the unlocked network phase.
-     * @param {string} url Selected article URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Stale fetch result.
-     */ async (url) => {
-        await writeFile(join(root, record.archivePath), edited)
-        return resource(url, { content: '## 不得覆盖新编辑' })
-      },
-    )
-    expect(await store.refreshLink(record.archivePath)).toMatchObject({
-      processed: 0,
-      failed: 1,
-      errors: [
-        expect.objectContaining({
-          message: expect.stringContaining('发生变化'),
-        }),
-      ],
-    })
-    expect(await text(root, record.archivePath)).toBe(edited)
-    expect(await text(root, '.lazynote/state.json')).toBe(index)
-  })
-
-test('refreshLink rejects blogs, drafts, other resource kinds, unowned paths and symbolic links before fetching', /** Only an existing owned single-article bookmark can be selected.
- * @returns {Promise<void>} Verifies ownership/path restrictions and readonly entry files.
- */ async () => {
-    /** Existing resource categories remain explicit and are never coerced into articles.
-     * @type {ReturnType<typeof vi.fn>} */
-    const collector = vi.fn().mockImplementation(/** Populate deterministic resource kinds.
-     * @param {string} url Public resource URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Category fixture.
-     */ async url => resource(url, {
-        resourceType: /** @type {import('../src/shared.js').ResourceType} */ (new URL(url).pathname.slice(1)),
-      }),
-    )
-    /** Private fixture.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector,
-      tagger: /** All owned resource kinds are valid completed bookmarks.
-       * @returns {Promise<string[]>} Deterministic topics.
-       */ async () => ['技术'],
-    })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\nhttps://example.org/course\nhttps://example.org/tool\nhttps://example.org/video\nhttps://example.org/unknown\n')
-    await store.link()
-    await writeFile(join(root, '博客.md'), '# 不得抓取我的博客\n')
-    await store.blog('博客.md')
-    await writeFile(join(root, 'draft.md'), '# 只是草稿\n')
-    await writeFile(join(root, 'links.md'), 'https://example.org/pending\n')
-    /** All visible durable records, including excluded kinds.
-     * @type {import('../src/shared.js').NoteRecord[]} */
-    const records = (await store.snapshot()).records
-    /** Valid article used to construct unsafe ownership fixtures.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const article = records.find(/** Select the article bookmark.
-     * @param {import('../src/shared.js').NoteRecord} record Candidate.
-     * @returns {boolean} Whether this is the article.
-     */ record => record.kind === 'link' && record.resourceType === 'article',
-    )
-    /** Original valid article bytes.
-     * @type {string} */
-    const raw = await text(root, article.archivePath)
-    await symlink(join(root, article.archivePath), join(root, 'shortcut.md'))
-    await writeFile(join(root, 'unowned.md'), raw)
-    collector.mockClear()
-    for (/** Every invalid public selection must fail before the collector boundary.
-     * @type {string} */
-      const file of [
-        'draft.md',
-        'links.md',
-        'shortcut.md',
-        'unowned.md',
-        '../outside.md',
-        join(root, article.archivePath),
-        ...records.filter(/** Include every nonarticle archive.
-         * @param {import('../src/shared.js').NoteRecord} record Candidate.
-         * @returns {boolean} Whether its kind is excluded.
-         */ record => record.id !== article.id,
-        ).map(/** Extract owned archive paths.
-         * @param {import('../src/shared.js').NoteRecord} record Excluded owner.
-         * @returns {string} Non-null archive path.
-         */ record => record.archivePath,
-        ),
-      ]) {
-      expect(await store.refreshLink(file)).toMatchObject({ processed: 0, failed: 1 })
-    }
-    await writeFile(join(root, article.archivePath), raw.replace(article.id, '00000000-0000-0000-0000-000000000000'))
-    expect(await store.refreshLink(article.archivePath)).toMatchObject({ failed: 1 })
-    await rm(join(root, article.archivePath))
-    await symlink(join(root, 'unowned.md'), join(root, article.archivePath))
-    expect(await store.refreshLink(article.archivePath)).toMatchObject({ failed: 1 })
-    expect(collector).not.toHaveBeenCalled()
-    expect(await text(root, 'links.md')).toBe('https://example.org/pending\n')
-  })
-
-test('refreshLink refuses a concurrent indexed operation after collecting outside the write lock', /** Revalidation protects newer index results as well as authored file bytes.
- * @returns {Promise<void>} Keeps a separate successful explicit tag operation intact.
- */ async () => {
-    /** Initial resource collector.
-     * @type {ReturnType<typeof vi.fn>} */
-    const collector = vi.fn().mockImplementation(/** Seed a saved public article.
-     * @param {string} url Selected source URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Initial resource.
-     */ async url => resource(url),
-    )
-    /** Private fixture.
-     * @type {{root:string,store:Workspace}} */
-    const { root, store } = await workspace({
-      collector,
-      tagger: /** Create a successful bookmark before the independent concurrent retag.
-       * @returns {Promise<string[]>} Initial topics.
-       */ async () => ['技术'],
-    })
-    await writeFile(join(root, 'links.md'), 'https://example.org/article\n')
-    await store.link()
-    /** Explicitly selected owner.
-     * @type {import('../src/shared.js').NoteRecord} */
-    const [record] = (await store.snapshot()).records
-    await writeFile(join(root, record.archivePath), (await text(root, record.archivePath)).replace('公开正文。', '并发命令需要重新分类的正文。'))
-    /** Newer completed operation's exact archive bytes.
-     * @type {string} */
-    let newerFile = ''
-    /** Newer completed operation's exact index bytes.
-     * @type {string} */
-    let newerIndex = ''
-    collector.mockImplementation(/** Run a separate public write operation during external work.
-     * @param {string} url Selected article URL.
-     * @returns {Promise<import('../src/shared.js').CollectedResource>} Now-stale fetched article.
-     */ async (url) => {
-        /** Explicit concurrent tag command uses a deterministic injected classifier, never a real model.
-         * @type {Workspace} */
-        const concurrent = new Workspace(root, {
-          tagger: /** Supply classification only for the independent explicit tag operation.
-           * @returns {Promise<string[]>} Concurrent topic labels.
-           */ async () => ['并发标签'],
-        })
-        expect(await concurrent.tag(record.archivePath)).toMatchObject({ processed: 1, failed: 0 })
-        newerFile = await text(root, record.archivePath)
-        newerIndex = await text(root, '.lazynote/state.json')
-        return resource(url, { content: '## 新正文不得覆盖并发结果' })
-      },
-    )
-    expect(await store.refreshLink(record.archivePath)).toMatchObject({
-      failed: 1,
-      errors: [
-        expect.objectContaining({
-          message: expect.stringContaining('索引发生变化'),
-        }),
-      ],
-    })
-    expect(await text(root, record.archivePath)).toBe(newerFile)
-    expect(await text(root, '.lazynote/state.json')).toBe(newerIndex)
+    const edited = (await text(root, 'notes/on.md')).replace('private: true', 'private: false')
+    await writeFile(join(root, 'notes/on.md'), edited)
+    await store.autoTag()
+    expect(tagger).toHaveBeenCalledTimes(1)
+    await writeFile(join(root, 'notes/on.md'), edited.replace('first', 'second'))
+    await store.autoTag()
+    expect(tagger).toHaveBeenCalledTimes(2)
+    expect(tagger).toHaveBeenLastCalledWith(expect.objectContaining({ content: 'second' }), expect.anything())
+    expect(await text(root, 'drafts/a.md')).toBe('ignored')
   })

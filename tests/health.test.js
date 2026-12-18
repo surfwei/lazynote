@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -34,7 +34,9 @@ test('check 只读检查实时内容、词典、附件与索引，忽略代码�
   const prose = 'PRIVATE_BODY\n![图][photo]\n\n[photo]: ../assets/lost.png\n\n`![图](code.png)`\n![外部](https://example.org/web.png)'
   await writeFile(join(workspace.root, 'config/taxonomy.yml'), 'tags: [{name: 可以闲置, slug: unused}, {name: JavaScript, slug: js, aliases: [JS]}]\n')
   await writeFile(join(workspace.root, 'notes/a.md'), `---\ntags: [JS]\n---\n${prose}`)
-  await writeFile(join(workspace.root, 'drafts/b.md'), prose)
+  await writeFile(join(workspace.root, 'notes/b.md'), prose)
+  await mkdir(join(workspace.root, 'drafts'), { recursive: true })
+  await writeFile(join(workspace.root, 'drafts/secret.md'), '![图](private.png)')
   /** Check even for hidden state writes.
    * @type {string[]} */
   const before = await readdir(join(workspace.root, '.lazynote'), { recursive: true })
@@ -43,8 +45,8 @@ test('check 只读检查实时内容、词典、附件与索引，忽略代码�
   const { stdout } = await promisify(execFile)(fileURLToPath(new URL('../src/cli.js', import.meta.url)), ['check'], {
     cwd: workspace.root, env: { ...process.env, LAZYNOTE_ROOT: workspace.root }, encoding: 'utf8',
   })
-  expect(stdout).toMatch(/未分类.*notes\/a.md/)
-  expect(stdout).toMatch(/缺失标签.*drafts\/b.md/)
+  expect(stdout).not.toMatch(/未分类|主分类|drafts|private\.png/)
+  expect(stdout).toMatch(/缺失标签.*notes\/b.md/)
   expect(stdout).toMatch(/标签待更新.*notes\/a.md/)
   expect(stdout).toMatch(/疑似重复.*a.md.*b.md|疑似重复.*b.md.*a.md/)
   expect(stdout).toMatch(/未使用.*可以闲置/)
@@ -91,19 +93,16 @@ test('索引修复仅限授权预览范围，拒绝源文件和索引并发修�
  */ async () => {
   await writeFile(join(workspace.root, 'notes/old.md'), 'PRIVATE_OLD')
   await writeFile(join(workspace.root, 'notes/gone.md'), '已移除')
-  await writeFile(join(workspace.root, 'drafts/post.md'), '旧博客')
+  /** A monthly note is still an editable local source.
+   * @type {string} */
+  const path = 'notes/2021/03/post.md'
+  await mkdir(join(workspace.root, 'notes/2021/03'), { recursive: true })
+  await writeFile(join(workspace.root, path), '旧文')
   await workspace.syncDocuments()
-  await workspace.blog('drafts/post.md')
-  /** Use the real generated archive and preserve its ownership.
+  /** An authored revision, never a generated wrapper.
    * @type {string} */
-  const blog = Object.values((await workspace.state()).records).find(/** Locate the blog by its stable owner.
-   * @param {import('../src/shared.js').StoredRecord} record Record to select.
-   * @returns {boolean} Already archived.
-   */ record => Boolean(record.archivePath)).archivePath
-  /** A manual edit, not a generated rewrite.
-   * @type {string} */
-  const edited = (await workspace.read(blog)).replace('旧博客', '新博客')
-  await writeFile(join(workspace.root, blog), edited)
+  const edited = '更新笔记'
+  await writeFile(join(workspace.root, path), edited)
   await rm(join(workspace.root, 'notes/gone.md'))
   await writeFile(join(workspace.root, 'notes/new.md'), '新增')
   await writeFile(join(workspace.root, 'notes/old.md'), '编辑中')
@@ -123,9 +122,9 @@ test('索引修复仅限授权预览范围，拒绝源文件和索引并发修�
     expect(data.changes).toEqual(expect.arrayContaining([
       expect.objectContaining({ path: 'notes/gone.md', detail: expect.stringContaining('移除') }),
       expect.objectContaining({ path: 'notes/new.md', detail: '新增' }),
-      expect.objectContaining({ path: blog, detail: '更新' }),
+      expect.objectContaining({ path, detail: '更新' }),
     ]))
-    expect(JSON.stringify(data)).not.toMatch(/PRIVATE_|新博客/)
+    expect(JSON.stringify(data)).not.toMatch(/PRIVATE_|更新笔记/)
     expect(await workspace.read('.lazynote/state.json')).toBe(original)
     await writeFile(join(workspace.root, 'notes/old.md'), 'PRIVATE_NEW')
     expect((await api('health/repair', { revision: data.revision })).code).toBe(409)
@@ -145,10 +144,10 @@ test('索引修复仅限授权预览范围，拒绝源文件和索引并发修�
     expect(result).toMatchObject({ code: 0, data: { checked: 3 } })
     expect(JSON.stringify(result)).not.toMatch(/索引不一致|PRIVATE_/)
     expect((await api('health/preview', {})).data.changes).toEqual([])
-    expect(await workspace.read(blog)).toBe(edited)
+    expect(await workspace.read(path)).toBe(edited)
     expect(await workspace.read('notes/old.md')).toBe('PRIVATE_NEW')
     expect(await workspace.read('.lazynote/state.json')).toContain('PRIVATE_NEW')
-    expect(await workspace.read('.lazynote/state.json')).not.toMatch(/已移除|旧博客|PRIVATE_OLD/)
+    expect(await workspace.read('.lazynote/state.json')).not.toMatch(/已移除|旧文|PRIVATE_OLD/)
   }
   finally {
     api.close()
@@ -199,15 +198,16 @@ test('历史按文稿和修订读取；拒绝穿越、符号链接和已被篡�
 test('未登记的归档不得自动认领，损坏的索引也不得被空索引覆盖', /** Unowned archives need evidence and manual recovery.
  * @returns {Promise<void>} A damaged index never authorizes owner replacement.
  */ async () => {
-  await writeFile(join(workspace.root, 'drafts/lost.md'), '旧博客')
-  await workspace.blog('drafts/lost.md')
-  await rm(join(workspace.root, '.lazynote/state.json'))
+  await workspace.preserve(randomUUID(), '旧版本')
+  await mkdir(join(workspace.root, 'links/2021/01'), { recursive: true })
+  await writeFile(join(workspace.root, 'links/2021/01/lost.md'), '未登记的旧收藏')
+  await rm(join(workspace.root, '.lazynote/state.json'), { force: true })
   /** No index entry remains to prove ownership.
    * @type {Function} */
   const api = await client()
   try {
     expect((await api('health')).data.issues).toContainEqual(expect.objectContaining({
-      kind: '索引冲突', path: expect.stringMatching(/blogs\/.*lost\.md/),
+      kind: '索引冲突', path: 'links/2021/01/lost.md',
     }))
     expect((await api('health/preview', {})).code).toBe(409)
     expect(await workspace.read('.lazynote/state.json')).toBeNull()

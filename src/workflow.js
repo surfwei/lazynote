@@ -26,16 +26,20 @@ export function normalizeLink(line) {
 
 /** Rewrite local Markdown/HTML attachments and cover paths without rewriting prose.
  * @param {string} text Authored Markdown.
- * @param {string} prefix Relative route back to the content root.
- * @param {string} [sourceDirectory] Slash-separated original directory relative to that root.
- * @param {Set<string>} [paths] Collect decoded local targets for filesystem symlink validation.
+ * @param {string} source Current workspace-relative file path.
+ * @param {string} destination New file path, or the current path for backlink edits.
+ * @param {Set<string>} paths Collect decoded local targets for filesystem symlink validation.
+ * @param {Map<string,string>} moves Current file moves keyed by workspace path (including extensionless names).
  * @returns {string} Markdown whose relative references retain the same targets.
  * @throws {Error} Rejects ambiguous local reference syntax before destructive changes.
  */
-export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
+export function relocateReferences(text, source, destination, paths, moves) {
+  /** Relative route back to the workspace root.
+   * @type {string} */
+  const prefix = '../'.repeat(destination.split('/').length - 1)
   /** Source directory names are filesystem text, not yet URL encoded.
    * @type {string[]} */
-  const directory = sourceDirectory === '.' ? [] : sourceDirectory.split('/').map(encodeURIComponent)
+  const directory = source.split('/').slice(0, -1).map(encodeURIComponent)
   /** Relocate one reference, leaving explicit protocols and fragment links alone.
    * @param {string} target Original target.
    * @returns {string} Relocated target.
@@ -65,7 +69,7 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
       if (part === '..') {
         if (!parts.length)
           throw new Error('附件引用包含不安全的上级路径，请先改为工作区内路径')
-        paths?.add(decodeURIComponent(parts.join('/')))
+        paths.add(decodeURIComponent(parts.join('/')))
         parts.pop()
       }
       else if (part !== '.')
@@ -74,19 +78,21 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
     /** Reuse normalized paths for both output and filesystem checks.
      * @type {string} */
     const relative = parts.join('/')
-    if (relative)
-      paths?.add(decodeURIComponent(relative))
-    return prefix + relative + target.slice(path.length)
+    /** A link can point at a document being moved in the same operation.
+     * @type {string} */
+    const decoded = decodeURIComponent(relative)
+    /** Preserve unrelated references verbatim during an incoming-link edit.
+     * @type {string|undefined} */
+    const redirected = moves.get(decoded)
+    if (!redirected && source === destination)
+      return target
+    if (decoded)
+      paths.add(decoded)
+    /** Escape path segments individually, never directory separators.
+     * @type {string} */
+    const next = redirected ? redirected.split('/').map(encodeURIComponent).join('/').replaceAll('(', '%28').replaceAll(')', '%29') : relative
+    return prefix + next + target.slice(path.length)
   }
-  /** Current offsets value.
- * @type {number[]}
- */
-  const offsets = [0]
-  for (/** Current match value.
- * @type {RegExpExecArray}
- */
-    const match of text.matchAll(/\n/g))
-    offsets.push(match.index + 1)
   /** Literal code and metadata regions that must remain byte-identical.
    * @type {{start: number; end: number}[]} */
   const protectedRanges = []
@@ -98,10 +104,17 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
     throw new Error('文章 YAML 头部未闭合，无法安全重定位附件')
   if (front)
     protectedRanges.push({ start: 0, end: front[0].length })
-  for (/** Current token value.
- * @type {import('markdown-it').Token}
- */
-    const token of markdown.parse(text, {})) {
+  /** YAML contents must not alter the Markdown parser's block structure.
+   * @type {string} */
+  const body = text.slice(front?.[0].length ?? 0)
+  /** Map line numbers in the body to offsets in the complete source.
+   * @type {number[]} */
+  const offsets = [text.length - body.length]
+  for (/** Each following line starts after the newline.
+   * @type {RegExpExecArray} */ const match of body.matchAll(/\n/g))
+    offsets.push(offsets[0] + match.index + 1)
+  for (/** Fenced and indented examples remain literal, even in a downloaded article.
+   * @type {import('markdown-it').Token} */ const token of markdown.parse(body, {})) {
     if (['fence', 'code_block'].includes(token.type) && token.map)
       protectedRanges.push({ start: offsets[token.map[0]], end: offsets[token.map[1]] ?? text.length })
   }
@@ -181,7 +194,7 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
    * @param {number} start First destination offset.
    * @returns {void} Records a safe replacement or rejects ambiguous syntax.
    */
-  function destination(start) {
+  function replaceDestination(start) {
     if (protectedAt(start))
       return
       /** Current parsed value.
@@ -223,14 +236,52 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
     while (text[start - 1] === '\\')
       start--
     if (!protectedAt(match.index) && (match.index - start) % 2 === 0)
-      destination(match.index + match[0].length)
+      replaceDestination(match.index + match[0].length)
   }
   for (/** Current match value.
  * @type {RegExpExecArray}
  */
     const match of text.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*/gm)) {
     if (!protectedAt(match.index))
-      destination(match.index + match[0].length)
+      replaceDestination(match.index + match[0].length)
+  }
+  for (/** Bare wiki names are independent of directories; only explicit paths can move.
+   * @type {RegExpExecArray} */ const match of text.matchAll(/\[\[([^\[\]|\r\n]+)(?:\|[^\[\]\r\n]*)?\]\]/g)) {
+    if (protectedAt(match.index) || text[match.index - 1] === '\\')
+      continue
+    /** Wiki paths are literal, never URL-decoded.
+     * @type {string} */
+    const name = match[1].trim()
+    if (!name.includes('/'))
+      continue
+    /** A non-relative wiki path already starts at the workspace root.
+     * @type {boolean} */
+    const relative = /^\.\.?\//.test(name)
+    /** Resolve parents explicitly rather than clamping path traversal to the root.
+     * @type {string[]} */
+    const parts = relative ? source.split('/').slice(0, -1) : []
+    for (/** Only literal path separators delimit wiki names.
+     * @type {string} */ const segment of name.split('/')) {
+      if (segment === '..') {
+        if (!parts.pop())
+          throw new Error('笔记引用超出工作区')
+      }
+      else if (segment !== '.')
+        parts.push(segment)
+    }
+    /** Preserve the alias and surrounding whitespace.
+     * @type {string} */
+    const path = parts.join('/')
+    /** Keep workspace-root links stable except when the target is itself moving.
+     * @type {string} */
+    const next = moves.get(path) ?? (relative && source !== destination ? path : name)
+    if (next !== name) {
+      paths.add(path)
+      /** Only replace the matched target, not the display label.
+       * @type {number} */
+      const start = match.index + match[0].indexOf(name)
+      changes.push({ start, end: start + name.length, value: next })
+    }
   }
   for (/** Limit attribute rewriting to real HTML tags, not prose containing src="...".
    * @type {RegExpExecArray}
@@ -305,10 +356,10 @@ export function relocateReferences(text, prefix, sourceDirectory = '.', paths) {
           walk(token.children)
       }
     }
-    walk(markdown.parse(source, {}))
+    walk(markdown.parse(source.replace(frontMatter, ''), {}))
     return result
   }
-  if (JSON.stringify(targets(text).map(move)) !== JSON.stringify(targets(output)))
+  if (JSON.stringify(targets(text).map(move).map(markdown.normalizeLink)) !== JSON.stringify(targets(output)))
     throw new Error('附件引用无法无损重定位；请先改用明确的 Markdown 或 HTML 引用')
   return output
 }

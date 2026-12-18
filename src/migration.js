@@ -1,24 +1,26 @@
 import { randomUUID } from 'node:crypto'
-import { link, lstat, mkdir, readdir, unlink } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { lstat, mkdir, readdir } from 'node:fs/promises'
 import { parse as parseEnv } from 'dotenv'
-import { parse, stringify } from 'yaml'
-import { sourceMarker } from './documents.js'
+import { isMap, parse, parseDocument, stringify } from 'yaml'
+import { registerMove, relocateDocument, sourceMarker } from './documents.js'
 import { frontMatter } from './front-matter.js'
-import { readTaxonomy, taxonomyIndex, termKey } from './taxonomy.js'
+import { parseSettings } from './settings.js'
+import { taxonomyIndex, termKey, validateTaxonomy } from './taxonomy.js'
 import { workspaceTemplates } from './templates.js'
-import { relocateReferences } from './workflow.js'
+import { isBookmarkPath } from './workspace-files.js'
+import { withArticleMetadata } from './workspace.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
 /** @typedef {import('./shared.js').StoredRecord} RecordEntry */
 /** @typedef {{source:string,raw:string,id:string}} Original */
+/** @typedef {{source:string,raw:string,output:string}} ConfigEdit */
 /** @typedef {{spellings:Map<string,string>,disabled:Set<string>,dictionary:Map<string,import('./taxonomy.js').Term>}} TagReview */
 
-/** Only this existing file can change in place. All other destinations must be new.
+/** Preserve the original index independently of any migrated settings.
  * @type {string} */
 const indexPath = '.lazynote/state.json'
 
-/** Known non-draft entries belonging to the old or current workspace.
+/** Known entries belonging to the old or current workspace; never enter these trees.
  * @type {Set<string>} */
 const reserved = new Set([
   'links.md', 'readme.md', 'todos.md', 'publish.txt', '.env', '.lazynote', '.git', '.github',
@@ -120,11 +122,12 @@ function modelProfile(env, lines) {
 /** Back up every original before publishing any destination or changing the index.
  * @param {Workspace} workspace Locked migration target.
  * @param {string|null} index Exact legacy index, or absent.
- * @param {Original[]} originals Drafts to remove only after persistence.
+ * @param {Original[]} originals Legacy originals to remove only after persistence.
  * @param {Map<string,string>} additions New paths and their complete contents.
+ * @param {ConfigEdit[]} edits Existing configuration to back up before replacing it.
  * @returns {Promise<string>} Private recovery folder relative to the workspace.
  */
-async function backup(workspace, index, originals, additions) {
+async function backup(workspace, index, originals, additions, edits) {
   /** One immutable namespace per application, separate from document history.
    * @type {string} */
   const directory = `.lazynote/backups/migrate-${randomUUID()}`
@@ -133,6 +136,9 @@ async function backup(workspace, index, originals, additions) {
     await workspace.exclusive(`${directory}/${indexPath}`, index)
   for (/** Mirror the original location for a direct restore.
    * @type {Original} */ const { source, raw } of originals)
+    await workspace.exclusive(`${directory}/${source}`, raw)
+  for (/** Existing grouped configuration also needs a recoverable exact copy.
+   * @type {ConfigEdit} */ const { source, raw } of edits)
     await workspace.exclusive(`${directory}/${source}`, raw)
   await workspace.exclusive(`${directory}/manifest.json`, JSON.stringify({
     index: index !== null,
@@ -159,23 +165,54 @@ async function inspect(workspace, path) {
   }
 }
 
-/** Publish an entire draft or configuration at once, without replacing an editor's new file.
- * @param {Workspace} workspace Locked workspace.
- * @param {string} path New relative destination.
- * @param {string} content Complete migrated bytes.
- * @returns {Promise<void>} Resolves after exclusive publication and staging cleanup.
+/** Plan only known retired keys; never rewrite unrelated configuration.
+ * @param {Workspace} workspace Guarded legacy files.
+ * @param {ConfigEdit[]} edits Exact old and new revisions for the apply step.
+ * @param {string[]} lines Human-readable migration evidence.
+ * @returns {Promise<{settings?:string,taxonomy:import('./taxonomy.js').Taxonomy}>} Validated view before installation.
  */
-async function install(workspace, path, content) {
-  /** Temporary sibling keeps the atomic no-clobber link on the same filesystem.
-   * @type {string} */
-  const stage = `${dirname(path)}/.migrate-${randomUUID()}`
-  await workspace.exclusive(stage, content)
-  try {
-    await link(await workspace.safePath(stage), await workspace.safePath(path))
+async function configuration(workspace, edits, lines) {
+  /** Only needed if a retired homepage prevents loading the index.
+   * @type {string|undefined} */
+  let settings
+  /** Missing dictionary is equivalent to an empty dictionary.
+   * @type {import('./taxonomy.js').Taxonomy} */
+  let taxonomy = validateTaxonomy({})
+  for (/** No model credentials or arbitrary YAML documents participate.
+   * @type {string} */ const source of ['config/settings.yml', 'config/taxonomy.yml']) {
+    /** Capture complete original bytes for backup and concurrency checks.
+     * @type {string|null} */
+    const raw = await workspace.read(source)
+    if (raw === null)
+      continue
+    /** Keep comments and the ordering of the remaining fields.
+     * @type {import('yaml').Document} */
+    const document = parseDocument(raw, { prettyErrors: false })
+    if (document.errors.length || document.warnings.length || !isMap(document.contents))
+      throw new Error(`${source} 必须是有效的 YAML 键值映射`)
+    if (source === 'config/settings.yml') {
+      /** Replace only pages removed from the reader.
+       * @type {unknown} */
+      const home = document.get('home')
+      if (home !== 'blogs' && home !== 'categories')
+        continue
+      document.set('home', home === 'blogs' ? 'notes' : 'tags')
+      settings = document.toString()
+      parseSettings(settings)
+      lines.push(`配置：更新 ${source} 首页 ${home} → ${document.get('home')}`)
+    }
+    else {
+      /** Validation still rejects unknown keys, malformed tags and alias conflicts.
+       * @type {boolean} */
+      const changed = document.delete('categories')
+      taxonomy = validateTaxonomy(document.toJS())
+      if (!changed)
+        continue
+      lines.push(`配置：移除 ${source} 中的 categories，保留标签词典`)
+    }
+    edits.push({ source, raw, output: document.toString() })
   }
-  finally {
-    await unlink(await workspace.safePath(stage))
-  }
+  return { settings, taxonomy }
 }
 
 /** Inspect an old workspace without initializing it or loading model services.
@@ -191,13 +228,19 @@ export async function migrate(workspace, apply = false) {
   const index = await workspace.read(indexPath)
   if (index === null && !(await inspect(workspace, 'links.md'))?.isFile())
     throw new Error('未找到旧工作区，请在含 links.md 或 .lazynote/state.json 的内容目录运行')
-  /** Legacy index includes the original time zone and archive ownership.
-   * @type {import('./shared.js').State} */
-  const state = await workspace.state()
-  /** Never include configuration values in the report.
+  /** Never include credentials or arbitrary metadata in the report.
    * @type {string[]} */
   const lines = [`${apply ? '迁移' : '迁移预览'}：${workspace.root}`]
-  /** Existing root drafts lacking a marker still own their paths.
+  /** Obsolete grouped preferences are replaced only after exact backups.
+   * @type {ConfigEdit[]} */
+  const edits = []
+  /** Preview and apply validate the same effective settings.
+   * @type {Awaited<ReturnType<typeof configuration>>} */
+  const { settings, taxonomy } = await configuration(workspace, edits, lines)
+  /** Legacy index includes the original time zone and archive ownership.
+   * @type {import('./shared.js').State} */
+  const state = await workspace.state(settings)
+  /** Existing root originals lacking a marker still own their paths.
    * @type {Map<string,RecordEntry>} */
   const owners = new Map()
   /** Source bytes remain the revision guard until the last cleanup step.
@@ -209,11 +252,11 @@ export async function migrate(workspace, apply = false) {
   /** Report all collisions before performing any destructive work.
    * @type {string[]} */
   const conflicts = []
-  /** Old workspaces did not require dedicated note, draft or attachment trees.
+  /** Old workspaces did not require dedicated content or attachment trees.
    * @type {string[]} */
   const directories = []
   for (/** New content directories, never arbitrary paths from user metadata.
-   * @type {string} */ const path of ['notes', 'drafts', 'assets']) {
+   * @type {string} */ const path of ['notes', 'links', 'assets']) {
     /** Reject a regular file or symlink in place of an authoring tree.
      * @type {import('node:fs').Stats|null} */
     const existing = await inspect(workspace, path)
@@ -225,10 +268,7 @@ export async function migrate(workspace, apply = false) {
       conflicts.push(`目录冲突：${path}`)
     }
   }
-  /** Read-only lookup; migration never promotes or normalizes terms.
-   * @type {import('./taxonomy.js').Taxonomy} */
-  const taxonomy = await readTaxonomy(workspace)
-  /** Track spelling variants across old drafts and archives.
+  /** Track spelling variants across old originals and current records.
    * @type {TagReview} */
   const review = {
     spellings: new Map(),
@@ -237,11 +277,14 @@ export async function migrate(workspace, apply = false) {
   }
   for (/** Only owned archives supply historical terms; never move or refresh them.
    * @type {import('./shared.js').StoredRecord} */ const record of Object.values(state.records)) {
-    if (record.archivePath && ['article', 'link'].includes(record.kind))
+    if (record.kind === 'link' && isBookmarkPath(record.archivePath))
       diagnose(lines, review, record.archivePath, await workspace.read(record.archivePath), record.tags)
-    else if (record.kind === 'article' && !record.archivePath)
+    else if (!record.archivePath && (record.kind === 'note' || !record.source?.includes('/')))
       owners.set(record.source, record)
   }
+  /** Preserve cross-references between old originals moving into notes together.
+   * @type {Map<string,string>} */
+  const moves = new Map()
   for (/** Legacy drafts lived at the root, not in arbitrary nested folders.
    * @type {import('node:fs').Dirent} */ const entry of await readdir(workspace.root, { withFileTypes: true })) {
     /** Preserve authored filename case and spelling.
@@ -260,10 +303,10 @@ export async function migrate(workspace, apply = false) {
       lines.push(`未知文件，保留原位：${name}`)
       continue
     }
-    /** Root-relative path of the new draft.
+    /** Former unpublished originals must never acquire implicit publication or AI consent.
      * @type {string} */
-    const destination = `drafts/${name}`
-    lines.push(`草稿：${name} → ${destination}`)
+    const destination = `notes/${name}`
+    lines.push(`笔记：${name} → ${destination}（private: true，ai: false）`)
     diagnose(lines, review, name, raw, owners.get(name)?.tags)
     try {
       if (owners.has(destination) || await inspect(workspace, destination)) {
@@ -278,15 +321,28 @@ export async function migrate(workspace, apply = false) {
         conflicts.push(`草稿标识冲突：${name}，请检查标识及原件`)
         continue
       }
-      /** Relocate attachments without rewriting code examples or unrelated metadata.
-       * @type {string} */
-      const moved = relocateReferences(raw, '../')
       originals.push({ source: name, raw, id })
-      additions.set(destination, moved)
-      state.records[id] = workspace.record(state, id, 'article', destination, moved, undefined, taxonomy)
+      registerMove(moves, name, destination)
+      state.records[id] = workspace.record(state, id, 'note', destination, raw, undefined, taxonomy)
     }
     catch (error) {
       conflicts.push(`迁移冲突：${name} → ${destination}：${error.message}`)
+    }
+  }
+  for (/** Resolve links only when all migration targets are known.
+   * @type {Original} */ const { source, raw, id } of originals) {
+    try {
+      /** New destination that cannot replace an existing file.
+       * @type {string} */
+      const destination = moves.get(source)
+      /** Preserve attachment semantics and explicitly deny both permissions.
+       * @type {string} */
+      const moved = withArticleMetadata(await relocateDocument(workspace, raw, source, destination, moves), { private: true, ai: false })
+      additions.set(destination, moved)
+      state.records[id] = workspace.record(state, id, 'note', destination, moved, undefined, taxonomy)
+    }
+    catch (error) {
+      conflicts.push(`迁移冲突：${source}：${error.message}`)
     }
   }
   /** The caller's environment is not necessarily the workspace's configuration.
@@ -297,7 +353,11 @@ export async function migrate(workspace, apply = false) {
     if (!path.startsWith('config/'))
       continue
     if (await workspace.read(path) !== null) {
-      lines.push(`配置：保留 ${path}`)
+      if (!edits.some(/** Rewritten preferences already have a specific diagnostic.
+       * @param {ConfigEdit} edit Existing replacement.
+       * @returns {boolean} Whether this file changes.
+       */ edit => edit.source === path))
+        lines.push(`配置：保留 ${path}`)
       continue
     }
     lines.push(`配置：新增 ${path}`)
@@ -310,7 +370,7 @@ export async function migrate(workspace, apply = false) {
   }
   else if (!apply)
     lines.push('未写入；核对后运行 lazynote migrate --apply。')
-  else if (!additions.size && !directories.length)
+  else if (!additions.size && !directories.length && !edits.length)
     lines.push('无需迁移。')
   else {
     await workspace.lock('write', /** Save sources and their index before removing any old drafts.
@@ -320,11 +380,14 @@ export async function migrate(workspace, apply = false) {
         throw new Error('索引或配置已更改，请重新预览')
       /** Always report where to recover originals after a partial failure.
        * @type {string} */
-      const directory = await backup(workspace, index, originals, additions)
+      const directory = await backup(workspace, index, originals, additions, edits)
       lines.push(`备份：${directory}`)
       /** Before the index commits, remove only our own unchanged additions on failure.
        * @type {string[]} */
       const installed = []
+      /** Existing configuration can be rolled back only before the index commit.
+       * @type {number} */
+      let changed = 0
       try {
         for (/** The new draft's history must follow its original identity.
          * @type {Original} */ const { source, raw, id } of originals) {
@@ -335,32 +398,45 @@ export async function migrate(workspace, apply = false) {
         for (/** Do not follow a new symlink or replace a concurrently created file.
          * @type {string} */ const path of directories)
           await mkdir(await workspace.safePath(path))
-        for (/** New drafts and grouped configuration.
+        for (/** New private notes and grouped configuration.
          * @type {[string,string]} */ const [path, content] of additions) {
-          await install(workspace, path, content)
+          await workspace.atomic(path, content, null)
           installed.push(path)
+        }
+        for (/** Do not overwrite an intervening edit, even a formatting change.
+         * @type {ConfigEdit} */ const { source, raw, output } of edits) {
+          await workspace.atomic(source, output, raw)
+          changed++
         }
         if (await workspace.read(indexPath) !== index || await workspace.read('.env') !== env)
           throw new Error('索引或配置已更改，请重新预览')
         if (originals.length) {
           await workspace.saveState(state)
           installed.length = 0
+          changed = 0
           for (/** Never discard a concurrent edit or remove an original whose new copy vanished.
            * @type {Original} */ const { source, raw } of originals) {
             /** A subsequent editor replacement must remain untouched.
              * @type {string} */
-            const target = `drafts/${source}`
+            const target = `notes/${source}`
             if (await workspace.read(target) !== additions.get(target))
               throw new Error(`目标发生变化：${target}`)
-            await workspace.replaceSource(source, raw, null)
+            await workspace.atomic(source, null, raw)
           }
         }
       }
       catch (error) {
+        while (changed) {
+          /** Restore only unchanged migration output.
+           * @type {ConfigEdit} */
+          const { source, raw, output } = edits[--changed]
+          if (await workspace.read(source) === output)
+            await workspace.atomic(source, raw, output)
+        }
         for (/** Partial copies published before index commit; leave user edits alone.
          * @type {string} */ const path of installed) {
           if (await workspace.read(path) === additions.get(path))
-            await workspace.replaceSource(path, additions.get(path), null)
+            await workspace.atomic(path, null, additions.get(path))
         }
         throw new Error(`迁移中断：${error.message}；请对照备份恢复：${directory}`)
       }

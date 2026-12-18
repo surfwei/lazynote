@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
 
-import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
 import process from 'node:process'
 import { version } from './version.js'
 
@@ -10,18 +8,14 @@ import { version } from './version.js'
  */
 const usage = `用法：lazynote <命令>
 
-  init [--template] 补齐工作区；--template 为新词典添加基础分类，不覆盖已有配置
-  sync          从最近工作区整理待收藏网址、归档、笔记、草稿及标签引用
-  migrate [--apply] 预览旧草稿与配置；仅 --apply 备份后迁移
-  add [url] [--now]  记录网址，省略网址时读取剪贴板；--now 仅立即整理此条
-  link [--retry] 收藏资源；--retry 仅补全已收藏项的元数据、正文或标签
-  link --refresh 文件  为指定已收藏文章重新获取正文，不调用 AI
-  tag 文件      为指定笔记、草稿或已归档文章生成标签，不归档
-  tag --drafts|--missing|--outdated [--apply]  预览草稿、缺失或过期标签；确认后加 --apply 执行
-  blog 文件 [--tag]  归档草稿或复制笔记；仅 --tag 先打标签，成功后才移走草稿
-  archive       仅刷新已归档文章的本地正文和标签
-  check         只读检查分类、标签、重复内容、附件和索引
-  taxonomy      查看主分类、规范标签、别名与转正门槛
+  init          补齐工作区，不覆盖已有配置
+  sync          收藏网址、增量打标签、按年月归档并更新索引
+  migrate [--apply] 预览旧版根目录文稿与配置；仅 --apply 备份后迁移
+  link          保存 links.md 中的网址到 links/，尝试抓取公开信息和文章正文，不调用 AI
+  tag 文件      为指定笔记或收藏重新生成标签，不归档
+  archive       将笔记按创建日期、收藏按收藏日期移入各自的年月目录，不联网
+  check         只读检查标签、重复内容、附件和索引
+  taxonomy      查看规范标签、别名与转正门槛
   tags [pending|check]  查看标签引用与别名；pending 看候选，check 定位质量问题
   tags normalize [--apply [修订]]  预览确定别名与近义建议；仅应用确定别名
   tags rename 原词 新词 [--apply [修订]]  预览改名，保留原地址
@@ -35,39 +29,18 @@ const usage = `用法：lazynote <命令>
 
 在内容目录中执行；可使用 LAZYNOTE_ROOT 指定内容目录。
 文件可指定相对路径或唯一文件名，可省略 .md；重名时请指定路径。
+sync 会将新增或正文变化的内容发送给模型。private: true 只禁止公开；ai: false 禁止 AI 处理。
 使用 lazynote --help 查看帮助。`
 
-/** Read the system clipboard only for an explicit URL-less add command.
- * @returns {string} Plain text to validate as a single URL.
- * @throws {Error} Offers direct entry without printing clipboard bytes or subprocess output.
+/** Enable only the integrations that belong to an explicitly selected workflow.
+ * @param {string} root Resolved content directory, including parent discovery for sync.
+ * @param {string} command Validated command name.
+ * @returns {Promise<import('./workspace.js').Workspace>} Workspace with lazy provider and collector as needed.
  */
-function clipboardText() {
-  /** Invoke the system reader directly, without passing any input through a shell.
-   * @type {string[]} */
-  const [reader, ...args] = process.platform === 'darwin'
-    ? ['pbpaste']
-    : process.platform === 'win32'
-      ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']
-      : process.env.WAYLAND_DISPLAY
-        ? ['wl-paste', '--no-newline']
-        : ['xclip', '-selection', 'clipboard', '-out']
-  /** Bound clipboard size and waiting time if the desktop session is inaccessible.
-   * @type {import('node:child_process').SpawnSyncReturns<string>} */
-  const result = spawnSync(reader, args, { encoding: 'utf8', timeout: 3000, maxBuffer: 64 * 1024 })
-  if (result.error || result.status !== 0 || !result.stdout.trim())
-    throw new Error(`剪贴板为空或无法读取（${reader}），请直接使用 lazynote add <url>`)
-  return result.stdout
-}
-
-/** Resolve model settings only when an eligible file or resource needs generation.
- * @param {'tag'|'link'} command Whether public collection is also permitted.
- * @param {string} [root] Resolved sync root when invoked from a nested directory.
- * @returns {Promise<import('./shared.js').Services>} Lazy provider, plus the collector for intake only.
- */
-async function tagServices(command, root) {
-  /** Bind the provider to this command's workspace without touching unrelated content.
-   * @type {[typeof import('./workspace.js'),typeof import('./config.js')]} */
-  const [{ Workspace }, { workspaceRoot }] = await Promise.all([import('./workspace.js'), import('./config.js')])
+async function commandWorkspace(root, command) {
+  /** Load file handling only after argument validation.
+   * @type {typeof import('./workspace.js')} */
+  const { Workspace } = await import('./workspace.js')
   /** Resolve once, so a failed provider cannot silently change during a batch.
    * @type {Promise<import('./shared.js').Tagger>|undefined} */
   let selected
@@ -80,28 +53,35 @@ async function tagServices(command, root) {
     const [{ readModelConfig }, { createTagger }] = await Promise.all([import('./models.js'), import('./ai.js')])
     /** Configuration is always relative to the workspace, not the CLI installation.
      * @type {import('./shared.js').ModelConfig|null} */
-    const config = await readModelConfig(new Workspace(root ?? workspaceRoot()))
+    const config = await readModelConfig(workspace)
     if (!config)
       throw new Error('模型 API 未配置，请检查工作区 config/models.yml 和 .env 中的密钥与模型名称')
     return createTagger(config)
   }
-  return {
-    tagger: /** Forward only the selected text and its classification policy.
-     * @param {import('./shared.js').TagInput} input Selected source.
-     * @param {import('./shared.js').ClassificationOptions} [options] Dictionary and protections.
-     * @returns {ReturnType<import('./shared.js').Tagger>} Validated result.
-     */ async (input, options) => {
-        selected ??= select()
-        return (await selected)(input, options)
-      },
-    collector: command === 'link'
-      ? /** Only an actual public fetch needs the extraction stack.
-         * @param {string} url New entry or selected incomplete bookmark.
-         * @param {Parameters<import('./shared.js').Collector>[1]} options Resource overrides.
-         * @returns {ReturnType<import('./shared.js').Collector>} Public material.
-         */ async (url, options) => (await import('./collector.js')).collectPublicResource(url, options)
-      : undefined,
+  /** Resolve the provider after permission and freshness checks, never during collection.
+   * @param {import('./shared.js').TagInput} input Selected source.
+   * @param {import('./shared.js').ClassificationOptions} [options] Dictionary and protections.
+   * @returns {ReturnType<import('./shared.js').Tagger>} Validated result.
+   */
+  async function tagger(input, options) {
+    selected ??= select()
+    return (await selected)(input, options)
   }
+  /** Only an actual public fetch needs the extraction stack.
+   * @param {string} url New entry.
+   * @param {Parameters<import('./shared.js').Collector>[1]} options Resource overrides.
+   * @returns {ReturnType<import('./shared.js').Collector>} Public material.
+   */
+  async function collector(url, options) {
+    return (await import('./collector.js')).collectPublicResource(url, options)
+  }
+  /** Use the same guarded file reader for the provider and content.
+   * @type {import('./workspace.js').Workspace} */
+  const workspace = new Workspace(root, {
+    tagger: command === 'tag' || command === 'sync' ? tagger : undefined,
+    collector: command === 'link' || command === 'sync' ? collector : undefined,
+  })
+  return workspace
 }
 
 /** Print the result of one completed operation.
@@ -155,8 +135,8 @@ async function main() {
     if (process.argv.length !== 3)
       throw new Error(usage)
     /** No content command may run until an existing workspace has been selected.
-     * @type {[typeof import('./config.js'),typeof import('./workspace.js')]} */
-    const [{ existingRoot }, { Workspace }] = await Promise.all([import('./config.js'), import('./workspace.js')])
+     * @type {typeof import('./config.js')} */
+    const { existingRoot } = await import('./config.js')
     /** The root of the nearest workspace also owns its model configuration.
      * @type {string|null} */
     const root = await existingRoot(true)
@@ -165,7 +145,7 @@ async function main() {
     /** Bind both intake and model selection to the resolved workspace.
      * @type {typeof import('./sync.js')} */
     const { sync } = await import('./sync.js')
-    if (!await sync(new Workspace(root, await tagServices('link', root))))
+    if (!await sync(await commandWorkspace(root, command)))
       process.exitCode = 1
     return
   }
@@ -209,12 +189,6 @@ async function main() {
    * @type {string|undefined}
    */
   const file = process.argv[3]
-  /** Explicit network-only body upgrade, independent from tag model configuration.
-   * @type {boolean} */
-  const refresh = command === 'link' && file === '--refresh'
-  /** The refresh flag accepts exactly one non-option Markdown archive path.
-   * @type {string|undefined} */
-  const refreshFile = refresh ? process.argv[4] : undefined
   if (command === 'taxonomy') {
     if (process.argv.length !== 3)
       throw new Error(usage)
@@ -273,78 +247,12 @@ async function main() {
     console.log(tagSummary(await readTagReport(new Workspace(workspaceRoot())), file))
     return
   }
-  if (command === 'add') {
-    /** Immediate collection is opt-in, with or without a URL argument.
-     * @type {boolean} */
-    const now = process.argv.at(-1) === '--now'
-    /** Exclude the optional trailing flag before deciding whether to access the clipboard.
-     * @type {number} */
-    const positional = process.argv.length - (now ? 4 : 3)
-    if (positional > 1 || (positional === 1 && file.startsWith('-')))
-      throw new Error(usage)
-    /** Ordinary capture does not require model settings.
-     * @type {[typeof import('./config.js'), typeof import('./workspace.js')]} */
-    const [{ workspaceRoot }, { Workspace }] = await Promise.all([import('./config.js'), import('./workspace.js')])
-    /** The explicit content root is also the destination reported to callers.
-     * @type {Workspace} */
-    const workspace = new Workspace(workspaceRoot(), now ? await tagServices('link') : {})
-    /** The source stays pending by default; immediate collection reports its own outcome.
-     * @type {import('./shared.js').OperationReport|null} */
-    const report = await workspace.add(positional ? file : clipboardText(), { now })
-    if (!report) {
-      console.log(`已记录到 ${join(workspace.root, 'links.md')}；运行 lazynote link 整理。`)
-      return
-    }
-    printReport(`${workspace.root} · 链接收藏`, report)
-    if (report.failed) {
-      console.error('请检查 links.md 中的待收藏网址，排除原因后运行 lazynote link 重试。')
-      process.exitCode = 1
-    }
-    return
-  }
-  if (command === 'tag' && (file === '--drafts' || file === '--missing' || file === '--outdated')) {
-    /** Only a single trailing confirmation flag may send a batch.
-     * @type {boolean} */
-    const apply = process.argv[4] === '--apply'
-    if (process.argv.length !== (apply ? 5 : 4))
-      throw new Error(usage)
-    /** Batch work never loads a collector or reads URLs from documents.
-     * @type {[typeof import('./config.js'),typeof import('./workspace.js'),typeof import('./batch-tag.js')]} */
-    const [{ workspaceRoot }, { Workspace }, { batchTag }] = await Promise.all([
-      import('./config.js'), import('./workspace.js'), import('./batch-tag.js'),
-    ])
-    /** A preview has no provider and returns no execution report.
-     * @type {import('./shared.js').OperationReport|null} */
-    const report = await batchTag(new Workspace(workspaceRoot(), apply ? await tagServices('tag') : {}), file, apply)
-    if (report) {
-      printReport('批量打标签', report)
-      if (report.failed)
-        process.exitCode = 1
-    }
-    return
-  }
-  /** Classification on archive is opt-in and must follow the selected source.
-   * @type {boolean} */
-  const tagBlog = command === 'blog' && process.argv[4] === '--tag'
-  if (command === 'tag' || command === 'blog') {
-    if (process.argv.length !== (tagBlog ? 5 : 4) || !file || file.startsWith('-'))
+  if (command === 'tag') {
+    if (process.argv.length !== 4 || !file || file.startsWith('-'))
       throw new Error(usage)
   }
   else if (command === 'publish') {
     if (!file || file.startsWith('-') || !(process.argv.length === 4 || (process.argv.length === 5 && process.argv[4] === '--preview')))
-      throw new Error(usage)
-  }
-  else if (command === 'link') {
-    if (refresh) {
-      if (process.argv.length !== 5 || !refreshFile || refreshFile.startsWith('-'))
-        throw new Error(usage)
-    }
-    else if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--retry')) {
-      throw new Error(usage)
-    }
-  }
-  else if (command === 'init') {
-    if (process.argv.length !== 3 && !(process.argv.length === 4 && file === '--template'))
       throw new Error(usage)
   }
   else if (command === 'web' || command === 'setting') {
@@ -355,24 +263,15 @@ async function main() {
     await start(command, process.argv.slice(3))
     return
   }
-  else if (command !== 'archive' || process.argv.length !== 3) {
+  else if (!['init', 'link', 'archive'].includes(command) || process.argv.length !== 3) {
     throw new Error(usage)
   }
-  /** File operations initialize only after an explicit content operation was selected.
-   * @type {[typeof import('./config.js'), typeof import('./workspace.js')]}
-   */
-  const [{ workspaceRoot }, { Workspace }] = await Promise.all([import('./config.js'), import('./workspace.js')])
-  /** Load only the public collector for body refetch; never import AI or read model settings.
-   * @type {import('./shared.js').Services} */
-  const services = refresh
-    ? { collector: (await import('./collector.js')).collectPublicResource }
-    : command === 'tag' || command === 'link' || tagBlog
-      ? await tagServices(tagBlog ? 'tag' : command)
-      : {}
-  /** Ordinary archival receives no network services and needs no model configuration.
-   * @type {Workspace}
-   */
-  const workspace = new Workspace(workspaceRoot(), services)
+  /** File operations use only the explicitly selected content root.
+   * @type {typeof import('./config.js')} */
+  const { workspaceRoot } = await import('./config.js')
+  /** No provider or collector is enabled for local operations.
+   * @type {import('./workspace.js').Workspace} */
+  const workspace = await commandWorkspace(workspaceRoot(), command)
   if (command === 'publish' && file) {
     /** Load the static exporter only for the explicitly selected publication command.
      * @type {typeof import('./publication.js')}
@@ -393,14 +292,14 @@ async function main() {
        * @type {string} */ const path of paths)
         console.log(`${label}：${path}`)
     }
-    console.log(`${preview ? '仅预览，未写入' : '已导出到'} ${file}：${result.notes} 篇笔记、${result.articles} 篇博客、${result.bookmarks} 条收藏。未提交或推送。`)
+    console.log(`${preview ? '仅预览，未写入' : '已导出到'} ${file}：${result.notes} 篇笔记、${result.bookmarks} 条收藏。未提交或推送。`)
     return
   }
   if (command === 'init') {
     /** Initialization reports each existing or newly created entry without replacing it.
      * @type {{created:string[],existing:string[]}}
      */
-    const result = await workspace.initialize({ template: file === '--template' })
+    const result = await workspace.initialize()
     for (/** Newly created template or internal directory.
      * @type {string} */ const path of result.created)
       console.log(`已创建：${path}`)
@@ -415,13 +314,12 @@ async function main() {
   const labels = {
     link: '链接收藏',
     tag: '打标签',
-    blog: '博客归档',
-    archive: '归档刷新',
+    archive: '年月归档',
   }
   /** Selected workflow label after argument validation.
    * @type {string}
    */
-  const label = refresh ? '正文重新获取' : labels[command]
+  const label = labels[command]
   console.log(`懒记 · 开始${label}`)
   /** Per-record failures yield a nonzero status while preserving failed sources.
    * @type {import('./shared.js').OperationReport}
@@ -429,28 +327,17 @@ async function main() {
   let report
   switch (command) {
     case 'link':
-      report = refresh
-        ? await workspace.refreshLink(refreshFile)
-        : await workspace.link({ retry: file === '--retry' })
+      report = await workspace.link()
       break
     case 'tag':
       report = await workspace.tag(file)
-      break
-    case 'blog':
-      report = await workspace.blog(file, { tag: tagBlog })
       break
     default:
       report = await workspace.archive()
   }
   printReport(label, report)
-  if (refresh && report.processed)
-    console.log('正文已更新，已有标签保留。可运行 lazynote tag 文件 更新标签。')
   if (report.failed) {
-    if (refresh)
-      console.error('检查单篇文章的归档路径和网址后运行 lazynote link --refresh 文件 重试。')
-    else if (command === 'link' && file === '--retry')
-      console.error('保留已有收藏，修复后运行 lazynote link --retry 继续补全。')
-    else if (command === 'link')
+    if (command === 'link')
       console.error('检查 links.md 中的待收藏网址，修复后运行 lazynote link 重试。')
     else if (command === 'archive')
       console.error('检查归档文件和标识，修复后运行 lazynote archive 重试。')

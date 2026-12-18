@@ -17,6 +17,14 @@ export function isMissing(error) {
   return (/** @type {NodeJS.ErrnoException} */ (error)).code === 'ENOENT'
 }
 
+/** Recognize only an intake file or a monthly bookmark, never another tree.
+ * @param {string|null} path Indexed workspace-relative path.
+ * @returns {boolean} Whether the path can hold a bookmark.
+ */
+export function isBookmarkPath(path) {
+  return typeof path === 'string' && /^links\/(?:\d{4}\/(?:0[1-9]|1[0-2])\/)?[^./\\][^/\\]*\.md$/i.test(path)
+}
+
 export class WorkspaceError extends Error {
   /** Attach an HTTP-safe status to a workspace failure.
  * @param {string} message User-facing workspace failure message.

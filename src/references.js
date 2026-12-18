@@ -59,12 +59,20 @@ function documentPath(base, target) {
   return parts.join('/')
 }
 
+/** Only managed paths can contribute targets or backlink evidence.
+ * @param {DocumentRecord} record Snapshot member.
+ * @returns {boolean} Whether this record lives in either managed tree.
+ */
+function managed(record) {
+  return /^(?:notes|links)\/.+\.md$/i.test(record.archivePath || record.source)
+}
+
 /** Resolve only against the caller's current snapshot, never the local filesystem.
  * @param {DocumentRecord[]} records Records visible to this reader or publication.
  * @returns {{resolve:(record:DocumentRecord, target:string, syntax:'markdown'|'wiki')=>Resolution, backlinks:(record:DocumentRecord)=>DocumentRecord[]}} Snapshot-bound lookup.
  */
 export function createReferences(records) {
-  /** Index the actual location, not an archived document's former draft name.
+  /** Index the actual location, not a bookmark's URL inbox path.
    * @type {Map<string, DocumentRecord|null>} */
   const paths = new Map()
   /** Bare wiki names must be unique across titles and filenames.
@@ -75,7 +83,7 @@ export function createReferences(records) {
     /** Only a live or archived document can be a file target.
      * @type {string} */
     const path = record.archivePath || record.source
-    if (!/^(?:notes|drafts|blogs|links)\/.+\.md$/i.test(path))
+    if (!managed(record))
       continue
     /** The explicit extension distinguishes the complete file name from an authored title.
      * @type {string} */
@@ -136,7 +144,7 @@ export function createReferences(records) {
         const body = source.kind === 'link'
           ? source.resourceType === 'article' ? source.collectedContent : ''
           : source.content
-        if (!body?.includes('['))
+        if (!managed(source) || !body?.includes('['))
           continue
         for (/** A Markdown paragraph, heading or table cell with inline text.
          * @type {import('markdown-it').Token} */ const block of scanner.parse(articleBody(body), {})) {

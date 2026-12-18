@@ -1,5 +1,5 @@
 /** Only canonical metadata from the caller's visible collection participates in discovery.
- * @typedef {Pick<import('./shared.js').NoteRecord, 'id'|'kind'|'tags'> & {category?:string|null}} TopicRecord
+ * @typedef {Pick<import('./shared.js').NoteRecord, 'id'|'kind'|'tags'>} TopicRecord
  */
 
 /** Keep the first occurrence of each identity in the caller's preferred order.
@@ -46,7 +46,7 @@ export function frequentTopics(records) {
 export function groupRecords(records) {
   /** Per-kind buckets, in the same order on a topic and in its recommendations.
    * @type {Record<TopicRecord['kind'],T[]>} */
-  const buckets = { article: [], note: [], link: [] }
+  const buckets = { note: [], link: [] }
   for (/** One result.
    * @type {T} */ const record of records)
     buckets[record.kind].push(record)
@@ -54,7 +54,7 @@ export function groupRecords(records) {
     .map(([kind, items]) => ({ kind, records: items }))
 }
 
-/** Find a topic's exact matches and other topics connected by records or categories.
+/** Find a topic's exact matches and the labels most often used alongside it.
  * @template {TopicRecord} T
  * @param {T[]} records Only records visible in the current workspace or public collection.
  * @param {string} tag Canonical topic label.
@@ -64,34 +64,18 @@ export function topicArchive(records, tag) {
   /** Distinct records, in snapshot order.
    * @type {T[]} */
   const matches = []
-  /** Missing categories do not establish a relationship.
-   * @type {Set<string>} */
-  const categories = new Set()
-  for (/** Only exact labels count as topic members.
-   * @type {T} */ const record of distinct(records)) {
-    if (record.tags.includes(tag)) {
-      matches.push(record)
-      if (record.category)
-        categories.add(record.category)
-    }
-  }
-  if (!matches.length)
-    return { groups: [], related: [] }
-
-  /** A shared record outweighs even a very common category.
+  /** Each matching record contributes one vote per other tag.
    * @type {Map<string,number>} */
   const scores = new Map()
-  for (/** Less direct neighbors must share a real category.
+  for (/** Only exact labels count as topic members.
    * @type {T} */ const record of distinct(records)) {
-    /** One point per record in a shared category, plus a stronger co-occurrence vote.
-     * @type {number} */
-    const weight = Number(categories.has(record.category)) + (record.tags.includes(tag) ? records.length + 1 : 0)
-    if (!weight)
+    if (!record.tags.includes(tag))
       continue
+    matches.push(record)
     for (/** Omit the current topic and duplicate mentions.
      * @type {string} */ const name of new Set(record.tags)) {
       if (name !== tag)
-        scores.set(name, (scores.get(name) || 0) + weight)
+        scores.set(name, (scores.get(name) || 0) + 1)
     }
   }
   return {
@@ -100,14 +84,14 @@ export function topicArchive(records, tag) {
   }
 }
 
-/** Rank visible records by shared topics, then shared category, preserving input order on ties.
+/** Rank visible records by shared topics, preserving input order on ties.
  * @template {TopicRecord} T
  * @param {T[]} records Only records visible to the reader.
  * @param {TopicRecord} current Open record.
  * @returns {ReturnType<typeof groupRecords<T>>} Recommendations grouped by kind.
  */
 export function relatedRecords(records, current) {
-  if (!current.category && !current.tags.length)
+  if (!current.tags.length)
     return []
   /** Count each overlap once even if a label repeats on either record.
    * @type {Set<string>} */
@@ -119,13 +103,13 @@ export function relatedRecords(records, current) {
    * @type {T} */ const record of distinct(records)) {
     if (record.id === current.id)
       continue
-    /** A shared category is weaker evidence than a shared topic.
+    /** Number of distinct shared tags.
      * @type {number} */
-    let score = current.category && record.category === current.category ? 1 : 0
+    let score = 0
     for (/** One topic shared with the open record.
      * @type {string} */ const tag of tags) {
       if (record.tags.includes(tag))
-        score += 2
+        score++
     }
     if (score)
       scores.set(record, score)

@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
-import { posix } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import XEUtils from 'xe-utils'
 import { countTags } from './candidates.js'
-import { documentPaths, reconcileDocuments } from './documents.js'
+import { documentPaths, isLocalDocument, reconcileDocuments } from './documents.js'
 import { frontMatter } from './front-matter.js'
 import { localReference } from './publication-references.js'
 import { readTaxonomy } from './taxonomy.js'
+import { isBookmarkPath } from './workspace-files.js'
 import { archiveProjection, articleMetadata, WorkspaceError } from './workspace.js'
 
 /** @typedef {import('./workspace.js').Workspace} Workspace */
@@ -77,7 +77,7 @@ async function checkAttachments(workspace, path, body, cover, issues) {
       continue
     }
     try {
-      if (!target.startsWith('.') && (await stat(await workspace.safePath(target))).isFile())
+      if (!target.startsWith('.') && !/^drafts(?:\/|$)/i.test(target) && (await stat(await workspace.safePath(target))).isFile())
         continue
     }
     catch (error) {
@@ -119,10 +119,10 @@ async function inspectIndex(workspace, taxonomy) {
   const previous = []
   for (/** Unsupported legacy kinds are retained verbatim.
    * @type {[string, RecordData]} */ const [id, record] of Object.entries(original.records)) {
-    if (!record || (['article', 'note', 'link'].includes(record.kind)
+    if (!record || (['note', 'link'].includes(record.kind)
       && (!historyId.test(id) || record.id !== id || typeof record.source !== 'string')))
       throw new WorkspaceError('本地索引标识损坏，请检查 .lazynote/state.json 与备份', 409)
-    if (record.archivePath)
+    if (record.kind === 'link' && record.archivePath)
       archives.add(record.archivePath)
   }
   /** Bypass revision caching: the cached material itself may be stale.
@@ -134,13 +134,10 @@ async function inspectIndex(workspace, taxonomy) {
   /** Safe human-readable evidence only.
    * @type {Issue[]} */
   const issues = []
-  for (/** Never probe arbitrary paths supplied by the browser.
-   * @type {string} */ const tree of ['blogs', 'links']) {
-    for await (/** Detect untracked archive paths without reading their contents.
-     * @type {string} */ const path of documentPaths(workspace, tree, scan)) {
-      if (!archives.has(path))
-        issues.push({ kind: '索引冲突', path, detail: '归档未登记，请核对备份和归档标识' })
-    }
+  for await (/** Only bookmarks require an existing archive owner.
+   * @type {string} */ const path of documentPaths(workspace, 'links', scan)) {
+    if (!archives.has(path))
+      issues.push({ kind: '索引冲突', path, detail: '收藏未登记，请核对备份和归档标识' })
   }
   for (/** Name the source, not the possibly sensitive filesystem exception.
    * @type {{title:string}} */ const error of scan.errors)
@@ -156,25 +153,23 @@ async function inspectIndex(workspace, taxonomy) {
     /** Existing state before reconciliation.
      * @type {RecordData|undefined} */
     const owner = original.records[record.id]
-    /** Always display an owned archive rather than its former draft or URL.
+    /** Always display an owned bookmark's file rather than the inbox.
      * @type {string} */
     const path = record.archivePath ?? record.source
-    if (record.archivePath && ['article', 'link'].includes(record.kind)) {
+    if (record.kind === 'link') {
       try {
-        if (!path.startsWith(record.kind === 'article' ? 'blogs/' : 'links/') || posix.normalize(path) !== path || path.includes('\\') || !/\.md$/i.test(path))
+        if (!isBookmarkPath(record.archivePath))
           throw new WorkspaceError('归档路径无效')
         /** A missing archive is not proof its identity should be removed.
          * @type {string|null} */
         const raw = await workspace.read(path)
         if (raw === null)
           throw new WorkspaceError('归档文件缺失，请从备份恢复')
-        if (record.pendingArchiveRevision !== undefined)
-          throw new WorkspaceError('归档尚未完成，请先运行 lazynote archive')
-        record = record.kind === 'article' ? workspace.articleMaterial(record, raw, taxonomy) : workspace.bookmarkMaterial(record, raw, taxonomy)
+        record = workspace.bookmarkMaterial(record, raw, taxonomy)
         record.archived = archiveProjection(record)
         if (record.revision !== owner.revision)
           record.updatedAt = workspace.now().toISOString()
-        record.archiveStatus = 'archived'
+        record.archiveStatus = path.split('/').length === 4 ? 'archived' : 'pending'
         record.archiveError = null
         covers.set(record.id, articleMetadata(raw).cover)
         state.records[record.id] = record
@@ -184,7 +179,7 @@ async function inspectIndex(workspace, taxonomy) {
         continue
       }
     }
-    else if (!record.sourceAvailable || !(path.startsWith('notes/') || path.startsWith('drafts/'))) {
+    else if (!record.sourceAvailable || !isLocalDocument(record)) {
       continue
     }
     records.push(record)
@@ -228,18 +223,11 @@ export async function checkHealth(workspace) {
   /** One earlier path is sufficient evidence, even for a large group of copies.
    * @type {Map<string,string>} */
   const seen = new Map()
-  /** Include parents of used child categories.
-   * @type {Set<string>} */
-  const used = new Set()
   for (/** Never inspect deleted documents or stale archive content.
    * @type {RecordData} */ const record of records) {
     /** Current owning path.
      * @type {string} */
     const path = record.archivePath ?? record.source
-    if (record.category)
-      used.add(record.category)
-    else
-      issues.push({ kind: '未分类', path, detail: record.categoryLocked ? '分类已锁定' : '文件头未指定主分类' })
     if (!record.tags.length || record.tagStatus !== 'tagged')
       issues.push({ kind: record.tags.length ? '标签待更新' : '缺失标签', path, detail: record.tagsLocked ? '标签已锁定' : '请核对文件头和正文' })
     /** Compare prose independently of titles and classification.
@@ -264,18 +252,6 @@ export async function checkHealth(workspace) {
     if (record.url)
       seen.set(record.url, path)
     await checkAttachments(workspace, path, body, covers.get(record.id) ?? articleMetadata(text).cover, issues)
-  }
-  for (/** Child references also keep a parent category in use.
-   * @type {import('./taxonomy.js').Category} */ const parent of taxonomy.categories) {
-    for (/** Report each unreferenced canonical category once.
-     * @type {import('./taxonomy.js').Term} */ const child of parent.children ?? []) {
-      if (used.has(child.name))
-        used.add(parent.name)
-      else
-        issues.push({ kind: '未使用主分类', path: 'config/taxonomy.yml', detail: child.name })
-    }
-    if (!used.has(parent.name))
-      issues.push({ kind: '未使用主分类', path: 'config/taxonomy.yml', detail: parent.name })
   }
   for (/** Alias-aware count shared with the dictionary manager.
    * @type {import('./candidates.js').TagUsage} */ const tag of countTags(records, taxonomy).tags) {
