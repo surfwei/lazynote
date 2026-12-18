@@ -1,5 +1,5 @@
 <script setup>
-import { publication, recordRoute } from '../../../publication.js'
+import { recordRoute } from '../../../publication.js'
 import { inject, useId } from 'vue'
 import BaseIcon from '../../../components/base/BaseIcon.vue'
 import { displayDate, useWorkspace } from '../../../stores/workspace.js'
@@ -47,10 +47,10 @@ function toggle(path) {
         />
       </template>
       <RouterLink v-else :id="`record-${entry.record.id}`" :to="recordRoute(entry.record.id)" :title="entry.path" @click.left.exact="startReading">
-        <BaseIcon name="article" />
+        <BaseIcon name="book" />
         <div class="document">
           <span>{{ titleOf(entry.record) }}</span>
-          <small v-if="!publication && entry.name.replace(/\.md$/i, '') !== entry.record.title">{{ entry.name }}</small>
+          <small v-if="entry.name.replace(/\.md$/i, '') !== entry.record.title">{{ entry.name }}</small>
           <SearchMatch v-if="store.query.trim()" :record="entry.record" />
         </div>
         <time v-if="entry.record.date" :datetime="entry.record.date">{{ displayDate(entry.record.date, store.zone) }}</time>

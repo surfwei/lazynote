@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import BaseIcon from './BaseIcon.vue'
-/** Options are presentation-only values from the existing category filters.
+/** Options are presentation-only values from the existing list filters.
  * @type {{modelValue:string,label:string,options:{value:string,label:string}[]}}
  */
 const props = defineProps({
@@ -25,7 +25,7 @@ const panel = ref(null)
 /** Reflect native popover state in the trigger.
  * @type {import('vue').Ref<boolean>} */
 const opened = ref(false)
-/** Selected label remains derived from the current category options.
+/** Selected label remains derived from the current list options.
  * @type {import('vue').ComputedRef<string>} */
 const selected = computed(/** Read the selected option label.
  * @returns {string} Current label or the filter name.

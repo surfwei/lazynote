@@ -40,7 +40,7 @@ function startReading() {
       >
         <span class="kind">
           <BaseIcon :name="record.kind" />
-          {{ record.kind === 'article' && !record.archivePath ? '博客草稿' : kinds[record.kind].label }}
+          {{ kinds[record.kind].label }}
         </span>
         <span class="title">{{ titleOf(record) }}</span>
         <time :datetime="day">{{ displayDate(day, store.zone) }}</time>

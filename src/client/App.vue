@@ -59,7 +59,7 @@ onMounted(/** The dialog needs a mounted focus target.
         </button>
         <button class="icon-button mobile-nav" aria-label="打开导航" aria-haspopup="dialog" @click="menu.showModal()"><BaseIcon name="menu" /></button>
       </template>
-      <RouterLink class="brand" :to="{ name: publication ? 'blogs' : 'home' }" :aria-label="`${publication?.title ?? '懒记'}首页`">{{ publication?.title ?? '懒记' }}<span>.</span></RouterLink>
+      <RouterLink class="brand" :to="{ name: publication ? 'notes' : 'home' }" :aria-label="`${publication?.title ?? '懒记'}首页`">{{ publication?.title ?? '懒记' }}<span>.</span></RouterLink>
       <div class="header-actions">
         <button type="button" class="search-trigger" aria-label="全局搜索" aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k" @click="search.open()">
           <BaseIcon name="search" />全局搜索<kbd aria-hidden="true">⌘ K</kbd>

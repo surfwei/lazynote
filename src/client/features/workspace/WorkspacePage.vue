@@ -32,8 +32,7 @@ const route = useRoute()
 /** Mixed sections share the same tools as content types.
  * @type {Record<import('../../types.js').Navigation,string>} */
 const labels = {
-  note: kinds.note.label, article: kinds.article.label, link: kinds.link.label,
-  categories: '分类', tags: '标签', archives: '时间归档',
+  note: kinds.note.label, link: kinds.link.label, tags: '标签', archives: '时间归档',
 }
 /** Only path-backed notes can switch to the directory tree.
  * @type {Record<import('../../types.js').ListView,string>} */
@@ -48,17 +47,17 @@ const sorts = [
  * @type {typeof sorts} */
 const noteSorts = [{ value: 'path', label: '目录顺序' }, ...sorts]
 /** Public records do not carry file modification times.
- * @type {typeof sorts} */
-const publicSorts = computed(/** Keep the directory order for notes and omit dates for bookmarks.
+ * @type {import('vue').ComputedRef<typeof sorts>} */
+const publicSorts = computed(/** Public notes have dates, not file paths; bookmarks have neither.
  * @returns {typeof sorts} Supported orders for this section.
- */ () => (store.nav === 'note' ? noteSorts : sorts).filter(option =>
+ */ () => sorts.filter(option =>
   store.nav === 'link' ? option.value.startsWith('title-') : option.value !== 'updated'))
 /** Distinguish a new empty library from a search that found nothing.
  * @type {import('vue').ComputedRef<boolean>} */
 const constrained = computed(/** Include only conditions that affect this section.
  * @returns {boolean} Whether a reset can change the result set.
- */ () => Boolean(store.query.trim() || store.selectedTags.length || store.dateStart || store.dateEnd || store.kindFilter || store.category !== '' || store.period
-  || (store.nav === 'link' && store.resourceFilter) || (store.nav === 'article' && store.blogFilter !== 'all')))
+ */ () => Boolean(store.query.trim() || store.selectedTags.length || store.dateStart || store.dateEnd || store.kindFilter || store.period
+  || (store.nav === 'link' && store.resourceFilter)))
 /** The layout owns a single scroll surface.
  * @type {import('vue').Ref<HTMLElement|null>} */
 const root = ref(null)
@@ -70,13 +69,13 @@ const heading = useTemplateRef('heading')
 const showTop = ref(false)
 
 /** Select the destination before rendering a retained page.
- * @param {import('../../types.js').Navigation|undefined} category Active list.
+ * @param {import('../../types.js').Navigation|undefined} section Active list.
  * @returns {void}
  */
-function selectCategory(category) {
-  if (Object.hasOwn(labels, category)) {
-    store.nav = category
-    document.title = `${labels[category]} · ${publication?.title ?? '懒记'}`
+function selectSection(section) {
+  if (Object.hasOwn(labels, section)) {
+    store.nav = section
+    document.title = `${labels[section]} · ${publication?.title ?? '懒记'}`
     if (route.params.page)
       store.page = Number(route.params.page)
   }
@@ -121,7 +120,7 @@ function mount() {
   updateRange()
   void store.refresh()
 }
-watch(() => route.meta.category, selectCategory, { immediate: true, flush: 'sync' })
+watch(() => route.meta.section, selectSection, { immediate: true, flush: 'sync' })
 watch(() => store.sort, /** Sorting from a sticky column header should reveal the new first row.
  * @returns {void}
  */ () => root.value?.scrollTo({ top: 0 }))
@@ -140,7 +139,7 @@ onBeforeUnmount(store.cancel)
       </div>
       <div class="list-views" role="group" :aria-label="`${labels[store.nav]}视图`">
         <template v-for="(label, mode) in views" :key="mode">
-          <button v-if="mode !== 'tree' || store.nav === 'note'" type="button" :aria-label="label" :title="label" :aria-pressed="store.listView === mode" @click="store.listView = mode">
+          <button v-if="mode !== 'tree' || (!publication && store.nav === 'note')" type="button" :aria-label="label" :title="label" :aria-pressed="store.listView === mode" @click="store.listView = mode">
             <BaseIcon :name="mode" /><span>{{ label }}</span>
           </button>
         </template>

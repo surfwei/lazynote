@@ -34,7 +34,7 @@ const pane = useTemplateRef('pane')
 /** Accessible name for the dialog and field.
  * @type {string} */
 const heading = useId()
-/** Kept separate from the list's category-local search.
+/** Kept separate from the current list's search.
  * @type {import('vue').Ref<string>} */
 const query = ref('')
 /** Bound the initial DOM even for single-character matches.
@@ -249,7 +249,7 @@ useEventListener('storage', sync, { target: window })
               data-choice
               @click.left.exact="openResult"
             >
-              <span class="kind">{{ record.kind === 'article' && !record.archivePath ? '博客草稿' : kinds[record.kind].label }}</span>
+              <span class="kind">{{ kinds[record.kind].label }}</span>
               <span class="excerpt">
                 <strong v-if="title">{{ title }}</strong>
                 <span :class="{ 'matched-title': !title }">{{ snippet.before }}<mark>{{ snippet.match }}</mark>{{ snippet.after }}</span>
@@ -273,7 +273,7 @@ useEventListener('storage', sync, { target: window })
           </li>
         </ul>
       </template>
-      <p v-else-if="store.snapshot">{{ publication ? '输入关键词，查找公开笔记、博客和收藏。' : '输入关键词，查找笔记、博客、草稿和收藏。' }}</p>
+      <p v-else-if="store.snapshot">{{ publication ? '输入关键词，查找公开笔记和收藏。' : '输入关键词，查找笔记和收藏。' }}</p>
     </div>
     <footer>
       <span v-if="query.trim() ? hits.length : recent.length"><kbd>↑</kbd> <kbd>↓</kbd> 选择</span>

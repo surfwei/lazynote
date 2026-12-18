@@ -48,7 +48,7 @@ function createLocalView() {
     sorts: {},
   })
   for (/** Each section owns its presentation independently.
-    * @type {import('../types.js').Navigation} */ const section of ['note', 'article', 'link', 'categories', 'tags', 'archives']) {
+    * @type {import('../types.js').Navigation} */ const section of ['note', 'link', 'tags', 'archives']) {
     /** Only notes have a directory presentation.
      * @type {import('../types.js').ListView|undefined} */
     const view = saved.views?.[section]

@@ -31,10 +31,10 @@ test('reading and syncing do not advance the modification date of a new or edite
       await utimes(join(root, path), time, time)
     }
     /** The home page must keep the import day separate from the editor's timestamp.
-     * @param {string} draftTime Expected last modification of the draft.
-     * @returns {Promise<void>} Checks both live record types, independent of tied import order.
+     * @param {string} editTime Last modification of the second note.
+     * @returns {Promise<void>} Checks both live notes, independent of tied import order.
      */
-    async function checkActivity(draftTime) {
+    async function checkActivity(editTime) {
       /** Both files were first seen in the same snapshot.
        * @type {ReturnType<typeof recentActivity>} */
       const activity = recentActivity((await store.snapshot()).records)
@@ -46,17 +46,18 @@ test('reading and syncing do not advance the modification date of a new or edite
         }),
         expect.objectContaining({
           day: '2026-04-01T00:00:00.000Z',
-          record: expect.objectContaining({ kind: 'article', updatedAt: draftTime, createdAt: '2026-04-01T00:00:00.000Z' }),
+          record: expect.objectContaining({ kind: 'note', source: 'notes/b.md', updatedAt: editTime, createdAt: '2026-04-01T00:00:00.000Z' }),
         }),
       ]))
     }
     await mkdir(join(root, 'notes'))
     await mkdir(join(root, 'drafts'))
     await edit('notes/a.md', '原文', '2026-03-05')
-    await edit('drafts/b.md', '草稿', '2026-03-02')
+    await edit('drafts/ignored.md', '不收录', '2026-03-11')
+    await edit('notes/b.md', '原文 B', '2026-03-02')
     await checkActivity('2026-03-02T08:00:00.000Z')
     await store.syncDocuments()
-    await edit('drafts/b.md', '第二稿', '2026-03-10')
+    await edit('notes/b.md', '修改正文 B', '2026-03-10')
     await checkActivity('2026-03-10T08:00:00.000Z')
     await store.syncDocuments()
     await checkActivity('2026-03-10T08:00:00.000Z')
@@ -66,26 +67,26 @@ test('reading and syncing do not advance the modification date of a new or edite
   }
 })
 
-test('manual edits to archived blogs surface immediately and survive archive refresh without moving their archive day', /** The reader should not require a sync to show an edit.
+test('manual edits to monthly notes surface immediately and survive archive without changing their date or path', /** The reader should not require a sync to show an edit.
  * @returns {Promise<void>} Checks live and indexed modification dates.
  */ async () => {
-  /** Isolated real archive with its existing ownership marker.
+  /** Isolated authoring tree, unrelated to any real workspace.
    * @type {string} */
-  const root = await mkdtemp(join(tmpdir(), 'lazynote-home-blog-'))
+  const root = await mkdtemp(join(tmpdir(), 'lazynote-home-note-'))
   try {
-    /** Archive first and refresh the owned revision before editing externally.
+    /** Move a root note to its monthly directory before editing externally.
      * @type {Workspace} */
     const store = new Workspace(root)
-    await mkdir(join(root, 'drafts'))
-    await writeFile(join(root, 'drafts/blog.md'), '初稿正文')
-    await store.blog('drafts/blog.md')
+    await store.initialize()
+    await writeFile(join(root, 'notes/entry.md'), '初稿正文')
     await store.archive()
     /** The first archive date must remain independent of the later edit.
      * @type {import('../src/shared.js').NoteRecord} */
     const [original] = (await store.snapshot()).records
+    expect(original.source).toMatch(/^notes\/\d{4}\/\d{2}\/entry\.md$/)
     /** Edit only the original prose, retaining ownership and metadata.
      * @type {string} */
-    const path = join(root, original.archivePath)
+    const path = join(root, original.source)
     await writeFile(path, (await readFile(path, 'utf8')).replace('初稿正文', '修改正文'))
     /** Set a fixed filesystem instant independently of the scan clock.
      * @type {Date} */
@@ -93,7 +94,7 @@ test('manual edits to archived blogs surface immediately and survive archive ref
     await utimes(path, modified, modified)
     /** Archive location and time are immutable, unlike the latest edit.
      * @type {Partial<import('../src/shared.js').NoteRecord>} */
-    const expected = { content: '修改正文', date: original.date, archivedAt: original.archivedAt, updatedAt: '2027-05-02T09:00:00.000Z' }
+    const expected = { id: original.id, source: original.source, archivePath: null, date: original.date, updatedAt: '2027-05-02T09:00:00.000Z', content: expect.stringContaining('修改正文') }
     expect((await store.snapshot()).records).toMatchObject([expected])
     await store.archive()
     expect((await store.snapshot()).records).toMatchObject([expected])

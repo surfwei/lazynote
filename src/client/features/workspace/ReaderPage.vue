@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useEventListener } from 'vue-hooks-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { createReferences } from '../../../references.js'
-import { archiveCommand, categoryRoutes, kinds, recordMetadata, resourceTypes, safeUrl } from '../../presentation.js'
+import { kindRoutes, kinds, recordMetadata, resourceTypes, safeUrl } from '../../presentation.js'
 import { publication, recordId, recordRoute } from '../../publication.js'
 import { useLocalView } from '../../stores/local-view.js'
 import { useReading } from '../../stores/reading.js'
@@ -240,18 +240,10 @@ function backToList() {
   /** Each result page owns its original context, including the home activity sections.
    * @type {import('vue-router').RouteMeta|undefined} */
   const origin = typeof back === 'string' ? router.resolve(back).meta : undefined
-  if (fromReader.value || (!missingRecord.value && (origin?.category || origin?.topic || origin?.home)))
+  if (fromReader.value || (!missingRecord.value && (origin?.section || origin?.topic || origin?.home)))
     router.back()
   else
-    void router.replace({ name: store.selected ? categoryRoutes[store.selected.kind] : publication ? 'blogs' : 'home' })
-}
-
-/** Quote a path as one literal POSIX-shell argument, including names derived from untrusted page titles.
- * @param {string} path Exact workspace-relative file path.
- * @returns {string} Shell-safe argument with no command substitution or variable expansion.
- */
-function quotePath(path) {
-  return `'${path.replaceAll('\'', '\'\\\'\'')}'`
+    void router.replace({ name: store.selected ? kindRoutes[store.selected.kind] : publication ? 'notes' : 'home' })
 }
 
 /** Release page-owned reads and title without clearing a newer route selection.
@@ -312,8 +304,7 @@ onBeforeUnmount(dispose)
           <span>{{ kinds[store.selected.kind].label }}</span>
           <span v-for="label in metadata" :key="label">{{ label }}</span>
           <span v-if="store.selected.kind === 'link'" class="record-status">{{ resourceTypes[store.selected.resourceType || 'unknown'] }}</span>
-          <span v-if="store.selected.kind === 'link' && store.selected.tagStatus === 'pending'">{{ store.selected.tags.length ? '标签待更新' : '标签待生成' }}</span>
-          <span v-else-if="store.selected.kind === 'link' && store.selected.tagStatus === 'error'">标签未生成</span>
+          <span v-if="store.selected.tagsLocked">标签已锁定</span>
         </div>
         <RecordTags v-if="!view.focus" class="reader-tags" :tags="store.selected.tags" />
         <div v-if="store.selected.kind === 'link' && (store.selected.siteName || store.selected.author)" class="reader-byline">
@@ -323,16 +314,11 @@ onBeforeUnmount(dispose)
         <p v-if="store.selected.kind === 'link' && store.selected.description" class="reader-lead">
           {{ store.selected.description }}
         </p>
-        <p v-if="!store.selected.sourceAvailable && store.selected.kind === 'article'" class="notice">
-          {{ store.selected.archivePath ? "入口内容已归档，显示保留的原文。" : "源文件不可用，显示保留的原文。" }}
-        </p>
-        <div v-if="store.selected.kind === 'article' && store.selected.tagStatus === 'error'" class="notice notice-error">
-          <span>打标签失败：{{ store.selected.tagError || "请检查模型配置" }}。
-            <code>lazynote tag {{ quotePath(store.selected.archivePath || store.selected.source) }}</code>
-          </span>
+        <div v-if="store.selected.tagStatus === 'error'" class="notice notice-error">
+          <span>打标签失败：{{ store.selected.tagError || '请检查模型配置' }}</span>
         </div>
         <div v-if="store.selected.archiveStatus === 'error'" class="notice notice-error">
-          <span>归档失败：{{ store.selected.archiveError || "请检查归档路径" }} · <code>{{ archiveCommand(store.selected) }}</code> 重试</span>
+          <span>归档失败：{{ store.selected.archiveError || '请检查归档路径' }}</span>
         </div>
         <template v-if="store.selected.kind !== 'link'">
           <MarkdownContent
@@ -355,11 +341,11 @@ onBeforeUnmount(dispose)
             :title="title" :content="store.selected.collectedContent" :context="referenceContext"
           />
           <p v-else class="notice" :class="{ 'notice-error': store.selected.collectionStatus === 'error' }" role="status">
-            已收藏，正文未保存{{ store.selected.collectionError ? `：${store.selected.collectionError}` : "" }}。运行 <code>lazynote link --retry</code> 补全正文。
+            已收藏，正文未保存{{ store.selected.collectionError ? `：${store.selected.collectionError}` : '。' }}
           </p>
         </section>
         <p v-if="store.selected.kind === 'link' && store.selected.metadataStatus !== 'saved'" class="reader-hint" role="status">
-          页面元信息未获取，已保留网址；原因与处理方式见下方“来源与维护信息”。
+          已收藏，页面元信息未获取{{ store.selected.metadataError ? `：${store.selected.metadataError}` : '。' }}
         </p>
         <p v-if="store.selected.kind === 'link' && (!store.selected.resourceType || store.selected.resourceType === 'unknown')" class="reader-hint">
           资源类型待识别，已保留原链接及可用元信息。
@@ -368,7 +354,7 @@ onBeforeUnmount(dispose)
         <ReaderTopics v-if="!view.focus" />
         <footer v-if="!publication" class="source-footer">
           <details ref="source" :key="store.selected.id" class="reader-details">
-            <summary>{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</summary>
+            <summary>来源信息</summary>
             <dl>
               <div v-if="store.selected.kind === 'link' && store.selected.url">
                 <dt>原链接</dt>
@@ -379,12 +365,8 @@ onBeforeUnmount(dispose)
                 <dd><a :href="safeUrl(store.selected.resolvedUrl) || undefined" target="_blank" rel="noopener noreferrer">{{ store.selected.resolvedUrl }}</a></dd>
               </div>
               <div>
-                <dt>来源</dt>
-                <dd><code>{{ store.selected.source }}</code></dd>
-              </div>
-              <div>
-                <dt>{{ store.selected.archivePath ? "归档文件" : "归档" }}</dt>
-                <dd>{{ store.selected.archivePath || "尚未归档" }}</dd>
+                <dt>本地文件</dt>
+                <dd><code>{{ store.selected.archivePath || store.selected.source }}</code></dd>
               </div>
               <div>
                 <dt>收录</dt>
@@ -395,40 +377,6 @@ onBeforeUnmount(dispose)
                 <dd>{{ displayDate(store.selected.updatedAt, store.zone) }}</dd>
               </div>
             </dl>
-            <p v-if="store.selected.kind === 'article' && !store.selected.archivePath" class="reader-hint">
-              归档：<code>{{ archiveCommand(store.selected) }}</code>。成功后移走草稿。
-              <template v-if="store.selected.tagStatus === 'pending'">
-                生成标签：<code>lazynote tag {{ quotePath(store.selected.source) }}</code>。
-              </template>
-            </p>
-            <template v-if="store.selected.kind === 'article' && store.selected.archivePath">
-              <p v-if="store.selected.tagStatus === 'pending'" class="reader-hint">
-                生成标签：<code>lazynote tag {{ quotePath(store.selected.archivePath) }}</code>。
-              </p>
-              <p class="reader-hint">
-                编辑本地归档后运行 <code>lazynote archive</code> 刷新。
-              </p>
-            </template>
-            <template v-if="store.selected.kind === 'link'">
-              <p v-if="store.selected.metadataStatus !== 'saved'" class="reader-hint">
-                元信息未获取：{{ store.selected.metadataError || "网页未提供可用元信息" }}。运行 <code>lazynote link --retry</code> 重试。
-              </p>
-              <p v-if="store.selected.tagStatus === 'error'" class="reader-hint">
-                标签未生成：{{ store.selected.tagError || "请检查模型配置" }}。可运行 <code>lazynote tag {{ quotePath(store.selected.archivePath || store.selected.source) }}</code>。
-              </p>
-              <p v-else-if="store.selected.tagStatus === 'pending'" class="reader-hint">
-                {{ store.selected.tags.length ? '标签待更新，已有标签保留' : '标签待生成' }}：<code>lazynote tag {{ quotePath(store.selected.archivePath || store.selected.source) }}</code>。
-              </p>
-              <p v-if="store.selected.archivePath && store.selected.resourceType === 'article'" class="reader-hint">
-                重新获取此文章：<code>lazynote link --refresh {{ quotePath(store.selected.archivePath) }}</code>。显式刷新会替换正文，原文件保留在本地历史中；不会调用 AI。
-              </p>
-              <p v-if="!store.selected.resourceType || store.selected.resourceType === 'unknown'" class="reader-hint">
-                可在归档文件头修改 <code>resource_type</code>，再运行 <code>lazynote archive</code> 同步类型。
-              </p>
-              <p class="reader-hint">
-                本地编辑后运行 <code>lazynote archive</code> 同步。
-              </p>
-            </template>
           </details>
         </footer>
       </template>

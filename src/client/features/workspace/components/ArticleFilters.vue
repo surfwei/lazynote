@@ -41,10 +41,6 @@ function activeConditions() {
   const chips = []
   if (store.kindFilter)
     chips.push({ key: 'kind', label: `内容类型：${kinds[store.kindFilter].label}` })
-  if (store.category !== '')
-    chips.push({ key: 'category', label: `主分类：${store.category ?? '未分类'}` })
-  if (store.nav === 'article' && store.blogFilter !== 'all')
-    chips.push({ key: 'blog', label: `状态：${store.blogFilter === 'draft' ? '草稿' : '已归档'}` })
   if (store.nav === 'link' && store.resourceFilter)
     chips.push({ key: 'resource', label: `资源类型：${resourceTypes[store.resourceFilter]}` })
   if (store.period)
@@ -74,10 +70,6 @@ async function remove(index) {
     store.toggleTag(chip.tag)
   else if (chip.key === 'kind')
     store.kindFilter = ''
-  else if (chip.key === 'category')
-    store.category = ''
-  else if (chip.key === 'blog')
-    store.blogFilter = 'all'
   else if (chip.key === 'resource')
     store.resourceFilter = ''
   else if (chip.key === 'period')
@@ -173,7 +165,7 @@ onBeforeUnmount(closeOnNavigation)
 
 <template>
   <button ref="trigger" type="button" class="filter-trigger" :class="{ active: conditions.length }" aria-haspopup="dialog" :aria-controls="id" @click="open">
-    <BaseIcon name="filter" />{{ store.nav === 'tags' ? '筛选标签' : store.nav === 'categories' ? '筛选分类' : store.nav === 'archives' ? '筛选年月' : '筛选' }}<span v-if="conditions.length">{{ conditions.length }}</span>
+    <BaseIcon name="filter" />{{ store.nav === 'tags' ? '筛选标签' : store.nav === 'archives' ? '筛选年月' : '筛选' }}<span v-if="conditions.length">{{ conditions.length }}</span>
   </button>
   <div v-if="conditions.length" ref="summary" class="filter-summary" role="group" aria-label="已应用的筛选条件">
     <button v-for="(chip, index) in conditions" :key="chip.key" type="button" class="filter-chip" :aria-label="chip.tag ? `移除标签：${chip.tag}` : `移除${chip.label}`" @click="remove(index)">

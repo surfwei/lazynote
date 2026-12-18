@@ -138,7 +138,7 @@ test('设置中心只采用已读取或已保存的外观，无效输入与过�
     /** Load after the listener capability is available.
      * @type {typeof import('../src/client/api/modules/setting.api.js')} */
     const { settingApi, savedSettings } = await import('../src/client/api/modules/setting.api.js')
-    await writeFile(join(root, 'config/settings.yml'), 'theme: light\nhome: blogs\n')
+    await writeFile(join(root, 'config/settings.yml'), 'theme: light\nhome: notes\n')
     /** Use the same revision for invalid writes, valid submission and a stale resubmission.
      * @type {{revision:string}} */
     const { revision } = await settingApi('GET', 'settings')
@@ -152,7 +152,7 @@ test('设置中心只采用已读取或已保存的外观，无效输入与过�
     await settingApi('PUT', 'settings', { revision, settings })
     await expect(settingApi('PUT', 'settings', { revision, settings: { theme: 'system' } })).rejects.toMatchObject({ status: 409 })
     expect(savedSettings.value).toMatchObject(settings)
-    expect((await settingApi('GET', 'settings')).settings).toMatchObject({ ...settings, home: 'blogs' })
+    expect((await settingApi('GET', 'settings')).settings).toMatchObject({ ...settings, home: 'notes' })
   }
   finally {
     vi.unstubAllGlobals()

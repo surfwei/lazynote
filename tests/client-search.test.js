@@ -2,16 +2,16 @@ import { expect, test, vi } from 'vitest'
 import { searchRecords, searchSnippet } from '../src/client/search.js'
 import { useSearchHistory } from '../src/client/stores/search-history.js'
 
-test('global search finds literal text in notes, untagged drafts, published blogs and collected articles', /** Search a complete snapshot independent of list filters and pagination.
+test('global search finds literal text in notes, tags and collected articles', /** Search a complete snapshot independent of list filters and pagination.
  * @returns {void}
  */ () => {
   /** The same query occurs in different fields, twice in one record, and not in diagnostics.
    * @type {Partial<import('../src/shared.js').NoteRecord>[]}
    */
   const records = [
-    { kind: 'note', title: 'C++ 入门', category: 'C++', tags: [] },
-    { kind: 'article', archivePath: null, content: '正在编写 C++ 示例', tags: [] },
-    { kind: 'article', archivePath: 'blogs/2026/01/index.md', tags: ['C++'] },
+    { kind: 'note', title: 'C++ 入门', tags: ['C++'] },
+    { kind: 'note', source: 'notes/示例.md', content: '正在编写 C++ 示例', tags: [] },
+    { kind: 'note', source: 'notes/2026/01/index.md', tags: ['C++'] },
     { kind: 'link', collectedContent: 'C++ 文档', tags: [] },
     { kind: 'link', description: 'CC', tagError: 'C++ 错误', tags: [] },
   ]

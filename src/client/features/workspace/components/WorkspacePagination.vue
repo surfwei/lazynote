@@ -1,5 +1,5 @@
 <script setup>
-/** Pagination is presentation-only; the workspace owns category-local state.
+/** Pagination is presentation-only; the workspace owns section-local state.
  * @type {Readonly<{page:number,pageCount:number}>}
  */
 const props = defineProps({

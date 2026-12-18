@@ -41,7 +41,7 @@ provide('startReading', /** Flatten the complete archive only when opening a rec
  * @type {import('vue').ComputedRef<ReturnType<typeof topicPage>>} */
 const results = computed(visiblePage)
 
-/** Aggregate the selected topic over all records, including drafts.
+/** Aggregate the selected topic over all visible notes and bookmarks.
  * @returns {ReturnType<typeof topicArchive>} Full archive and related topics.
  */
 function collectTopic() {
@@ -72,7 +72,7 @@ function goBack() {
   if (router.options.history.state.back)
     router.back()
   else
-    void router.replace({ name: publication ? 'blogs' : 'home' })
+    void router.replace({ name: publication ? 'notes' : 'home' })
 }
 /** Keep browser and keyboard context aligned after navigation, not on background refreshes.
  * @returns {void}
@@ -117,7 +117,7 @@ onBeforeUnmount(store.cancel)
       <TopicLinks heading="相近主题" :tags="archive.related.slice(0, 6)" />
       <section v-if="!results.total" class="results-empty">
         <h2>这个主题下还没有记录</h2>
-        <RouterLink class="text-button" :to="{ name: publication ? 'blogs' : 'home' }">返回首页</RouterLink>
+        <RouterLink class="text-button" :to="{ name: publication ? 'notes' : 'home' }">返回首页</RouterLink>
       </section>
       <section v-for="group in results.groups" :key="group.kind" class="topic-section" :aria-busy="store.loading">
         <h2>{{ kinds[group.kind].label }}</h2>

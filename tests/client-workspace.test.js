@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { expect, test } from 'vitest'
 import { useWorkspace } from '../src/client/stores/workspace.js'
 
-/** Build a workspace record with explicit bookmark or article differences.
+/** Build a workspace record with explicit bookmark or note differences.
  * @param {string} id Stable fixture identity.
  * @param {Partial<import('../src/shared.js').NoteRecord>} values Scenario-specific source fields.
  * @returns {import('../src/shared.js').NoteRecord} Complete readonly record.
@@ -13,18 +13,19 @@ function record(id, values) {
     kind: 'link',
     title: '示例记录',
     content: '',
-    source: values.kind === 'article' ? `${id}.md` : 'links.md',
+    source: values.kind === 'note' ? `notes/${id}.md` : 'links.md',
     revision: id,
     sourceAvailable: true,
     createdAt: '2026-11-10T08:00:00Z',
     updatedAt: '2026-11-10T08:00:00Z',
     date: '2026-11-10',
     tags: ['工作'],
+    tagsLocked: false,
     tagStatus: 'tagged',
     tagError: null,
     archiveStatus: 'pending',
     archiveError: null,
-    archivePath: null,
+    archivePath: values.kind === 'note' ? null : `links/${id}.md`,
     url: null,
     collectedTitle: null,
     collectedContent: null,
@@ -34,7 +35,7 @@ function record(id, values) {
   }
 }
 
-/** Start each scenario with independent category-local memory and public snapshot data.
+/** Start each scenario with independent section-local memory and public snapshot data.
  * @returns {ReturnType<typeof useWorkspace>} User-facing workspace state.
  */
 function workspace() {
@@ -60,7 +61,7 @@ function recordId(item) {
   return item.id
 }
 
-test('tag choices stay category-local while category switches and reader selection preserve filters', /** Follow list, reader and category transitions through shared store state.
+test('tag choices stay section-local while switching lists or reading', /** Follow list and reader transitions through shared store state.
  * @returns {void}
  */ () => {
   /** State shared by the routed list and reader.
@@ -70,39 +71,39 @@ test('tag choices stay category-local while category switches and reader selecti
   store.snapshot.records = [
     record('tool', { tags: ['工具', '开发'] }),
     record('reference', { tags: ['开发'] }),
-    record('guide', { kind: 'article', tags: ['工具', '笔记'] }),
-    record('journal', { kind: 'article', tags: ['笔记'] }),
+    record('guide', { kind: 'note', tags: ['工具', '笔记'] }),
+    record('journal', { kind: 'note', tags: ['笔记'] }),
   ]
   store.applyTag('工具')
   store.selectedId = 'tool'
   expect(store.selected?.id).toBe('tool')
   store.selectedId = ''
   expect(store.filtered.map(recordId)).toEqual(['tool'])
-  store.nav = 'article'
+  store.nav = 'note'
   expect(store.selectedTags).toEqual([])
   store.applyTag('笔记')
   expect(store.filtered.map(recordId)).toEqual(['guide', 'journal'])
   store.nav = 'link'
   expect(store.selectedTags).toEqual(['工具'])
   expect(store.filtered.map(recordId)).toEqual(['tool'])
-  store.nav = 'article'
+  store.nav = 'note'
   expect(store.selectedTags).toEqual(['笔记'])
 })
 
-test('category pages survive reader and category switches, reset on filters and clamp on refresh', /** Exercise retained context and shrinking results through public state.
+test('pages survive reader and section switches, reset on filters and clamp on refresh', /** Exercise retained context and shrinking results through public state.
  * @returns {void}
  */ () => {
-  /** Independent category result sets with more than two pages each.
+  /** Independent section result sets with more than two pages each.
    * @type {ReturnType<typeof useWorkspace>}
    */
     const store = workspace()
     store.snapshot.records = []
-    for (/** Stable identity shared across independent categories.
+    for (/** Stable identity shared across independent sections.
    * @type {number}
    */ let index = 0; index < 50; index++) {
-      for (/** Each category has enough records to retain a different page.
-     * @type {import('../src/client/types.js').Navigation}
-     */ const kind of ['link', 'article']) {
+      for (/** Each section has enough records to retain a different page.
+     * @type {import('../src/shared.js').RecordKind}
+     */ const kind of ['link', 'note']) {
         store.snapshot.records.push(record(`${kind}-${index}`, {
           kind,
           title: index < 25
@@ -121,7 +122,7 @@ test('category pages survive reader and category switches, reset on filters and 
     expect(store.selected.id).toBe('link-49')
     store.selectedId = ''
     expect(store.page).toBe(3)
-    store.nav = 'article'
+    store.nav = 'note'
     expect(store.page).toBe(1)
     store.page = 2
     store.nav = 'link'
@@ -134,9 +135,9 @@ test('category pages survive reader and category switches, reset on filters and 
     expect(store.page).toBe(1)
     store.clearFilters()
     store.page = 2
-    store.nav = 'article'
+    store.nav = 'note'
     expect(store.page).toBe(2)
-    store.blogFilter = 'draft'
+    store.dateStart = '2026-11-10'
     expect(store.page).toBe(1)
     store.nav = 'link'
     expect(store.page).toBe(2)
@@ -157,7 +158,7 @@ test('category pages survive reader and category switches, reset on filters and 
     store.selectedId = ''
     expect(store.selectedTags).toEqual(['工作'])
     expect(store.page).toBe(2)
-    store.nav = 'article'
+    store.nav = 'note'
     expect(store.tagView.query).toBe('')
     store.nav = 'link'
     expect(store.tagView.query).toBe('工作')
@@ -258,28 +259,6 @@ test('drawer previews all matching pages without committing tag, resource, keywo
   expect(store.filtered).toHaveLength(26)
 })
 
-test('blog publication status previews use the proposed range and preserve empty intersections', /** Drafts have no archive day.
- * @returns {void}
- */ () => {
-  /** Overlapping tags with separate lifecycle states.
-   * @type {ReturnType<typeof useWorkspace>} */
-  const store = workspace()
-  store.snapshot.records = [
-    record('draft', { kind: 'article', tags: ['草稿'] }),
-    record('blog', { kind: 'article', archivePath: 'blogs/blog.md', tags: ['归档'] }),
-  ]
-  store.nav = 'article'
-  store.beginFilters()
-  store.filterDraft.blog = 'draft'
-  expect(store.tagOptions).toEqual([{ name: '草稿', count: 1 }])
-  store.filterDraft.start = '2026-11-10'
-  expect(store.previewCount).toBe(0)
-  store.applyFilters()
-  expect(store.filtered).toEqual([])
-  store.blogFilter = 'archived'
-  expect(store.filtered.map(recordId)).toEqual(['blog'])
-})
-
 test('bookmark ordering uses retained display titles and first-seen dates rather than archive time', /** Compare the reader sequence to the selected display order.
  * @returns {void}
  */ () => {
@@ -299,19 +278,19 @@ test('bookmark ordering uses retained display titles and first-seen dates rather
   expect(store.filtered.map(recordId)).toEqual(['b', 'a'])
 })
 
-test('topic candidates show prospective AND counts, exclude selected tags and respect all blog filters', /** Follow continued filtering without mixing discovery search with article retrieval.
+test('topic choices show prospective AND counts, exclude selected tags and respect note filters', /** Follow continued filtering without mixing discovery search with note retrieval.
  * @returns {void}
  */ () => {
-  /** Archived and draft blogs have overlapping topics, unlike bookmark-only labels.
+  /** Monthly and root notes have overlapping topics, unlike bookmark-only labels.
    * @type {ReturnType<typeof useWorkspace>} */
   const store = workspace()
   store.snapshot.records = [
-    record('archived', { kind: 'article', title: '性能专题', tags: ['Vue', 'Vue', '性能优化'], archivePath: 'blogs/2026/11/a.md' }),
-    record('draft', { kind: 'article', tags: ['Vue', 'TypeScript'] }),
-    record('rare', { kind: 'article', title: '其他文章', tags: ['React'], archivePath: 'blogs/2026/11/b.md' }),
+    record('archived', { kind: 'note', title: '性能专题', tags: ['Vue', 'Vue', '性能优化'], source: 'notes/2026/11/a.md' }),
+    record('root', { kind: 'note', date: '2026-11-09', tags: ['Vue', 'TypeScript'] }),
+    record('rare', { kind: 'note', title: '其他文章', tags: ['React'], source: 'notes/2026/11/b.md' }),
     record('bookmark', { kind: 'link', tags: ['Vue', '收藏专用'] }),
   ]
-  store.nav = 'article'
+  store.nav = 'note'
   expect(store.tagOptions).toEqual([
     { name: 'Vue', count: 2 },
     { name: '性能优化', count: 1 },
@@ -322,12 +301,12 @@ test('topic candidates show prospective AND counts, exclude selected tags and re
   expect(store.tagOptions).toEqual([{ name: '性能优化', count: 1 }, { name: 'TypeScript', count: 1 }])
   store.tagView.query = 'sCr'
   expect(store.tagOptions).toEqual([{ name: 'TypeScript', count: 1 }])
-  expect(store.filtered.map(recordId)).toEqual(['archived', 'draft'])
+  expect(store.filtered.map(recordId)).toEqual(['archived', 'root'])
   expect(store.tagCandidateCount).toBe(2)
   store.toggleTag('TypeScript')
-  expect(store.filtered.map(recordId)).toEqual(['draft'])
+  expect(store.filtered.map(recordId)).toEqual(['root'])
   expect(store.tagCandidateCount).toBe(0)
-  store.blogFilter = 'archived'
+  store.dateStart = '2026-11-10'
   expect(store.filtered).toEqual([])
   expect(store.tagOptions).toEqual([])
   expect(store.selectedTags).toEqual(['Vue', 'TypeScript'])

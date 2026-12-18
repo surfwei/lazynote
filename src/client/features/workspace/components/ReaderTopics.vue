@@ -29,7 +29,7 @@ function recommendations() {
       <ul>
         <li v-for="record in group.records.slice(0, 3)" :key="record.id">
           <RecordLink :record="record">
-            {{ titleOf(record) }}<small v-if="record.kind === 'article' && !record.archivePath">草稿</small>
+            {{ titleOf(record) }}
           </RecordLink>
         </li>
       </ul>
@@ -46,6 +46,5 @@ h3 { font-weight: 400; color: var(--muted); }
 ul { list-style: none; margin: 0; padding: 0; }
 a { display: block; color: var(--accent); text-decoration: underline; overflow-wrap: anywhere; }
 a:hover { color: var(--accent-hover); }
-small { margin-inline-start: 0.5rem; color: var(--muted); font-size: 0.875rem; }
 @media (pointer: coarse) { a { min-block-size: 44px; } }
 </style>

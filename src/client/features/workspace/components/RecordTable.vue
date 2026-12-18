@@ -15,7 +15,7 @@ const props = defineProps({
   records: { type: Array, required: true },
   label: { type: String, required: true },
 })
-/** Use the current category's active tags and calendar zone.
+/** Use the current section's active tags and calendar zone.
  * @type {ReturnType<typeof useWorkspace>} */
 const store = useWorkspace()
 /** Preserve the list's reading order for previous and next navigation.
@@ -44,10 +44,10 @@ const startReading = inject('startReading')
           <th scope="row">
             <RecordLink :id="`record-${record.id}`" :record="record" @click.left.exact="startReading">{{ titleOf(record) }}</RecordLink>
             <SearchMatch v-if="store.query.trim()" :record="record" />
-            <div class="row-meta">
-              <span v-if="record.kind !== 'link'">{{ publication ? record.category : record.source }}</span>
-              <template v-if="record.kind !== 'note'"><span v-for="text in recordMetadata(record, store.zone, false)" :key="text">{{ text }}</span></template>
-              <span v-if="record.tagStatus === 'error'" class="error-text">标签未生成</span>
+            <div v-if="!publication || record.kind === 'link'" class="row-meta">
+              <span v-if="record.kind === 'note'">{{ record.source }}</span>
+              <template v-else><span v-for="text in recordMetadata(record, store.zone, false)" :key="text">{{ text }}</span></template>
+              <span v-if="record.tagStatus === 'error'" class="error-text">打标签失败</span>
               <span v-if="record.archiveStatus === 'error'" class="error-text">归档失败</span>
             </div>
           </th>

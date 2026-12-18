@@ -98,7 +98,7 @@ function navigate(destination) {
           <ReaderCopy :label="publication ? '复制文章链接' : '复制本地链接'" :text="props.readerLink" />
           <ReaderCopy v-if="original" label="复制原网址" :text="() => original" />
           <button type="button" @click="navigate('top')">从头阅读</button>
-          <button v-if="!publication" type="button" @click="navigate('source')">{{ store.selected.kind === 'link' ? '来源与维护信息' : '来源信息' }}</button>
+          <button v-if="!publication" type="button" @click="navigate('source')">来源信息</button>
           <fieldset>
             <legend>阅读设置</legend>
             <label>

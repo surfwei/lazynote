@@ -31,19 +31,16 @@ function directoryProps(route) {
 /** Each public destination is also a real directory index. Local history pages stay local.
  * @type {import('vue-router').RouteRecordRaw[]} */
 const siteRoutes = [
-  { path: '/', name: 'blogs', component: WorkspacePage, meta: { category: 'article' } },
-  { path: '/search/', name: 'search', component: WorkspacePage, meta: { category: 'article' } },
-  { path: '/notes/', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
-  { path: '/links/', name: 'links', component: WorkspacePage, meta: { category: 'link' } },
-  { path: '/categories/', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
-  { path: '/tags/', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
-  { path: '/archives/', name: 'archives', component: WorkspacePage, meta: { category: 'archives' } },
-  { path: '/page/:page/', component: WorkspacePage, meta: { category: 'article' } },
-  { path: '/notes/page/:page/', component: WorkspacePage, meta: { category: 'note' } },
-  { path: '/links/page/:page/', component: WorkspacePage, meta: { category: 'link' } },
-  { path: '/:section(blogs|notes)/:id/', name: 'record', component: ReaderPage },
-  { path: '/:section(tags|categories|archives)/:group+/', name: 'topic', component: TopicPage, props: directoryProps, meta: { topic: true } },
-  { path: '/:pathMatch(.*)*', redirect: { name: 'blogs' } },
+  { path: '/', name: 'notes', component: WorkspacePage, meta: { section: 'note' } },
+  { path: '/search/', name: 'search', component: WorkspacePage, meta: { section: 'note' } },
+  { path: '/links/', name: 'links', component: WorkspacePage, meta: { section: 'link' } },
+  { path: '/tags/', name: 'tags', component: WorkspacePage, meta: { section: 'tags' } },
+  { path: '/archives/', name: 'archives', component: WorkspacePage, meta: { section: 'archives' } },
+  { path: '/page/:page/', component: WorkspacePage, meta: { section: 'note' } },
+  { path: '/links/page/:page/', component: WorkspacePage, meta: { section: 'link' } },
+  { path: '/notes/:id/', name: 'record', component: ReaderPage },
+  { path: '/:section(tags|archives)/:group+/', name: 'topic', component: TopicPage, props: directoryProps, meta: { topic: true } },
+  { path: '/:pathMatch(.*)*', redirect: { name: 'notes' } },
 ]
 /** Route the card workspace while leaving all scrolling in the layout-owned main element.
  * @type {import('vue-router').Router}
@@ -54,22 +51,10 @@ const router = createRouter({
     { path: '/', redirect: defaultEntry },
     { path: '/home', name: 'home', component: HomePage, meta: { home: true } },
     { path: '/recent', name: 'recent', component: HomePage, meta: { home: true } },
-    { path: '/notes', name: 'notes', component: WorkspacePage, meta: { category: 'note' } },
-    { path: '/categories', name: 'categories', component: WorkspacePage, meta: { category: 'categories' } },
-    { path: '/tags', name: 'tags', component: WorkspacePage, meta: { category: 'tags' } },
-    { path: '/archives', name: 'archives', component: WorkspacePage, meta: { category: 'archives' } },
-    {
-      path: '/links',
-      name: 'links',
-      component: WorkspacePage,
-      meta: { category: 'link' },
-    },
-    {
-      path: '/blogs',
-      name: 'blogs',
-      component: WorkspacePage,
-      meta: { category: 'article' },
-    },
+    { path: '/notes', name: 'notes', component: WorkspacePage, meta: { section: 'note' } },
+    { path: '/links', name: 'links', component: WorkspacePage, meta: { section: 'link' } },
+    { path: '/tags', name: 'tags', component: WorkspacePage, meta: { section: 'tags' } },
+    { path: '/archives', name: 'archives', component: WorkspacePage, meta: { section: 'archives' } },
     {
       path: '/topics/:tag',
       name: 'topic',
@@ -104,7 +89,7 @@ function restoreScroll(to, from, saved) {
       document.querySelector('[data-scroll-root]')?.scrollTo({ top })
     if (saved && from.meta.topic && to.name !== 'record' && typeof from.params.tag === 'string')
       document.getElementById(position?.focusId ?? `topic-${encodeURIComponent(from.params.tag)}`)?.focus({ preventScroll: true })
-    if (saved && (to.meta.category || to.meta.topic || to.meta.home) && from.name === 'record') {
+    if (saved && (to.meta.section || to.meta.topic || to.meta.home) && from.name === 'record') {
       /** Wait one additional frame for the restored list layout.
        * @returns {void} Restores keyboard context when the original card is still present.
        */
@@ -136,7 +121,7 @@ function saveScroll(to, from) {
     ? document.activeElement?.id || undefined
     : from.meta.home
       ? document.activeElement?.closest('[data-home-entry]')?.id
-      : (from.meta.category || from.meta.topic) && to.name === 'record' ? `record-${recordId(to)}` : undefined
+      : (from.meta.section || from.meta.topic) && to.name === 'record' ? `record-${recordId(to)}` : undefined
   positions.set(from.fullPath, {
     top: document.querySelector('[data-scroll-root]')?.scrollTop || 0,
     focusId,

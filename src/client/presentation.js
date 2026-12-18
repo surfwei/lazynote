@@ -12,20 +12,12 @@ import './syntax.css'
  */
 const kinds = {
   note: { label: '笔记', icon: icons.note },
-  article: { label: '博客', icon: icons.article },
   link: { label: '收藏', icon: icons.link },
 }
-/** Canonical list-page names shared by category navigation and reader return actions.
- * @type {Record<import('./types.js').Navigation,'links'|'blogs'|'notes'|'categories'|'tags'|'archives'>}
+/** Canonical list-page names shared by navigation and reader return actions.
+ * @type {Record<import('../shared.js').RecordKind,'links'|'notes'>}
  */
-const categoryRoutes = {
-  note: 'notes',
-  categories: 'categories',
-  tags: 'tags',
-  archives: 'archives',
-  link: 'links',
-  article: 'blogs',
-}
+const kindRoutes = { note: 'notes', link: 'links' }
 /** Resource kinds describe bookmarked destinations independently of topic tags.
  * @type {Record<import('../shared.js').ResourceType,string>}
  */
@@ -173,21 +165,16 @@ export function recordMetadata(record, zone, withDate = true) {
       return [hostname]
     return [
       hostname,
-      record.archivePath ? '' : '待收藏',
       record.metadataStatus !== 'saved'
         ? '元信息未获取'
         : !record.collectedTitle?.trim()
             ? '标题未获取 · 使用网址显示'
             : '',
       resourceBodyStatus(record),
-      withDate && record.archivePath ? `归档 ${date(record.archivedAt || record.date)}` : '',
+      withDate && record.date ? `收藏 ${date(record.date)}` : '',
     ].filter(Boolean)
   }
-  if (record.kind === 'note')
-    return record.date ? [date(record.date)] : []
-  if (!record.archivePath)
-    return ['草稿']
-  return withDate ? [`归档 ${date(record.archivedAt || record.date)}`] : ['已归档']
+  return withDate && record.date ? [date(record.date)] : []
 }
 
 /** Explain intentional metadata-only storage separately from incomplete article downloads.
@@ -200,7 +187,7 @@ function resourceBodyStatus(record) {
       ? '已存正文'
       : record.collectionStatus === 'error'
         ? '已收藏，正文未保存 · 获取失败'
-        : record.archivePath ? '已收藏，正文未保存' : '文章正文待获取'
+        : '已收藏，正文未保存'
   }
   if (record.resourceType === 'course')
     return '仅保存链接 · 不遍历目录'
@@ -211,17 +198,4 @@ function resourceBodyStatus(record) {
   return '仅保存链接 · 类型待识别'
 }
 
-/** Choose the real workflow command without implying that reading writes files.
- * @param {import('../shared.js').NoteRecord} record File-backed record.
- * @returns {string} Shell-readable command hint.
- */
-export function archiveCommand(record) {
-  if (record.kind === 'note')
-    return 'lazynote sync'
-  if (record.kind === 'link')
-    return record.archivePath ? 'lazynote archive' : 'lazynote link'
-  return record.archivePath
-    ? 'lazynote archive'
-    : `lazynote blog '${record.source.replaceAll('\'', '\'\\\'\'')}'`
-}
-export { categoryRoutes, kinds, resourceTypes }
+export { kindRoutes, kinds, resourceTypes }

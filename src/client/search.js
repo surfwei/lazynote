@@ -2,7 +2,7 @@
  * @type {(keyof import('../shared.js').NoteRecord)[]}
  */
 const fields = [
-  'title', 'collectedTitle', 'category', 'tags', 'description', 'author', 'siteName',
+  'title', 'collectedTitle', 'tags', 'description', 'author', 'siteName',
   'url', 'resolvedUrl', 'resourceType', 'date', 'content', 'collectedContent', 'source',
 ]
 

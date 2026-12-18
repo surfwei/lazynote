@@ -24,7 +24,7 @@ const useWorkspace = defineStore('workspace', createWorkspace)
  * @returns {import('../types.js').ListFilters} Unrestricted drawer fields.
  */
 function emptyFilters() {
-  return { start: '', end: '', category: '', kind: '', period: '', tags: [], blog: 'all', resource: '' }
+  return { start: '', end: '', kind: '', period: '', tags: [], resource: '' }
 }
 
 /** Each list owns its retrieval and pagination state across navigation.
@@ -71,19 +71,18 @@ function createWorkspace() {
    * @type {import('vue').Ref<number>}
    */
   const elapsed = ref(0)
-  /** Selected content category, independent of source-file contents.
+  /** Selected library section, independent of source-file contents.
    * @type {import('vue').Ref<import('../types.js').Navigation>}
    */
   const nav = ref('link')
   /** Only view and ordering preferences survive a browser reload.
    * @type {ReturnType<typeof useLocalView>} */
   const local = useLocalView()
-  /** Category-local retrieval fields survive switching tabs.
+  /** Section-local retrieval fields survive switching tabs.
    * @type {import('vue').Ref<Record<import('../types.js').Navigation,ReturnType<typeof listState>>>}
    */
   const filters = ref({
-    link: listState(), article: listState(), note: listState(),
-    categories: listState(), tags: listState(), archives: listState(),
+    link: listState(), note: listState(), tags: listState(), archives: listState(),
   })
   /** Live keyword belongs to the list, not the drawer transaction.
    * @type {import('vue').WritableComputedRef<string>} */
@@ -110,19 +109,16 @@ function createWorkspace() {
   const selectedTags = computed(getSelectedTags)
   /** Bookmark-only destination kind, even while another section is active.
    * @type {import('vue').WritableComputedRef<import('../types.js').ResourceFilter>} */
-  const resourceFilter = categoryFilter('resource', 'link')
+  const resourceFilter = listFilter('resource', 'link')
   /** Unapplied conditions cannot affect the list or reader.
    * @type {import('vue').Ref<import('../types.js').ListFilters|null>} */
   const filterDraft = ref(null)
   /** Name search narrows available tags but never the preview or committed results.
    * @type {import('vue').Ref<import('../types.js').TagView|null>} */
   const draftTagView = ref(null)
-  /** An empty category covers every domain, including uncategorized records.
-   * @type {import('vue').WritableComputedRef<string|null>} */
-  const category = categoryFilter('category')
   /** Mixed lists can be narrowed to one record kind without inheriting another list's filters.
    * @type {import('vue').WritableComputedRef<import('../types.js').KindFilter>} */
-  const kindFilter = categoryFilter('kind')
+  const kindFilter = listFilter('kind')
   /** Unlike retrieval changes, switching views must not reset the page.
    * @type {import('vue').WritableComputedRef<import('../types.js').ListView>} */
   const listView = computed({
@@ -130,15 +126,15 @@ function createWorkspace() {
      * @returns {import('../types.js').ListView} Current view.
      */
     get() {
-      return local.views[nav.value] ?? (nav.value === 'note' ? 'tree' : nav.value === 'article' ? 'cards' : 'table')
+      return local.views[nav.value] ?? (nav.value === 'note' ? publication ? 'cards' : 'tree' : 'table')
     },
-    /** Retain the choice through reader and category navigation.
+    /** Retain the choice through reader and section navigation.
      * @param {import('../types.js').ListView} view Selected presentation.
      * @returns {void}
      */
     set(view) {
       if (view === 'tree') {
-        if (nav.value !== 'note')
+        if (publication || nav.value !== 'note')
           return
         local.sorts.note = 'path'
       }
@@ -154,14 +150,14 @@ function createWorkspace() {
     get() {
       if (listView.value === 'tree')
         return 'path'
-      return local.sorts[nav.value] ?? (nav.value === 'note' ? 'path' : publication && nav.value === 'link' ? 'title-asc' : 'newest')
+      return local.sorts[nav.value] ?? (!publication && nav.value === 'note' ? 'path' : publication && nav.value === 'link' ? 'title-asc' : 'newest')
     },
     /** Leave the directory when a different order would split folders.
      * @param {import('../types.js').ListSort} value Selected order.
      * @returns {void}
      */
     set(value) {
-      if (sort.value === value || (value === 'path' && nav.value !== 'note'))
+      if (sort.value === value || (value === 'path' && (publication || nav.value !== 'note')))
         return
       filters.value[nav.value].page = 1
       if (listView.value === 'tree')
@@ -172,26 +168,22 @@ function createWorkspace() {
   /** Keep explicit disclosure choices when the routed list remounts.
    * @type {import('vue').Ref<Set<string>>} */
   const closedFolders = ref(new Set())
-  /** Inclusive category-local calendar boundaries.
+  /** Inclusive section-local calendar boundaries.
    * @type {import('vue').WritableComputedRef<string>}
    */
-  const dateStart = categoryFilter('start')
+  const dateStart = listFilter('start')
   /** Inclusive ending calendar boundary.
    * @type {import('vue').WritableComputedRef<string>}
    */
-  const dateEnd = categoryFilter('end')
+  const dateEnd = listFilter('end')
   /** Year and month prefixes intersect with any narrower date range.
    * @type {import('vue').WritableComputedRef<string>} */
-  const period = categoryFilter('period')
-  /** Blogs include all local drafts and archived material.
-   * @type {import('vue').Ref<import('../types.js').BlogFilter>}
-   */
-  const blogFilter = categoryFilter('blog', 'article')
+  const period = listFilter('period')
   /** Bound rendered cards while leaving search and topic choices workspace-wide.
    * @type {number}
    */
   const pageSize = 24
-  /** Total pages for the active category, including its empty first page.
+  /** Total pages for the active section, including its empty first page.
    * @type {import('vue').ComputedRef<number>}
    */
   const pageCount = computed(countPages)
@@ -199,7 +191,7 @@ function createWorkspace() {
    * @type {import('vue').WritableComputedRef<number>}
    */
   const page = computed({
-    /** Resolve the active category's available page.
+    /** Resolve the active section's available page.
      * @returns {number} One-based page number.
      */
     get() {
@@ -256,7 +248,7 @@ function createWorkspace() {
    * @type {import('vue').ComputedRef<import('../../shared.js').NoteRecord|undefined>}
    */
   const selected = computed(getSelected)
-  /** Combined category, topic, date and text retrieval.
+  /** Combined type, topic, date and text retrieval.
    * @type {import('vue').ComputedRef<import('../../shared.js').NoteRecord[]>}
    */
   const filtered = computed(filterRecords)
@@ -389,21 +381,21 @@ function createWorkspace() {
     return entries
   }
 
-  /** Bind a retrieval field to its active category without leaking between tabs.
+  /** Bind a retrieval field to its active section without leaking between tabs.
    * @template {keyof import('../types.js').ListFilters} K
-   * @param {K} field Category-local field.
+   * @param {K} field Section-local field.
    * @param {import('../types.js').Navigation} [section] Section for type-specific constraints.
    * @returns {import('vue').WritableComputedRef<import('../types.js').ListFilters[K]>} Active filter binding.
    */
-  function categoryFilter(field, section) {
+  function listFilter(field, section) {
     return computed({
-      /** Read only the active category's saved value.
+      /** Read only the active section's saved value.
        * @returns {import('../types.js').ListFilters[K]} Current constraint.
        */
       get() {
         return filters.value[section ?? nav.value].applied[field]
       },
-      /** Preserve each category's retrieval context independently.
+      /** Preserve each section's retrieval context independently.
        * @param {import('../types.js').ListFilters[K]} value New constraint.
        * @returns {void}
        */
@@ -419,13 +411,13 @@ function createWorkspace() {
     })
   }
 
-  /** Resolve exact topics for the current category independently of the reader.
+  /** Resolve exact topics for the current section independently of the reader.
    * @returns {string[]} Current topic intersection.
    */
   function getSelectedTags() {
     return filters.value[nav.value].applied.tags
   }
-  /** Replace topic selection atomically and reset only its category's page.
+  /** Replace topic selection atomically and reset only its section's page.
    * @param {string[]} values Exact topic names.
    * @returns {void}
    */
@@ -444,7 +436,7 @@ function createWorkspace() {
       ? selectedTags.value.filter(tag => tag !== value)
       : [...selectedTags.value, value])
   }
-  /** Clear only the current category's topic selection.
+  /** Clear only the current section's topic selection.
    * @returns {void}
    */
   function clearTags() {
@@ -463,18 +455,18 @@ function createWorkspace() {
   function getZone() {
     return snapshot.value?.timeZone || dayjs.tz.guess()
   }
-  /** Notes use their own calendar day; drafts and pending links have no archival date.
+  /** Use note and bookmark dates, never the date a file moved to a monthly directory.
    * @returns {Map<string,string>} Local ISO days by record identity.
    */
   function indexDays() {
     /** Undated records must not match a year or date range.
      * @type {Map<string,string>} */
     const days = new Map()
-    for (/** Current note or archived item.
+    for (/** Current note or bookmark.
      * @type {import('../../shared.js').NoteRecord} */ const record of records.value) {
       /** Preserve authored calendar days and convert instants in the workspace's zone.
        * @type {string} */
-      const date = record.archivedAt || (record.kind === 'note' || record.archivePath ? record.date : '')
+      const date = record.date
       if (date) {
         /** A malformed instant has no usable period.
          * @type {string} */
@@ -569,7 +561,7 @@ function createWorkspace() {
      * @returns {string} ISO instant or calendar date.
      */
     function recordDate(record) {
-      return (updated && record.updatedAt) || record.createdAt || record.archivedAt || record.date || ''
+      return (updated && record.updatedAt) || record.createdAt || record.date || ''
     }
     return results.sort(/** Compare the selected ISO dates without mutating the snapshot.
      * @param {import('../../shared.js').NoteRecord} left First record.
@@ -594,9 +586,9 @@ function createWorkspace() {
      * @type {string}
      */
     const keyword = query.value.trim().toLocaleLowerCase()
-    /** A direct list fixes its type; other sections default to all three.
+    /** A direct list fixes its type; other sections default to both.
      * @type {import('../types.js').KindFilter} */
-    const kind = nav.value === 'article' || nav.value === 'link' || nav.value === 'note' ? nav.value : conditions.kind
+    const kind = nav.value === 'link' || nav.value === 'note' ? nav.value : conditions.kind
     return records.value.filter(/** Apply the active retrieval constraints.
      * @param {import('../../shared.js').NoteRecord} record Candidate record.
      * @returns {boolean} Whether every active filter matches.
@@ -609,15 +601,11 @@ function createWorkspace() {
    * @returns {boolean} Whether every active filter matches.
    */
   function matches(record, keyword, conditions) {
-    if (conditions.category !== '' && (record.category ?? null) !== conditions.category)
-      return false
     for (/** Exact matches combine with AND.
      * @type {string} */ const tag of conditions.tags) {
       if (!record.tags.includes(tag))
         return false
     }
-    if (nav.value === 'article' && conditions.blog !== 'all' && conditions.blog !== (record.archivePath ? 'archived' : 'draft'))
-      return false
     if (nav.value === 'link' && conditions.resource && (record.resourceType || 'unknown') !== conditions.resource)
       return false
     if (nav.value === 'archives' || conditions.start || conditions.end) {
@@ -646,7 +634,7 @@ function createWorkspace() {
   function compareTags(left, right) {
     return left.localeCompare(right, preferences.value?.language ?? 'zh-CN')
   }
-  /** Read the active category's filter presentation without changing article constraints.
+  /** Read the active section's filter presentation without changing record constraints.
    * @returns {import('../types.js').TagView} In-memory disclosure and tag-name search.
    */
   function getTagView() {
@@ -778,7 +766,7 @@ function createWorkspace() {
     cancel()
     return refresh()
   }
-  /** Clear retrieval fields without changing the active category or source files.
+  /** Clear retrieval fields without changing the active section or source files.
    * @returns {void}
    */
   function clearFilters() {
@@ -800,10 +788,8 @@ function createWorkspace() {
     elapsed,
     nav,
     query,
-    category,
     kindFilter,
     selectedTags,
-    blogFilter,
     resourceFilter,
     dateStart,
     dateEnd,

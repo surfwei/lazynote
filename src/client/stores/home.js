@@ -6,7 +6,7 @@ const limit = 24
 /** @typedef {{record:import('../../shared.js').NoteRecord,day:string,progress?:number|null}} RecentRead */
 
 /** The snapshot is already newest first by initial collection. Editing a document or
- * archiving a draft later must not move it up the home list or change its displayed date.
+ * moving it into a monthly directory must not change its position or displayed date.
  * @param {import('../../shared.js').NoteRecord[]} records Complete unfiltered snapshot.
  * @returns {RecentRead[]} First-seen dates and records in the server's stable order.
  */
@@ -16,7 +16,7 @@ export function recentActivity(records) {
   const rows = []
   for (/** Only the first screenful of additions.
    * @type {number} */ let index = 0; index < 8 && index < records.length; index++) {
-    /** Use the same instant for ordering and display, including archived blogs.
+    /** Use the same instant for ordering and display across both kinds.
      * @type {import('../../shared.js').NoteRecord} */
     const record = records[index]
     rows.push({ record, day: record.createdAt })

@@ -129,7 +129,7 @@ onBeforeUnmount(store.cancel)
     <p v-if="historyError" role="alert">{{ historyError }}</p>
     <section v-if="store.snapshot && !store.records.length" class="results-empty">
       <h2>工作区还没有内容</h2>
-      <p>把 Markdown 文件放进 <code>notes/</code> 或 <code>drafts/</code>，再刷新文件。</p>
+      <p>把 Markdown 文件放进 <code>notes/</code>，或把网址写入 <code>links.md</code> 后运行 <code>lazynote link</code>，再刷新文件。</p>
       <button class="text-button" :disabled="store.loading" @click="store.refresh">刷新文件</button>
     </section>
     <template v-else-if="store.snapshot && isRecent">

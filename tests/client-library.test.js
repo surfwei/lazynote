@@ -47,7 +47,7 @@ test('nested notes paginate by document in reading order and retain the selected
      * @param {number} index Reverse document position.
      * @returns {Partial<import('../src/shared.js').NoteRecord>} Indexed note.
      */ (_, index) => ({ id: String(24 - index), kind: 'note', source: `notes/a/sub/${String(24 - index).padStart(2, '0')}.md`, tags: ['工作'] })),
-    { id: 'draft', kind: 'article', source: 'drafts/01.md', tags: [] },
+    { id: 'bookmark', kind: 'link', archivePath: 'links/01.md', tags: [] },
   ])
   store.nav = 'note'
   expect(store.listView).toBe('tree')
@@ -61,7 +61,7 @@ test('nested notes paginate by document in reading order and retain the selected
   store.selectedId = 'other'
   expect(store.selected.source).toBe('notes/b/01.md')
   store.selectedId = ''
-  store.nav = 'article'
+  store.nav = 'link'
   store.listView = 'table'
   store.nav = 'note'
   expect(store.listView).toBe('cards')
@@ -100,7 +100,7 @@ test('notes leave tree order for title sorting and restore contiguous paths on r
   expect(store.filtered.map(recordId)).toEqual(['a', 'c', 'b'])
   store.sort = 'updated'
   expect(store.filtered.map(recordId)).toEqual(['a', 'b', 'c'])
-  store.nav = 'article'
+  store.nav = 'link'
   store.sort = 'oldest'
   store.nav = 'note'
   expect(store.sort).toBe('updated')
@@ -108,91 +108,76 @@ test('notes leave tree order for title sorting and restore contiguous paths on r
   store.listView = 'tree'
   expect(store.sort).toBe('path')
   expect(leaves(store.noteTree)).toEqual(['c', 'a', 'b'])
-  expect(local.sorts).toMatchObject({ note: 'path', article: 'oldest' })
+  expect(local.sorts).toMatchObject({ note: 'path', link: 'oldest' })
   expect(local.views.note).toBe('tree')
   expect(store.records.map(recordId)).toEqual(['a', 'b', 'c'])
 })
 
-test('mixed list drafts intersect kind, uncategorized, period and local day without leaking across navigation', /** A browser history move abandons an open drawer.
+test('mixed lists intersect kind, period and local day without leaking across navigation', /** A browser history move abandons an open drawer.
  * @returns {void}
  */ () => {
-  /** The blog crosses into January only in the workspace time zone.
+  /** One bookmark in January; the older note is outside the selected month.
    * @type {ReturnType<typeof useWorkspace>} */
   const store = library([
-    { id: 'blog', kind: 'article', category: null, archivedAt: '2026-12-31T16:30:00Z', archivePath: 'blogs/new.md', tags: ['工作'] },
-    { id: 'note', kind: 'note', category: null, date: '2027-01-01', tags: ['工作'] },
-    { id: 'link', kind: 'link', category: '开发', date: '2027-01-01', archivePath: 'links/new.md', tags: ['工作'] },
-    { id: 'old', kind: 'article', category: null, date: '2026-12-31', archivePath: 'blogs/old.md', tags: [] },
+    { id: 'note', kind: 'note', date: '2027-01-01', tags: ['工作'] },
+    { id: 'link', kind: 'link', date: '2027-01-01', archivePath: 'links/new.md', tags: ['工作'] },
+    { id: 'old', kind: 'note', date: '2026-12-31', tags: [] },
   ])
   store.nav = 'archives'
   store.beginFilters()
   store.filterDraft.period = '2027-01'
-  expect(store.previewCount).toBe(3)
-  store.filterDraft.category = null
   expect(store.previewCount).toBe(2)
-  store.filterDraft.kind = 'article'
+  store.filterDraft.kind = 'link'
   expect(store.previewCount).toBe(1)
   store.filterDraft.start = '2027-01-02'
   expect(store.previewCount).toBe(0)
-  expect(store.filtered).toHaveLength(4)
+  expect(store.filtered).toHaveLength(3)
   store.filterDraft.start = '2027-01-01'
   store.applyFilters()
-  expect(store.filtered.map(recordId)).toEqual(['blog'])
+  expect(store.filtered.map(recordId)).toEqual(['link'])
   store.beginFilters()
   store.resetFilters()
-  store.nav = 'categories'
+  store.nav = 'tags'
   expect(store.filterDraft).toBeNull()
   store.nav = 'archives'
-  expect(store.filtered.map(recordId)).toEqual(['blog'])
+  expect(store.filtered.map(recordId)).toEqual(['link'])
 })
 
-test('categories and tags span notes, drafts, blogs and bookmarks without inheriting type-specific filters', /** Compose topic intersections and recover an empty selection.
+test('tags span notes and bookmarks without inheriting resource filters', /** Compose topic intersections and recover an empty selection.
  * @returns {void}
  */ () => {
   /** Same topic pair on three types, plus a second domain and an uncategorized draft.
    * @type {ReturnType<typeof useWorkspace>} */
   const store = library([
-    { id: 'draft', kind: 'article', date: '2026-12-13', category: null, tags: ['Vue'] },
-    { id: 'link', kind: 'link', date: '2026-11-09', archivePath: 'links/ref.md', category: '开发', tags: ['Vue', '模板', '模板'] },
-    { id: 'note', kind: 'note', date: '2026-12-01', category: '开发', tags: ['Vue', '模板'] },
-    { id: 'blog', kind: 'article', date: '2026-12-10', archivePath: 'blogs/app.md', category: '开发', tags: ['Vue', '模板'] },
-    { id: 'design', kind: 'note', date: '2026-12-11', category: '设计', tags: ['Vue', '界面'] },
+    { id: 'link', kind: 'link', date: '2026-11-09', archivePath: 'links/ref.md', tags: ['Vue', '模板', '模板'] },
+    { id: 'note', kind: 'note', date: '2026-12-01', tags: ['Vue', '模板'] },
+    { id: 'design', kind: 'note', date: '2026-12-11', tags: ['Vue', '界面'] },
   ])
+  store.nav = 'link'
   store.resourceFilter = 'video'
-  store.nav = 'article'
-  store.blogFilter = 'draft'
-  store.nav = 'categories'
-  store.category = '开发'
-  store.toggleTag('Vue')
-  expect(store.tagOptions).toEqual([{ name: '模板', count: 3 }])
-  store.toggleTag('模板')
-  expect(store.filtered.map(recordId)).toEqual(['blog', 'note', 'link'])
-  store.kindFilter = 'link'
-  expect(store.filtered.map(recordId)).toEqual(['link'])
-  store.category = '设计'
-  expect(store.filtered).toEqual([])
-  expect(store.selectedTags).toEqual(['Vue', '模板'])
-  store.clearFilters()
-  store.category = null
-  expect(store.filtered.map(recordId)).toEqual(['draft'])
   store.nav = 'tags'
   store.toggleTag('Vue')
-  expect(store.tagOptions).toEqual([{ name: '模板', count: 3 }, { name: '界面', count: 1 }])
-  store.nav = 'categories'
-  expect(store.filtered.map(recordId)).toEqual(['draft'])
-  store.nav = 'article'
-  expect(store.filtered.map(recordId)).toEqual(['draft'])
+  expect(store.tagOptions).toEqual([{ name: '模板', count: 2 }, { name: '界面', count: 1 }])
+  store.toggleTag('模板')
+  expect(store.filtered.map(recordId)).toEqual(['note', 'link'])
+  store.kindFilter = 'link'
+  expect(store.filtered.map(recordId)).toEqual(['link'])
+  store.toggleTag('界面')
+  expect(store.filtered).toEqual([])
+  store.clearFilters()
+  expect(store.filtered).toHaveLength(3)
+  store.nav = 'link'
+  expect(store.filtered).toEqual([])
 })
 
-test('time archive combines note dates and local archival instants by year and month, excluding drafts', /** Check a workspace midnight crossing and a page reset after refining the year.
+test('time archive uses note and collection dates instead of when files moved', /** Check a page reset after refining the year.
  * @returns {void}
  */ () => {
-  /** A first-seen blog date is not the archival instant.
+  /** Collection in December and archive in January.
    * @type {ReturnType<typeof useWorkspace>} */
   const store = library([
-    { id: 'blog', kind: 'article', date: '2026-09-11', archivedAt: '2026-12-31T16:05:00Z', archivePath: 'blogs/app.md', tags: ['Vue'] },
-    { id: 'draft', kind: 'article', date: '2027-01-01', tags: ['Vue'] },
-    { id: 'link', kind: 'link', date: '2026-12-31', archivePath: 'links/ref.md', tags: ['Vue'] },
+    { id: 'jan', kind: 'note', date: '2027-01-01', tags: ['Vue'] },
+    { id: 'link', kind: 'link', date: '2026-12-31', archivedAt: '2027-01-02T00:00:00Z', archivePath: 'links/2026/12/ref.md', tags: ['Vue'] },
     ...Array.from({ length: 24 }, /** Notes have no archivePath, but do have a local calendar date.
      * @param {unknown} _ Unused slot.
      * @param {number} index Stable identity.
@@ -204,10 +189,10 @@ test('time archive combines note dates and local archival instants by year and m
   store.period = '2027'
   expect(store.tagOptions).toEqual([{ name: 'Vue', count: 25 }, { name: '记录', count: 24 }])
   store.page = 2
-  expect(store.pagedRecords.map(recordId)).toEqual(['blog'])
+  expect(store.pagedRecords.map(recordId)).toEqual(['jan'])
   store.period = '2027-01'
   expect(store.page).toBe(1)
-  expect(store.filtered.map(recordId)).toEqual(['blog'])
+  expect(store.filtered.map(recordId)).toEqual(['jan'])
   store.period = '2026-12'
   expect(store.filtered.map(recordId)).toEqual(['link'])
   store.clearFilters()

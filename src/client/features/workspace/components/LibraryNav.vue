@@ -1,6 +1,6 @@
 <script setup>
 import BaseIcon from '../../../components/base/BaseIcon.vue'
-import { categoryRoutes, kinds } from '../../../presentation.js'
+import { kindRoutes, kinds } from '../../../presentation.js'
 import { publication } from '../../../publication.js'
 
 /** Desktop and mobile share labels, ordering and real link destinations.
@@ -8,11 +8,10 @@ import { publication } from '../../../publication.js'
 const sections = [
   ...publication ? [] : [{ label: '', items: [['home', '首页', 'home'], ['recent', '最近阅读', 'recent']] }],
   { label: '内容库', items: [
-    [categoryRoutes.note, kinds.note.label, 'note'],
-    [categoryRoutes.article, kinds.article.label, 'article'],
-    [categoryRoutes.link, kinds.link.label, 'link'],
+    [kindRoutes.note, kinds.note.label, 'note'],
+    [kindRoutes.link, kinds.link.label, 'link'],
   ] },
-  { label: '探索', items: [['categories', '分类', 'categories'], ['tags', '标签', 'tags'], ['archives', '时间归档', 'calendar']] },
+  { label: '探索', items: [['tags', '标签', 'tags'], ['archives', '时间归档', 'calendar']] },
 ]
 /** Keep accessible labels when only glyphs are visible.
  * @type {{collapsed:boolean}} */
